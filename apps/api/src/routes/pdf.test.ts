@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { CurrentUser } from '../lib/authPlugin.js'
 
 const workDir = mkdtempSync(path.join(tmpdir(), 'pp-pdf-'))
 /** Közönséges FÁJL — az alá eső archívum-mappa létrehozása ENOTDIR-rel bukik. */
@@ -27,12 +28,11 @@ vi.mock('../config.js', () => ({
       return state.pdfArchiveDir
     },
     degraded: { pdf: 'Nem található Chromium (PDF_ENGINE=auto → off)' },
+    jwtSecret: 'x'.repeat(48),
+    sessionTtlSeconds: 3600,
+    cookieSecure: false,
+    devAuthBypass: false,
   },
-}))
-
-// A guard viselkedése itt nem tárgy: a route-ot hitelesített kérésként nézzük.
-vi.mock('../lib/authGuards.js', () => ({
-  requireAuth: async () => {},
 }))
 
 vi.mock('puppeteer-core', () => ({
@@ -50,14 +50,22 @@ vi.mock('puppeteer-core', () => ({
 }))
 
 const { registerErrorHandler } = await import('../lib/errorHandler.js')
+const { registerAuthPlugins, COOKIE_NAME } = await import('../lib/authPlugin.js')
 const { pdfRoutes, safePdfFilename } = await import('./pdf.js')
 
 async function buildTestApp() {
   const app = Fastify({ logger: false })
   registerErrorHandler(app)
+  await registerAuthPlugins(app)
   await app.register(pdfRoutes, { prefix: '/api/v1' })
   await app.ready()
   return app
+}
+
+/** A valódi `requireRole('admin')` guardon átfutó munkamenet-süti. */
+function sutivel(app: Awaited<ReturnType<typeof buildTestApp>>, role: CurrentUser['role']) {
+  const token = app.jwt.sign({ sub: 'u-1', name: 'Teszt Elek', role })
+  return { [COOKIE_NAME]: token }
 }
 
 afterEach(() => {
@@ -66,7 +74,35 @@ afterEach(() => {
   state.pdfArchiveDir = null
 })
 
-describe('POST /api/v1/generate-pdf', () => {
+describe('POST /api/v1/generate-pdf — jogosultság', () => {
+  it('operátor szerepnél 403-at ad, a PDF-motor nem fut le', async () => {
+    const app = await buildTestApp()
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/generate-pdf',
+      cookies: sutivel(app, 'operator'),
+      payload: { html: '<h1>Szia</h1>', filename: 'teszt.pdf' },
+    })
+
+    expect(res.statusCode).toBe(403)
+    expect((res.json() as { error: { code: string } }).error.code).toBe('FORBIDDEN')
+    await app.close()
+  })
+
+  it('süti nélkül 401-et ad', async () => {
+    const app = await buildTestApp()
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/generate-pdf',
+      payload: { html: '<h1>Szia</h1>', filename: 'teszt.pdf' },
+    })
+
+    expect(res.statusCode).toBe(401)
+    await app.close()
+  })
+})
+
+describe('POST /api/v1/generate-pdf — admin szereppel', () => {
   it("'off' módban 503-at ad a TELEPÍTŐ PARANCCSAL — nem ENOENT-500-at", async () => {
     state.pdfEngine = 'off'
     state.pdfChromiumPath = null
@@ -75,6 +111,7 @@ describe('POST /api/v1/generate-pdf', () => {
     const res = await app.inject({
       method: 'POST',
       url: '/api/v1/generate-pdf',
+      cookies: sutivel(app, 'admin'),
       payload: { html: '<h1>Szia</h1>', filename: 'teszt.pdf' },
     })
 
@@ -96,6 +133,7 @@ describe('POST /api/v1/generate-pdf', () => {
     const res = await app.inject({
       method: 'POST',
       url: '/api/v1/generate-pdf',
+      cookies: sutivel(app, 'admin'),
       payload: { html: '<h1>Szia</h1>', filename: 'szallitolevel.pdf' },
     })
 
@@ -123,6 +161,7 @@ describe('POST /api/v1/generate-pdf', () => {
     const res = await app.inject({
       method: 'POST',
       url: '/api/v1/generate-pdf',
+      cookies: sutivel(app, 'admin'),
       payload: { html: '<h1>Szia</h1>', filename: 'cimke.pdf' },
     })
 
@@ -136,6 +175,7 @@ describe('POST /api/v1/generate-pdf', () => {
     const res = await app.inject({
       method: 'POST',
       url: '/api/v1/generate-pdf',
+      cookies: sutivel(app, 'admin'),
       payload: { html: '<p>x</p>', filename: '../../etc/passwd' },
     })
 
@@ -149,6 +189,7 @@ describe('POST /api/v1/generate-pdf', () => {
     const res = await app.inject({
       method: 'POST',
       url: '/api/v1/generate-pdf',
+      cookies: sutivel(app, 'admin'),
       payload: { filename: 'x.pdf' },
     })
 

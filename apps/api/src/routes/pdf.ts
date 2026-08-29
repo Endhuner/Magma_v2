@@ -31,7 +31,7 @@ import path from 'node:path'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { config } from '../config.js'
-import { requireAuth } from '../lib/authGuards.js'
+import { requireRole } from '../lib/authGuards.js'
 import { renderPdf } from '../lib/pdfEngine.js'
 
 /** A törzs sémája. A Zod-hibát a központi errorHandler alakítja borítékká. */
@@ -53,7 +53,10 @@ export function safePdfFilename(raw: string): string {
 }
 
 export async function pdfRoutes(app: FastifyInstance): Promise<void> {
-  app.post('/generate-pdf', { preHandler: requireAuth }, async (req) => {
+  // 43. döntés: az átmeneti `{ html }` bemenet CSAK admin-jog mögött
+  // tartható meg — egy bejelentkezett felhasználó egyébként tetszőleges
+  // HTML-t küldhetne a Chromiumba.
+  app.post('/generate-pdf', { preHandler: requireRole('admin') }, async (req) => {
     const { html, filename } = generatePdfBody.parse(req.body)
     const pdfName = safePdfFilename(filename)
 
