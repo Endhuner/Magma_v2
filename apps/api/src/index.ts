@@ -1,6 +1,7 @@
 /**
  * A folyamat belépőpontja: `bootstrap()` (adatmappa, mentés, migráció, első
- * admin, önteszt), majd `buildApp()` (route-ok, pluginek) és `listen()`.
+ * admin, önteszt), majd `buildApp()` (route-ok, pluginek), a háttérfolyamatok
+ * (mentés-ütemező, lomtár-takarító) és `listen()`.
  *
  * SORREND (kötött, ld. 00-dontesek.md és a terv 11. feladata):
  *   1. installProcessGuards()                — MINDEN más előtt
@@ -9,6 +10,12 @@
  *   4. pluginek (cookie+jwt, cors)
  *   5. route-ok a /api/v1 prefix alatt
  *   6. statikus SPA — CSAK ha config.staticDir, és MINDIG UTOLSÓ
+ *
+ * A `main()` a `buildApp()` UTÁN, a `listen()` ELŐTT indítja a mentés-
+ * ütemezőt (`startBackupScheduler`) és a lomtár-takarítót (`startTrashCleanup`)
+ * — mindkettő megírva és tesztelve volt, de korábban SENKI nem hívta őket
+ * innen: a mentés-ütemező sosem futott, a lomtár sosem ürült, a 30 napos
+ * megőrzési szabály néma fikció maradt.
  *
  * A belépőpont a `buildApp` ELŐTT hívja a `bootstrap()`-ot — a szerver ne
  * induljon el migrálatlan adatbázissal (a v3-ban a migráció egy külön
@@ -34,6 +41,8 @@ import { registerErrorHandler, apiNotFoundHandler } from './lib/errorHandler.js'
 import { registerProcessGuards } from './lib/processGuards.js'
 import { registerAuthPlugins } from './lib/authPlugin.js'
 import { registerStaticSpa } from './lib/staticSpa.js'
+import { startBackupScheduler, stopBackupScheduler } from './lib/backupScheduler.js'
+import { startTrashCleanup } from './lib/trashService.js'
 import { healthRoutes } from './routes/health.js'
 import { clientErrorRoutes } from './routes/clientError.js'
 import { authRoutes } from './routes/auth.js'
@@ -110,7 +119,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   return app
 }
 
-async function main(): Promise<void> {
+export async function main(): Promise<FastifyInstance> {
   const bootLogger = pino(buildLoggerOptions())
 
   // A config-betöltés mellékhatásaként összegyűlt figyelmeztetések (pl. a
@@ -122,18 +131,38 @@ async function main(): Promise<void> {
   // az indulási WARN a fenti ciklusból már megvolt, ez az ISMÉTLŐ.
   if (config.devAuthBypass) startDevAuthBypassWarnings(bootLogger.warn.bind(bootLogger))
 
-  // A leállító teendő az `app`-ra hivatkozik, ami csak a bootstrap UTÁN jön
-  // létre — a `let` + záró referencia oldja fel ezt a kört.
+  // A leállító teendő az `app`-ra és a lomtár-ütemező időzítőjére hivatkozik,
+  // amik csak a bootstrap UTÁN jönnek létre — a `let` + záró referencia oldja
+  // fel ezt a kört.
   let app: FastifyInstance | undefined
+  let trashTimer: NodeJS.Timeout | undefined
   await bootstrap({
     log: bootLogger,
     hashPin,
-    onShutdown: () => app?.close(),
+    onShutdown: () => {
+      // A háttérfolyamatok is álljanak le rendesen — ne akadályozzák a kilépést
+      // (bár mindkét időzítő `unref()`-elt, a leállás így is tiszta marad).
+      stopBackupScheduler()
+      if (trashTimer) clearInterval(trashTimer)
+      return app?.close()
+    },
   })
 
   app = await buildApp()
+
+  // A mentés-ütemező és a lomtár-takarító — a bootstrap (adatbázis nyitva,
+  // migrálva) UTÁN, a listen() ELŐTT: ha valami elakasztaná az indulást
+  // (pl. érvénytelen BACKUP_CRON — bár ezt már a config Zod-sémája kizárja),
+  // az induláskor derüljön ki, ne már kiszolgálás közben. A `bootLogger`-t
+  // kapják, nem `app.log`-ot: ugyanaz az indulási napló, amibe a fenti
+  // figyelmeztetések is mentek, és a `startTrashCleanup` a pino `Logger`
+  // típust várja (a `FastifyBaseLogger`-ből hiányzik pl. az `msgPrefix`).
+  startBackupScheduler(bootLogger)
+  trashTimer = startTrashCleanup(bootLogger)
+
   await app.listen({ host: config.host, port: config.port })
   app.log.info(`[server] http://${config.host}:${config.port}`)
+  return app
 }
 
 // Csak akkor induljon el ténylegesen, ha ezt a fájlt futtatják belépőpontként
