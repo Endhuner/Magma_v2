@@ -38,6 +38,7 @@ const { genReqId, registerRequestContext } = await import('../lib/requestContext
 const { customersRoutes } = await import('../routes/customers.js')
 const { productsRoutes } = await import('../routes/products.js')
 const { ordersRoutes } = await import('../routes/orders.js')
+const { templatesRoutes } = await import('../routes/templates.js')
 const { auditLogRoutes } = await import('../routes/auditLog.js')
 const { trashRoutes } = await import('../routes/trash.js')
 
@@ -80,6 +81,7 @@ export async function buildTestApp(): Promise<FastifyInstance> {
       await api.register(customersRoutes)
       await api.register(productsRoutes)
       await api.register(ordersRoutes)
+      await api.register(templatesRoutes)
       await api.register(auditLogRoutes)
       await api.register(trashRoutes)
     },
