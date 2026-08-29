@@ -293,6 +293,11 @@ function toCamelCase(column: string): string {
  * Példa: 'UNIQUE constraint failed: products.drawing_no' → ['drawingNo'].
  * A nyers üzenet NEM megy tovább, csak a belőle kinyert mezőnév.
  */
+// ponytail: a mezőnevek kinyerése a driver kimenet-formátumára támaszkodik.
+// A better-sqlite3 UNIQUE/NOTNULL/FOREIGNKEY esetén mindig `tábla.oszlop` alakot ad
+// (kódból jövő azonosítók, sosem felhasználói adat), CHECK esetén a sémában elnevezett
+// constraint nevét. Ha valaha dinamikusan generált CHECK-kifejezés kerül a sémába,
+// ez a regex szabad szöveget is mezőnévként venne be — akkor kell ide whitelist.
 function constraintColumns(rawMessage: string): string[] {
   const m = /constraint failed:\s*(.+)$/i.exec(rawMessage)
   if (!m || !m[1]) return []
