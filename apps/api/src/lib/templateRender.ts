@@ -1,0 +1,408 @@
+/**
+ * Sablon-feloldás és entitás-betöltők (spec 3.4, 46+49–50. döntés).
+ *
+ * A feloldás EGY lekérdezés: customer > product > default, determinisztikusan.
+ * A betöltő fajtánként tudja, milyen adat-erdő kell a katalógus mezőihez.
+ * A kitöltés maga a contracts `fillTemplate`-je — a szerkesztő előnézete
+ * ugyanazt futtatja a böngészőben.
+ */
+import { getSqlite } from '../db/connection.js'
+import {
+  fillTemplate,
+  type TemplateKind,
+  type TemplateRenderData,
+} from '@produktivpro/contracts'
+import { NotFoundError, ValidationError } from './errors.js'
+
+type Row = Record<string, unknown>
+
+/* ------------------------------------------------------------------ *
+ * Feladó (cég) — app_settings `company`, a v3 beégetett értékei alapértékként
+ * ------------------------------------------------------------------ */
+
+const DEFAULT_COMPANY = {
+  name: 'Magma Kft',
+  address: 'H-1211 Budapest, Déli utca 13.',
+  city: 'Budapest',
+  country: 'Magyarország',
+  taxNumber: 'HU10368152-2-43',
+}
+
+function companyInfo(): typeof DEFAULT_COMPANY {
+  const row = getSqlite()
+    .prepare(`SELECT value FROM app_settings WHERE key = 'company'`)
+    .get() as { value?: string } | undefined
+  if (row?.value === undefined || row.value === '') return DEFAULT_COMPANY
+  try {
+    return { ...DEFAULT_COMPANY, ...(JSON.parse(row.value) as Partial<typeof DEFAULT_COMPANY>) }
+  } catch {
+    // ponytail: szándékos — sérült beállítás-JSON esetén a beégetett alapérték
+    // jobb, mint a bukott nyomtatás; a beállítás-mentés úgyis validál.
+    return DEFAULT_COMPANY
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * Segédek
+ * ------------------------------------------------------------------ */
+
+/** ISO dátum → `2026. 08. 29.` (determinisztikus, TZ-független). */
+export function formatHuDate(iso: string | null | undefined): string {
+  if (typeof iso !== 'string') return ''
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso)
+  return m === null ? iso : `${m[1]}. ${m[2]}. ${m[3]}.`
+}
+
+function parseJsonObject(value: unknown): Record<string, unknown> {
+  if (typeof value !== 'string' || value === '') return {}
+  try {
+    const parsed = JSON.parse(value) as unknown
+    return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : {}
+  } catch {
+    // ponytail: szándékos — a v3-ból örökölt sérült JSON ne buktassa a nyomtatást.
+    return {}
+  }
+}
+
+function str(value: unknown): string {
+  return value === null || value === undefined ? '' : String(value)
+}
+
+function num(value: unknown): number {
+  const n = Number(value)
+  return Number.isFinite(n) ? n : 0
+}
+
+/* ------------------------------------------------------------------ *
+ * Feloldás
+ * ------------------------------------------------------------------ */
+
+export interface ResolvedTemplate {
+  id: string
+  kind: TemplateKind
+  name: string
+  body: string
+  styles: string
+  layout: Record<string, unknown>
+  translations: Record<string, Record<string, string>>
+  supportsItems: boolean
+}
+
+/** SZABÁLY (spec 3.4): customer > product > default — EGY lekérdezés. */
+export function resolveTemplate(
+  kind: TemplateKind,
+  scopeIds: { customerId?: string | null; productId?: string | null },
+): ResolvedTemplate {
+  const row = getSqlite()
+    .prepare(
+      `SELECT t.id, t.kind, t.name, t.body, t.styles, t.layout, t.translations, t.supports_items AS supportsItems
+         FROM template_bindings b
+         JOIN document_templates t ON t.id = b.template_id
+        WHERE b.kind = ?
+          AND ((b.scope = 'customer' AND b.scope_id = ?)
+            OR (b.scope = 'product' AND b.scope_id = ?)
+            OR b.scope = 'default')
+        ORDER BY CASE b.scope WHEN 'customer' THEN 0 WHEN 'product' THEN 1 ELSE 2 END
+        LIMIT 1`,
+    )
+    .get(kind, scopeIds.customerId ?? '', scopeIds.productId ?? '') as Row | undefined
+  if (row === undefined) {
+    throw new NotFoundError(
+      `Nincs sablon ehhez a fajtához: ${kind}. Hozz létre egyet a Sablonok képernyőn, és jelöld ki alapértelmezettnek.`,
+    )
+  }
+  return {
+    id: str(row.id),
+    kind: row.kind as TemplateKind,
+    name: str(row.name),
+    body: str(row.body),
+    styles: str(row.styles),
+    layout: parseJsonObject(row.layout),
+    translations: parseJsonObject(row.translations) as Record<string, Record<string, string>>,
+    supportsItems: Boolean(row.supportsItems),
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * Betöltők
+ * ------------------------------------------------------------------ */
+
+export interface TemplatePrintJob {
+  template: ResolvedTemplate
+  /** A vevő nyelve (46. döntés) — a hívó felülbírálhatja. */
+  language: string
+  /** Dokumentum-fajták adata. Címkéknél a `labels` a mérvadó. */
+  data: TemplateRenderData
+  /** Címke-fajták: címkénként egy adat-készlet (dobozonként / raklaponként). */
+  labels: Array<{ fields: Record<string, string | number> }> | null
+  /** delivery/cmr: a jegy, aminek sorszám jár (50. döntés). Címkénél null. */
+  sequenceEntityId: string | null
+}
+
+export function loadTemplateJob(kind: TemplateKind, entityId: string): TemplatePrintJob {
+  switch (kind) {
+    case 'delivery':
+    case 'cmr':
+      return loadNoteJob(kind, entityId)
+    case 'box-label':
+    case 'pallet-label':
+      return loadLabelJob(kind, entityId)
+    case 'quote':
+      throw new ValidationError(
+        'Az árajánlat-PDF egy későbbi körben készül el — a sablonfajta már létezik, betöltője még nincs.',
+      )
+  }
+}
+
+function loadNoteJob(kind: 'delivery' | 'cmr', noteId: string): TemplatePrintJob {
+  const s = getSqlite()
+  const note = s
+    .prepare(
+      `SELECT id, type, sequence_number AS sequenceNumber, order_ids AS orderIds, issue_date AS issueDate,
+              shipped_quantities AS shippedQuantities, recipient
+         FROM delivery_notes WHERE id = ?`,
+    )
+    .get(noteId) as Row | undefined
+  if (note === undefined) throw new NotFoundError('A szállítójegy nem található.')
+
+  const orderIds = (JSON.parse(str(note.orderIds) || '[]') as unknown[]).map(String)
+  const orders =
+    orderIds.length === 0
+      ? []
+      : (s
+          .prepare(
+            `SELECT id, customer_id AS customerId, product_name AS productName, designation,
+                    order_number AS orderNumber, own_order_number AS ownOrderNumber, material,
+                    surface_treatment AS surfaceTreatment, amount_pc AS amountPc,
+                    boxes_count AS boxesCount, pallets_count AS palletsCount,
+                    gross_weight_kg AS grossWeightKg
+               FROM orders WHERE id IN (${orderIds.map(() => '?').join(',')})`,
+          )
+          .all(...orderIds) as Row[])
+
+  const customer =
+    orders.length > 0
+      ? (s
+          .prepare(
+            `SELECT name, language, city, country, full_address AS fullAddress, tax_number AS taxNumber,
+                    street, postal_code AS postalCode
+               FROM customers WHERE id = ?`,
+          )
+          .get(str(orders[0].customerId)) as Row | undefined)
+      : undefined
+
+  // A séma dokumentált alakja: Record<orderId, { qtyPc, boxes, pallets, grossWeightKg }>
+  // — a jegy-szintű (részszállított) érték nyer, a rendelés-oszlop csak fallback.
+  const shipped = parseJsonObject(note.shippedQuantities)
+  const items = orders.map((order) => {
+    const rawSq = shipped[str(order.id)]
+    const sq = typeof rawSq === 'object' && rawSq !== null ? (rawSq as Record<string, unknown>) : {}
+    return {
+      orderNumber: str(order.orderNumber),
+      ownOrderNumber: str(order.ownOrderNumber),
+      productName: str(order.productName),
+      designation: str(order.designation),
+      material: str(order.material),
+      surfaceTreatment: str(order.surfaceTreatment),
+      quantity: num(sq.qtyPc ?? order.amountPc),
+      boxes: num(sq.boxes ?? order.boxesCount),
+      pallets: num(sq.pallets ?? order.palletsCount),
+      weight: num(sq.grossWeightKg ?? order.grossWeightKg).toFixed(2),
+    }
+  })
+
+  const company = companyInfo()
+  const issueDate = formatHuDate(str(note.issueDate))
+  const fields: Record<string, string | number> = {
+    senderName: company.name,
+    senderAddress: company.address,
+    senderCity: company.city,
+    senderCountry: company.country,
+    senderTaxNumber: company.taxNumber,
+    customerName: str(customer?.name),
+    customerAddress: str(customer?.fullAddress),
+    customerCity: str(customer?.city),
+    customerCountry: str(customer?.country),
+    customerTaxNumber: str(customer?.taxNumber),
+    sequenceNumber: str(note.sequenceNumber),
+    referenceNumber: str(note.sequenceNumber),
+    issueDate,
+    deliveryDate: issueDate, // v3-viselkedés: mindkettő a kiállítás dátuma
+    // A totálok a TÉTELEKBŐL összegződnek — részszállításnál a jegyen lévő
+    // mennyiség számít, nem a rendelés teljes összesenje.
+    totalQuantity: items.reduce((sum, item) => sum + num(item.quantity), 0),
+    totalBoxes: items.reduce((sum, item) => sum + num(item.boxes), 0),
+    totalPallets: items.reduce((sum, item) => sum + num(item.pallets), 0),
+    totalWeight: items.reduce((sum, item) => sum + Number(item.weight), 0).toFixed(2),
+    // v3-viselkedés: cikluson kívül az ELSŐ tétel értékei
+    orderNumber: str(orders[0]?.orderNumber),
+    ownOrderNumber: str(orders[0]?.ownOrderNumber),
+    productName: str(orders[0]?.productName),
+  }
+
+  if (kind === 'cmr') {
+    // A címzett a jegy recipient JSON-jából; fallback a vevő adataira.
+    // FIGYELEM: az export_data a séma szerint TÖMB (rendelésenkénti sorok) —
+    // fuvarozó-adat NEM onnan jön, hanem a kérés `overrides` mezőjéből
+    // (6. feladat): azt a nyomtatási dialógus adja meg, ahogy a v3-ban is
+    // kézzel töltötték. Itt üresen indul → a kitöltő kötőjelet ír.
+    const recipient = parseJsonObject(note.recipient)
+    fields.recipientName = str(recipient.name) || fields.customerName
+    fields.recipientAddress = str(recipient.address) || fields.customerAddress
+    fields.recipientCity = str(recipient.city) || fields.customerCity
+    fields.recipientCountry = str(recipient.country) || fields.customerCountry
+    for (const key of [
+      'carrierName', 'carrierAddress', 'pickupLocation', 'deliveryLocation',
+      'vehiclePlate', 'packaging', 'documentNumber',
+    ]) {
+      fields[key] = ''
+    }
+  }
+
+  return {
+    template: resolveTemplate(kind, { customerId: str(orders[0]?.customerId) || null, productId: null }),
+    language: str(customer?.language) || 'hu',
+    data: { fields, items },
+    labels: null,
+    sequenceEntityId: str(note.id),
+  }
+}
+
+function loadLabelJob(kind: 'box-label' | 'pallet-label', orderId: string): TemplatePrintJob {
+  const s = getSqlite()
+  const order = s
+    .prepare(
+      `SELECT id, customer_id AS customerId, product_id AS productId, product_name AS productName,
+              designation, order_number AS orderNumber, material, required_date AS requiredDate,
+              amount_pc AS amountPc, boxes_count AS boxesCount, pallets_count AS palletsCount,
+              gross_weight_kg AS grossWeightKg
+         FROM orders WHERE id = ?`,
+    )
+    .get(orderId) as Row | undefined
+  if (order === undefined) throw new NotFoundError('A rendelés nem található.')
+
+  const product = s
+    .prepare(
+      `SELECT drawing_number AS drawingNumber, pieces_per_box AS piecesPerBox,
+              boxes_per_pallet AS boxesPerPallet, weight_per_piece AS weightPerPiece,
+              material, notes
+         FROM products WHERE id = ?`,
+    )
+    .get(str(order.productId)) as Row | undefined
+  const customer = s
+    .prepare(`SELECT name, language, city, street, postal_code AS postalCode FROM customers WHERE id = ?`)
+    .get(str(order.customerId)) as Row | undefined
+
+  const template = resolveTemplate(kind, {
+    customerId: str(order.customerId) || null,
+    productId: str(order.productId) || null,
+  })
+  const language = str(customer?.language) || 'hu'
+
+  if (kind === 'box-label') {
+    const piecesPerBox = num(product?.piecesPerBox)
+    const boxes = Math.max(1, num(order.boxesCount))
+    const fields: Record<string, string | number> = {
+      designation: str(order.designation),
+      drawingNumber: str(product?.drawingNumber),
+      piecesPerBox,
+      material: str(order.material) || str(product?.material),
+      orderNumber: str(order.orderNumber),
+      requiredDate: formatHuDate(str(order.requiredDate)),
+      customer: str(customer?.name),
+      productNotes: str(product?.notes),
+      // gramm → kg, egy tizedesre (v3 boxLabelExport-képlet)
+      boxWeight: ((num(product?.weightPerPiece) / 1000) * piecesPerBox).toFixed(1),
+    }
+    return {
+      template, language,
+      data: { fields },
+      labels: Array.from({ length: boxes }, () => ({ fields })),
+      sequenceEntityId: null,
+    }
+  }
+
+  // pallet-label — a v3 buildPalletLabels algoritmusa, KÉT szándékos
+  // eltéréssel inkonzisztens adatra (több raklap, mint amit a dobozszám indokol):
+  // a nem-utolsó raklap nem kaphat többet a maradéknál (Math.min — a v3 itt
+  // túlosztott), és egyik raklap sem mehet negatívba (Math.max 0).
+  // Konzisztens adaton az eredmény bájtra a v3-é.
+  const totalPallets = Math.max(1, num(order.palletsCount))
+  const totalBoxes = Math.max(1, num(order.boxesCount))
+  const boxesPerPallet = Math.max(1, num(product?.boxesPerPallet))
+  const piecesPerBox = Math.max(1, num(product?.piecesPerBox))
+  const weightPerPieceG = num(product?.weightPerPiece)
+  const grossWeightKg = num(order.grossWeightKg)
+
+  const labels: Array<{ fields: Record<string, string | number> }> = []
+  for (let i = 0; i < totalPallets; i += 1) {
+    const isLast = i === totalPallets - 1
+    const remaining = totalBoxes - i * boxesPerPallet
+    const boxesOnPallet = Math.max(0, isLast ? remaining : Math.min(boxesPerPallet, remaining))
+    const totalPieces = boxesOnPallet * piecesPerBox
+    labels.push({
+      fields: {
+        palletIndex: i + 1,
+        totalPallets,
+        customerName: str(customer?.name),
+        customerCity: str(customer?.city),
+        customerStreet: str(customer?.street),
+        customerPostalCode: str(customer?.postalCode),
+        orderNo: str(order.orderNumber),
+        drawingNumber: str(product?.drawingNumber),
+        boxesOnPallet,
+        piecesPerBox,
+        totalPieces,
+        nettoKg: Math.round((weightPerPieceG / 1000) * totalPieces),
+        bruttoKg: Math.round(grossWeightKg * (boxesOnPallet / totalBoxes)),
+      },
+    })
+  }
+  return { template, language, data: { fields: {} }, labels, sequenceEntityId: null }
+}
+
+/* ------------------------------------------------------------------ *
+ * Összeállítás
+ * ------------------------------------------------------------------ */
+
+/** Címke-cellák rácsba tördelve, laponként page-break-kel. */
+export function buildLabelSheet(
+  cells: string[],
+  layout: Record<string, unknown>,
+  styles: string,
+): string {
+  const cols = Math.max(1, num(layout.gridCols) || 2)
+  const rows = Math.max(1, num(layout.gridRows) || 5)
+  const padH = num(layout.cellPaddingH)
+  const padV = num(layout.cellPaddingV)
+  const perPage = cols * rows
+  const pages: string[] = []
+  for (let start = 0; start < cells.length; start += perPage) {
+    const page = cells
+      .slice(start, start + perPage)
+      .map((cell) => `<div class="label-cell">${cell}</div>`)
+      .join('')
+    pages.push(`<div class="label-page">${page}</div>`)
+  }
+  const css = `
+    .label-page { display: grid; grid-template-columns: repeat(${cols}, 1fr); page-break-after: always; }
+    .label-page:last-child { page-break-after: auto; }
+    .label-cell { padding: ${padV}mm ${padH}mm; overflow: hidden; }
+    ${styles}`
+  return `<!doctype html><html><head><meta charset="utf-8"><style>${css}</style></head><body>${pages.join('')}</body></html>`
+}
+
+/** Dokumentum-HTML: kitöltött body + a sablon CSS-e egy teljes lapban. */
+export function buildDocumentHtml(job: TemplatePrintJob, language: string): string {
+  const body = fillTemplate(job.template.body, job.template.translations, language, job.data)
+  return `<!doctype html><html><head><meta charset="utf-8"><style>${job.template.styles}</style></head><body>${body}</body></html>`
+}
+
+/** A teljes render-út: dokumentumnál egy lap, címkénél rácsba tördelt ívek. */
+export function renderTemplateHtml(job: TemplatePrintJob, language: string): string {
+  if (job.labels === null) return buildDocumentHtml(job, language)
+  const cells = job.labels.map((label) =>
+    fillTemplate(job.template.body, job.template.translations, language, { fields: label.fields }),
+  )
+  return buildLabelSheet(cells, job.template.layout, job.template.styles)
+}

@@ -1,0 +1,123 @@
+import { describe, expect, it, beforeEach } from 'vitest'
+import { randomUUID } from 'node:crypto'
+import { buildTestApp } from '../test/helpers.js'
+import { getSqlite } from '../db/connection.js'
+import { buildLabelSheet, loadTemplateJob, resolveTemplate } from './templateRender.js'
+
+/** Minimális adat-erdő: vevő + termék + rendelés + szállítójegy + sablonok. */
+function seedForest() {
+  const s = getSqlite()
+  const id = { customer: randomUUID(), product: randomUUID(), order: randomUUID(), note: randomUUID(),
+    tDefault: randomUUID(), tCustomer: randomUUID(), tLabel: randomUUID(), tPallet: randomUUID() }
+  s.prepare(`INSERT INTO customers (id, name, language, city, street, postal_code, country, full_address, tax_number)
+             VALUES (?, 'Minta GmbH', 'en', 'Stuttgart', 'Musterstr. 1', '70173', 'DE', 'Musterstr. 1, 70173 Stuttgart', 'DE123')`)
+    .run(id.customer)
+  s.prepare(`INSERT INTO products (id, customer_id, product_name, drawing_number, pieces_per_box, boxes_per_pallet, weight_per_piece, notes)
+             VALUES (?, ?, 'Fedél 42', '42-A', 50, 15, 320, 'törékeny')`)
+    .run(id.product, id.customer)
+  s.prepare(`INSERT INTO orders (id, customer_id, product_id, product_name, designation, order_number, own_order_number,
+               amount_pc, boxes_count, pallets_count, gross_weight_kg, material, required_date)
+             VALUES (?, ?, ?, 'Fedél 42', 'Öntvény fedél', 'M-14', '450099', 1500, 30, 2, 480, 'AlSi9Cu3', '2026-09-15')`)
+    .run(id.order, id.customer, id.product)
+  s.prepare(`INSERT INTO delivery_notes (id, type, order_ids, issue_date, shipped_quantities)
+             VALUES (?, 'delivery', ?, '2026-08-29', ?)`)
+    .run(id.note, JSON.stringify([id.order]),
+      // A séma dokumentált alakja (schema.ts): Record<orderId, { qtyPc, boxes, pallets, grossWeightKg }>
+      JSON.stringify({ [id.order]: { qtyPc: 500, boxes: 10, pallets: 1, grossWeightKg: 160 } }))
+  const t = s.prepare(`INSERT INTO document_templates (id, kind, name, body) VALUES (?, ?, ?, ?)`)
+  t.run(id.tDefault, 'delivery', 'Alap', '<p>{{customerName}}</p>')
+  t.run(id.tCustomer, 'delivery', 'Vevőé', '<p>{{customerCity}}</p>')
+  t.run(id.tLabel, 'box-label', 'Címke', '<div>{{designation}}</div>')
+  t.run(id.tPallet, 'pallet-label', 'Raklap', '<div>{{palletIndex}}</div>')
+  const b = s.prepare(`INSERT INTO template_bindings (id, kind, scope, scope_id, template_id) VALUES (?, ?, ?, ?, ?)`)
+  b.run(randomUUID(), 'delivery', 'default', null, id.tDefault)
+  b.run(randomUUID(), 'box-label', 'default', null, id.tLabel)
+  b.run(randomUUID(), 'pallet-label', 'default', null, id.tPallet)
+  return id
+}
+
+describe('resolveTemplate — customer > product > default', () => {
+  beforeEach(async () => { await buildTestApp() })
+
+  it('kötés nélküli vevőnél a default sablon jön', () => {
+    const id = seedForest()
+    expect(resolveTemplate('delivery', { customerId: id.customer, productId: null }).id).toBe(id.tDefault)
+  })
+
+  it('vevő-kötés felülírja a defaultot', () => {
+    const id = seedForest()
+    getSqlite()
+      .prepare(`INSERT INTO template_bindings (id, kind, scope, scope_id, template_id) VALUES (?, 'delivery', 'customer', ?, ?)`)
+      .run(randomUUID(), id.customer, id.tCustomer)
+    expect(resolveTemplate('delivery', { customerId: id.customer, productId: null }).id).toBe(id.tCustomer)
+  })
+
+  it('kötés híján tipizált hiba, nem üres oldal', () => {
+    seedForest()
+    expect(() => resolveTemplate('cmr', { customerId: null, productId: null })).toThrow(/sablon/i)
+  })
+})
+
+describe('loadTemplateJob — delivery', () => {
+  beforeEach(async () => { await buildTestApp() })
+
+  it('a tételek a jegy rendeléseiből, a mennyiség a shipped_quantities-ből', () => {
+    const id = seedForest()
+    const job = loadTemplateJob('delivery', id.note)
+    expect(job.language).toBe('en') // a vevő nyelve (46. döntés)
+    expect(job.sequenceEntityId).toBe(id.note)
+    expect(job.data.items).toHaveLength(1)
+    const item = (job.data.items ?? [])[0]
+    expect(item.quantity).toBe(500) // shipped qtyPc, NEM az amountPc
+    expect(item.boxes).toBe(10) // a shipped-sor boxes mezője, NEM a rendelésé
+    expect(item.weight).toBe('160.00')
+    expect(job.data.fields.customerName).toBe('Minta GmbH')
+    expect(job.data.fields.senderName).toBe('Magma Kft')
+    expect(job.data.fields.totalQuantity).toBe(500)
+    expect(job.data.fields.totalBoxes).toBe(10) // a tételekből összegzett, nem a rendelés-oszlopból
+    expect(job.data.fields.totalWeight).toBe('160.00')
+    expect(String(job.data.fields.issueDate)).toBe('2026. 08. 29.')
+  })
+})
+
+describe('loadTemplateJob — címkék', () => {
+  beforeEach(async () => { await buildTestApp() })
+
+  it('doboz-címke: annyi címke, ahány doboz; a mezők a rendelés+termék+vevő hármasból', () => {
+    const id = seedForest()
+    const job = loadTemplateJob('box-label', id.order)
+    expect(job.sequenceEntityId).toBeNull() // címkének nincs sorszáma (50. döntés)
+    expect(job.labels).toHaveLength(30)
+    const first = (job.labels ?? [])[0]
+    expect(first.fields.designation).toBe('Öntvény fedél')
+    expect(first.fields.drawingNumber).toBe('42-A')
+    expect(first.fields.customer).toBe('Minta GmbH')
+  })
+
+  it('raklap-címke: az utolsó raklapra a MARADÉK doboz jut (v3-algoritmus)', () => {
+    const id = seedForest()
+    const job = loadTemplateJob('pallet-label', id.order)
+    expect(job.labels).toHaveLength(2) // palletsCount
+    const [p1, p2] = job.labels ?? []
+    expect(p1.fields.boxesOnPallet).toBe(15)
+    expect(p2.fields.boxesOnPallet).toBe(15) // 30 doboz, 15/raklap
+    expect(p1.fields.totalPieces).toBe(750) // 15 doboz × 50 db
+    expect(p1.fields.palletIndex).toBe(1)
+    expect(p2.fields.palletIndex).toBe(2)
+    // nettoKg: (320 g / 1000) × 750 db = 240 kg; bruttó: 480 × (15/30) = 240
+    expect(p1.fields.nettoKg).toBe(240)
+    expect(p1.fields.bruttoKg).toBe(240)
+  })
+})
+
+describe('buildLabelSheet', () => {
+  it('rácsba tördel és laponként page-break-et tesz', () => {
+    const cells = ['<i>1</i>', '<i>2</i>', '<i>3</i>']
+    const html = buildLabelSheet(cells, { gridCols: 2, gridRows: 1 }, '')
+    expect(html).toContain('<i>1</i>')
+    expect(html).toContain('<i>3</i>')
+    // 2 cella / lap → 3 cellából 2 lap (a CSS 'page-break-after' szövege
+    // önmagában is előfordul, ezért a LAPOK számát mérjük, nem a CSS-t)
+    expect((html.match(/class="label-page"/g) ?? []).length).toBe(2)
+  })
+})
