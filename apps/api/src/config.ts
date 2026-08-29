@@ -599,7 +599,9 @@ export function buildConfig(
   if (backupDirError !== null) {
     // A mentés nem indulási feltétel: nem fail-fast, de nem is néma.
     warnings.push(backupDirError)
-    degraded.backup = 'BACKUP_DIR nem írható'
+    // A kulcs neve (00-dontesek.md 7. döntés) egyezzen a /api/v1/ready
+    // `checks.backupDir` nevével — ugyanaz a fogalom, ne két néven éljen.
+    degraded.backupDir = 'BACKUP_DIR nem írható'
   }
 
   // --- statikus kiszolgálás ---
