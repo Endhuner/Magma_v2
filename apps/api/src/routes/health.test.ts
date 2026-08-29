@@ -5,29 +5,28 @@ import Fastify from 'fastify'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const backupDir = mkdtempSync(path.join(tmpdir(), 'pp-ready-'))
+const dataDir = mkdtempSync(path.join(tmpdir(), 'pp-ready-data-'))
 
-// `inspectMigrations()` valós alakja `applied: string[]` (alkalmazott tagek
-// listája, nem darabszám) — a checkMigrations() ebből számol .length-tel.
+// A `runSelfTest()` az egyetlen mockolt határfelület (a coordinator 7.
+// döntése): a route nem kérdezi le közvetlenül a db/migrate/admin/dataDir
+// tényeket, csak ebből olvassa őket, és a saját `pdf` blokkját fűzi hozzá.
+function healthySelfTest() {
+  return {
+    db: { ok: true, file: '/tmp/pp-test/produktivpro.sqlite', quickCheck: 'ok' },
+    migrations: { ok: true, applied: 29, pending: [] as string[], orphanFiles: [] as string[], missingFiles: [] as string[] },
+    admin: { ok: true, count: 1 },
+    dataDir: { ok: true, path: dataDir, writable: true },
+    backupDir: { ok: true, path: backupDir, writable: true },
+  }
+}
+
 const state = vi.hoisted(() => ({
-  quickCheck: 'ok' as string,
-  adminCount: 1,
-  migrations: {
-    applied: Array.from({ length: 29 }, (_, i) => `000${i}_migracio`),
-    pending: [] as string[],
-    orphanFiles: [] as string[],
-    missingFiles: [] as string[],
-  },
+  selfTest: undefined as unknown,
   pdfEngine: 'off' as 'off' | 'chromium',
 }))
 
 vi.mock('../config.js', () => ({
   config: {
-    get databaseFile() {
-      return '/tmp/pp-test/produktivpro.sqlite'
-    },
-    get backupDir() {
-      return backupDir
-    },
     get pdfEngine() {
       return state.pdfEngine
     },
@@ -38,16 +37,7 @@ vi.mock('../config.js', () => ({
 
 vi.mock('../version.js', () => ({ APP_VERSION: '4.0.0-dev' }))
 
-vi.mock('../db/connection.js', () => ({
-  getSqlite: () => ({
-    pragma: (q: string) => (q === 'quick_check' ? [{ quick_check: state.quickCheck }] : []),
-    prepare: () => ({ get: () => ({ c: state.adminCount }) }),
-  }),
-}))
-
-// 5. döntés: a migrációs mag `inspectMigrations(sqlite, dir?)`-t exportál,
-// a `getMigrationStatus` név nem született meg.
-vi.mock('../db/migrate.js', () => ({ inspectMigrations: () => state.migrations }))
+vi.mock('../db/bootstrap.js', () => ({ runSelfTest: () => state.selfTest }))
 
 const { healthRoutes } = await import('./health.js')
 
@@ -59,14 +49,7 @@ async function buildTestApp() {
 }
 
 afterEach(() => {
-  state.quickCheck = 'ok'
-  state.adminCount = 1
-  state.migrations = {
-    applied: Array.from({ length: 29 }, (_, i) => `000${i}_migracio`),
-    pending: [],
-    orphanFiles: [],
-    missingFiles: [],
-  }
+  state.selfTest = healthySelfTest()
   state.pdfEngine = 'off'
 })
 
@@ -84,27 +67,21 @@ describe('GET /api/v1/health', () => {
 })
 
 describe('GET /api/v1/ready', () => {
-  // 8. döntés: a hiányzó PDF-motor DEGRADÁL — a feladatfájl eredeti mintája
-  // ("a hiányzó PDF-motor nem degradál", 200-at várva) a spec hibás
-  // minta-JSON-jára épült; a prózai szabály nyer (ld. task-11.md 2. lépés és
-  // 00-dontesek.md 8. döntés). Az alapállapot (state.pdfEngine === 'off')
+  // 8. döntés: a hiányzó PDF-motor DEGRADÁL — az alapállapot (pdfEngine: 'off')
   // ezért itt 503/degraded, nem 200/ok.
-  it('minden más rendben, de nincs PDF-motor esetén 503 degraded, a terv szerinti checks alakkal', async () => {
+  it('minden más rendben, de nincs PDF-motor esetén 503 degraded, a runSelfTest() + pdf alakkal', async () => {
     const app = await buildTestApp()
     const res = await app.inject({ method: 'GET', url: '/api/v1/ready' })
     expect(res.statusCode).toBe(503)
 
     const body = res.json()
     expect(body.status).toBe('degraded')
-    expect(Object.keys(body.checks)).toEqual(['db', 'migrations', 'admin', 'backupDir', 'pdf'])
-    expect(body.checks.db).toEqual({
-      ok: true,
-      file: '/tmp/pp-test/produktivpro.sqlite',
-      quickCheck: 'ok',
-    })
-    expect(body.checks.migrations).toEqual({ ok: true, applied: 29, pending: [], orphanFiles: [] })
+    expect(Object.keys(body.checks)).toEqual(['db', 'migrations', 'admin', 'dataDir', 'backupDir', 'pdf'])
+    expect(body.checks.db).toEqual({ ok: true, file: '/tmp/pp-test/produktivpro.sqlite', quickCheck: 'ok' })
+    expect(body.checks.migrations).toEqual({ ok: true, applied: 29, pending: [], orphanFiles: [], missingFiles: [] })
     expect(body.checks.admin).toEqual({ ok: true, count: 1 })
-    expect(body.checks.backupDir).toEqual({ ok: true, writable: true, lastBackup: null })
+    expect(body.checks.dataDir).toEqual({ ok: true, path: dataDir, writable: true })
+    expect(body.checks.backupDir).toEqual({ ok: true, path: backupDir, writable: true })
     expect(body.checks.pdf).toEqual({ ok: false, engine: 'off', reason: 'Nem található Chromium' })
     await app.close()
   })
@@ -121,12 +98,15 @@ describe('GET /api/v1/ready', () => {
   })
 
   it('migrációs drift esetén 503 degraded', async () => {
-    state.migrations = {
-      applied: Array.from({ length: 26 }, (_, i) => `000${i}_migracio`),
+    const selfTest = healthySelfTest()
+    selfTest.migrations = {
+      ok: false,
+      applied: 26,
       pending: ['0027_tools.sql'],
       orphanFiles: ['0099_kezzel_bemasolt.sql'],
       missingFiles: [],
     }
+    state.selfTest = selfTest
     const app = await buildTestApp()
     const res = await app.inject({ method: 'GET', url: '/api/v1/ready' })
     expect(res.statusCode).toBe(503)
@@ -138,7 +118,9 @@ describe('GET /api/v1/ready', () => {
   })
 
   it('hiányzó admin esetén 503 degraded', async () => {
-    state.adminCount = 0
+    const selfTest = healthySelfTest()
+    selfTest.admin = { ok: false, count: 0 }
+    state.selfTest = selfTest
     const app = await buildTestApp()
     const res = await app.inject({ method: 'GET', url: '/api/v1/ready' })
     expect(res.statusCode).toBe(503)
@@ -147,11 +129,24 @@ describe('GET /api/v1/ready', () => {
   })
 
   it('sérült adatbázis esetén 503 degraded', async () => {
-    state.quickCheck = '*** in database main ***'
+    const selfTest = healthySelfTest()
+    selfTest.db = { ok: false, file: '/tmp/pp-test/produktivpro.sqlite', quickCheck: '*** in database main ***' }
+    state.selfTest = selfTest
     const app = await buildTestApp()
     const res = await app.inject({ method: 'GET', url: '/api/v1/ready' })
     expect(res.statusCode).toBe(503)
     expect(res.json().checks.db.ok).toBe(false)
+    await app.close()
+  })
+
+  it('nem írható adatmappa esetén 503 degraded', async () => {
+    const selfTest = healthySelfTest()
+    selfTest.dataDir = { ok: false, path: dataDir, writable: false }
+    state.selfTest = selfTest
+    const app = await buildTestApp()
+    const res = await app.inject({ method: 'GET', url: '/api/v1/ready' })
+    expect(res.statusCode).toBe(503)
+    expect(res.json().checks.dataDir).toEqual({ ok: false, path: dataDir, writable: false })
     await app.close()
   })
 })
