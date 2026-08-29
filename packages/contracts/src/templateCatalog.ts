@@ -163,7 +163,9 @@ export const TEMPLATE_CATALOG: Record<TemplateKind, TemplateKindCatalog> = {
  * ------------------------------------------------------------------ */
 
 const PLACEHOLDER_RE = /\{\{([^{}]*)\}\}/g
-const LOOP_RE = /\{\{#items\}\}[\s\S]*?\{\{\/items\}\}/
+// Szóköz-toleráns: {{ #items }}/{{ /items }} is érvényes vezérlőjel — a v3-ban
+// az összes többi mező-helyőrző trimmel, a ciklusjelnek sem szabad kivételnek lennie.
+const LOOP_RE = /\{\{\s*#items\s*\}\}([\s\S]*?)\{\{\s*\/items\s*\}\}/
 
 /** A body ÖSSZES helyőrzője, trimmelve, előfordulási sorrendben (duplikátumokkal). */
 export function extractPlaceholders(body: string): string[] {
@@ -174,7 +176,7 @@ export function extractPlaceholders(body: string): string[] {
 
 /** A supports_items a body-ból SZÁMOLT érték, nem kézi kapcsoló (47. döntés). */
 export function deriveSupportsItems(body: string): boolean {
-  return body.includes('{{#items}}')
+  return /\{\{\s*#items\s*\}\}/.test(body)
 }
 
 export interface TemplateIssue {
@@ -196,14 +198,16 @@ export function validateTemplateBody(
   const cat = TEMPLATE_CATALOG[kind]
   const known = new Set([...cat.fields, ...cat.itemFields].map((field) => field.name))
 
-  const opens = (body.match(/\{\{#items\}\}/g) ?? []).length
-  const closes = (body.match(/\{\{\/items\}\}/g) ?? []).length
+  const opens = (body.match(/\{\{\s*#items\s*\}\}/g) ?? []).length
+  const closes = (body.match(/\{\{\s*\/items\s*\}\}/g) ?? []).length
   if (opens !== closes) {
-    issues.push({ placeholder: '#items', message: 'A {{#items}} ciklus nincs lezárva ({{/items}}).' })
+    issues.push({ placeholder: '#items', message: 'A {{#items}}/{{/items}} páros hiányos.' })
   } else if (opens > 1) {
     issues.push({ placeholder: '#items', message: 'Legfeljebb egy {{#items}} ciklus engedett.' })
   } else if (opens === 1 && cat.itemFields.length === 0) {
     issues.push({ placeholder: '#items', message: 'Ez a sablonfajta nem tételes — {{#items}} itt nem használható.' })
+  } else if (opens === 1 && !LOOP_RE.test(body)) {
+    issues.push({ placeholder: '#items', message: 'A {{/items}} megelőzi a {{#items}}-t.' })
   }
 
   /** A cikluson KÍVÜLI rész — az {{index}} csak belül érvényes. */
@@ -219,7 +223,9 @@ export function validateTemplateBody(
     }
     if (raw.startsWith('t.')) {
       const key = raw.slice(2).trim()
-      if (!(key in translations)) {
+      // Object.hasOwn — a `key in translations` átengedné az Object.prototype
+      // örökölt tagjait (pl. {{t.toString}} üres szótárral is "létező" kulcsnak látszana).
+      if (!Object.hasOwn(translations, key)) {
         issues.push({ placeholder: raw, message: `Hiányzó szótár-kulcs: ${key}` })
       }
       continue
@@ -279,11 +285,11 @@ export function fillTemplate(
   language: string,
   data: TemplateRenderData,
 ): string {
-  let html = body.replace(/\{\{t\.([^{}]+)\}\}/g, (_whole, rawKey: string) => {
+  let html = body.replace(/\{\{\s*t\.([^{}]+)\}\}/g, (_whole, rawKey: string) => {
     const entry = translations[rawKey.trim()]
     return escapeTemplateValue(entry?.[language] ?? entry?.hu)
   })
-  html = html.replace(/\{\{#items\}\}([\s\S]*?)\{\{\/items\}\}/, (_whole, section: string) =>
+  html = html.replace(LOOP_RE, (_whole, section: string) =>
     (data.items ?? [])
       .map((item, i) => fillSection(section, { ...data.fields, ...item, index: i + 1 }))
       .join(''),

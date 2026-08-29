@@ -94,12 +94,29 @@ describe('validateTemplateBody — a v1-es CMR-hiba nem születhet újra', () =>
     ]
     expect(validateTemplateBody('box-label', used.map((u) => `{{${u}}}`).join(''), {})).toHaveLength(0)
   })
+
+  it('fordított ciklus-sorrend ({{/items}} a {{#items}} előtt) → hiba', () => {
+    const issues = validateTemplateBody('delivery', '{{/items}}x{{#items}}', {})
+    expect(issues.length).toBeGreaterThan(0)
+  })
+
+  it('szóközös vezérlőjelek ({{ #items }} / {{ /items }}) is érvényes ciklusként validálnak', () => {
+    expect(validateTemplateBody('delivery', '{{ #items }}x{{ /items }}', {})).toHaveLength(0)
+  })
+
+  it('{{t.toString}} üres szótárral is hiányzó kulcs (nem az Object.prototype öröksége)', () => {
+    expect(validateTemplateBody('delivery', '{{t.toString}}', {})).toHaveLength(1)
+  })
 })
 
 describe('deriveSupportsItems', () => {
   it('a szerver számolja, nem kézi kapcsoló (47. döntés)', () => {
     expect(deriveSupportsItems('{{#items}}x{{/items}}')).toBe(true)
     expect(deriveSupportsItems('<p>{{customerName}}</p>')).toBe(false)
+  })
+
+  it('szóközös {{ #items }} is tételesként ismerhető fel', () => {
+    expect(deriveSupportsItems('{{ #items }}x{{ /items }}')).toBe(true)
   })
 })
 
@@ -136,6 +153,30 @@ describe('fillTemplate', () => {
     expect(html).toContain('&lt;script&gt;')
     expect(html).toContain('&amp;')
     expect(html).toContain('&quot;Kft&quot;')
+  })
+
+  it('{{ t.cim }} szóközökkel is helyettesítődik (nyelvtan-aszimmetria javítva)', () => {
+    expect(fillTemplate('{{ t.cim }}', translations, 'hu', { fields: {} })).toBe('Szállítólevél')
+  })
+
+  it('szóközös vezérlőjelekkel ({{ #items }}…{{ /items }}) is ciklusként tölt ki', () => {
+    const html = fillTemplate('{{ #items }}x{{ /items }}', {}, 'hu', {
+      fields: {},
+      items: [{}, {}],
+    })
+    expect(html).toBe('xx')
+  })
+
+  it('a 0 érvényes érték, nem hiányzik — nem lesz kötőjel', () => {
+    expect(fillTemplate('{{quantity}}', {}, 'hu', { fields: { quantity: 0 } })).toBe('0')
+  })
+
+  it('tétel-adatban lévő literális {{index}} nem cserélődik újra (kétmenetes védelem)', () => {
+    const html = fillTemplate('{{#items}}{{productName}}{{/items}}', {}, 'hu', {
+      fields: {},
+      items: [{ productName: '{{index}}' }],
+    })
+    expect(html).toContain('&#123;&#123;')
   })
 
   it('extractPlaceholders: egyedi nevek, trimmelt alak', () => {
