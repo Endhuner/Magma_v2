@@ -111,12 +111,21 @@ export interface CrudOptions<TInsert extends ZodTypeAny, TUpdate extends ZodType
   /**
    * A create-tranzakción BELÜL, az INSERT előtt fut. Ugyanazon a kapcsolaton
    * írhat (getSqlite()), ahogy a recordAudit; dobása mindent visszagörget.
+   *
+   * ÉLES PEREM: SQLITE_BUSY-retry újrafuttatja a horgot — a DB-hatás
+   * visszagörgetve, de a values mutációja MEGMARAD a próbálkozások között:
+   * csak idempotens (értékadó) gazdagítást írj.
    */
   beforeCreate?: (values: Row, actor: AuditActor) => void
   /**
    * Az update-tranzakción BELÜL, az UPDATE előtt fut, a RÉGI sorral és a
-   * (már szerializált) patch-csel. A patch-et GAZDAGÍTHATJA (származtatott
-   * mező). Dobása mindent visszagörget.
+   * (már szerializált) patch-csel. Ugyanazon a kapcsolaton írhat (getSqlite()),
+   * ahogy a recordAudit. A patch-et GAZDAGÍTHATJA (származtatott mező).
+   * Dobása mindent visszagörget.
+   *
+   * ÉLES PEREM: SQLITE_BUSY-retry újrafuttatja a horgot — a DB-hatás
+   * visszagörgetve, de a patch mutációja MEGMARAD a próbálkozások között:
+   * csak idempotens (értékadó) gazdagítást írj.
    */
   beforeUpdate?: (before: Row, patch: Row, actor: AuditActor) => void
 }

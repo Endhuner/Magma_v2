@@ -1,5 +1,5 @@
 import Fastify from 'fastify'
-import { describe, expect, it, beforeEach, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { buildTestApp } from '../test/helpers.js'
 import { getSqlite } from '../db/connection.js'
 import { customers } from '../db/schema.js'
@@ -20,7 +20,7 @@ async function buildHookApp(hooks: {
   beforeCreate?: (values: Record<string, unknown>, actor: unknown) => void
   beforeUpdate?: (before: Record<string, unknown>, patch: Record<string, unknown>, actor: unknown) => void
 }) {
-  const base = await buildTestApp() // DB + migrációk + admin dev-bypass él
+  await buildTestApp() // DB + migrációk + admin dev-bypass él (a visszatérési értéke itt nem kell)
   const app = Fastify({ logger: false })
   // A helpers.ts regisztrációs mintája: registerErrorHandler (+
   // registerRequestContext), hogy a hibaboríték és a státuszkódok ugyanúgy
@@ -46,7 +46,7 @@ async function buildHookApp(hooks: {
     { prefix: '/api/v1' },
   )
   await app.ready()
-  return { base, app }
+  return { app }
 }
 
 describe('crudFactory — tranzakción belüli horgok', () => {
@@ -112,4 +112,38 @@ describe('crudFactory — tranzakción belüli horgok', () => {
     const after = getSqlite().prepare('SELECT name FROM customers WHERE id = ?').get(row.id) as { name: string }
     expect(after.name).toBe('Marad Kft.')
   })
+
+  it(
+    'a beforeUpdate gazdagíthatja a patch-et — a származtatott mező a válaszban és az audit-diffben is megjelenik ' +
+      '(MEGLÉVŐ viselkedést rögzít: az objektum-mutáció a tx.update előtt fut le, nem új kódot hajt)',
+    async () => {
+      const { app } = await buildHookApp({
+        beforeUpdate: (_before, patch) => { patch.city = 'Származtatott' },
+      })
+      const created = await app.inject({
+        method: 'POST', url: '/api/v1/hook-customers', payload: { name: 'Gazdagított Kft.' },
+      })
+      const row = created.json() as { id: string; updatedAt: string }
+      const res = await app.inject({
+        method: 'PATCH', url: `/api/v1/hook-customers/${row.id}`,
+        headers: { 'x-if-unmodified-since': row.updatedAt },
+        payload: { name: 'Gazdagított Kft. (módosítva)' },
+      })
+      expect(res.statusCode).toBe(200)
+      expect(res.json().city).toBe('Származtatott')
+
+      const afterRow = getSqlite().prepare('SELECT city FROM customers WHERE id = ?').get(row.id) as {
+        city: string
+      }
+      expect(afterRow.city).toBe('Származtatott')
+
+      const auditRow = getSqlite()
+        .prepare(
+          `SELECT changes FROM audit_log WHERE entity_id = ? AND action = 'update' ORDER BY created_at DESC LIMIT 1`,
+        )
+        .get(row.id) as { changes: string | null }
+      const changes = JSON.parse(auditRow.changes ?? '[]') as Array<{ field: string }>
+      expect(changes.some((change) => change.field === 'city')).toBe(true)
+    },
+  )
 })
