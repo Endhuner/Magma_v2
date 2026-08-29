@@ -2007,7 +2007,9 @@ for i in 1 2 3 4 5 6; do
     -H 'content-type: application/json' -d '{"userId":"<id>","pin":"9999"}'
 done; echo
 ```
-Elvárt: `401 401 401 401 401 429` — az ötödik hibás próba után zárolás, és a `429` testében ott a `retryAfterSec`.
+Elvárt: `401 401 401 401 429 429` — az **ötödik** hibás próba már `429`-et ad, és a testében ott a `retryAfterSec`.
+
+*(Miért nem `401×5, majd 429`: a `lockout.ts` `recordFailure`-je magánál az ötödik hívásnál állítja `locked: true`-ra az állapotot — a `lockout.test.ts` ezt kifejezetten elvárja. Az ötödik válasz tehát már a zárolás, nem az ötödik elutasítás.)*
 
 - [ ] **6. lépés: commit**
 
