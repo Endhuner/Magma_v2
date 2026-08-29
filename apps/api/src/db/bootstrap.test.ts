@@ -33,6 +33,7 @@ const configMock = {
   startupSelftest: true,
   seedAdminName: 'Admin',
   seedAdminPin: null as string | null,
+  devAuthBypass: false,
 }
 
 vi.mock('../config.js', () => ({ config: configMock }))
@@ -63,6 +64,7 @@ beforeEach(() => {
   configMock.databaseFile = path.join(root, 'produktivpro.sqlite')
   configMock.backupDir = path.join(root, 'backups')
   configMock.seedAdminPin = null
+  configMock.devAuthBypass = false
 })
 
 afterEach(async () => {
@@ -112,6 +114,36 @@ describe('seedAdmin', () => {
     const { seedAdmin } = await import('./bootstrap.js')
 
     expect(() => seedAdmin(log, () => 'hash')).toThrow(/SEED_ADMIN_PIN/)
+  })
+})
+
+describe('seedDevBypassUser', () => {
+  it("valódi 'dev-admin' sort hoz létre, pin_hash NÉLKÜL (nem login-azonosító)", async () => {
+    await openTestDb()
+    const { seedDevBypassUser } = await import('./bootstrap.js')
+    const { getSqlite } = await import('./connection.js')
+
+    seedDevBypassUser(log)
+
+    const row = getSqlite()
+      .prepare("SELECT role, pin_hash AS pinHash FROM users WHERE id = 'dev-admin'")
+      .get() as { role: string; pinHash: string | null } | undefined
+    expect(row?.role).toBe('admin')
+    expect(row?.pinHash).toBeNull()
+  })
+
+  it('idempotens: kétszer hívva sem duplikál', async () => {
+    await openTestDb()
+    const { seedDevBypassUser } = await import('./bootstrap.js')
+    const { getSqlite } = await import('./connection.js')
+
+    seedDevBypassUser(log)
+    seedDevBypassUser(log)
+
+    const count = getSqlite().prepare("SELECT count(*) AS n FROM users WHERE id = 'dev-admin'").get() as {
+      n: number
+    }
+    expect(count.n).toBe(1)
   })
 })
 
@@ -334,6 +366,69 @@ describe('bootstrap() — integráció (valódi mappa, valódi SQLite)', () => {
     // Az ÉLŐ adatbázis viszont MÁR a migráció UTÁNI állapotot mutatja.
     const liveColumns = getSqlite().prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>
     expect(liveColumns.map((c) => c.name)).toContain('proba')
+  })
+})
+
+/**
+ * DEV_AUTH_BYPASS a teljes `bootstrap()`-on át — a SORREND a lényeg: a
+ * `seedDevBypassUser`-nek a `seedAdmin` UTÁN kell futnia. Ha felcserélődne,
+ * a `users` tábla már nem volna üres a `seedAdmin` hívásakor, az NÉMÁN
+ * kihagyná az első, PIN-nel belépni tudó admin létrehozását — a lenti első
+ * teszt `realAdmin` kereséssel pont ezt buktatná le.
+ */
+describe('bootstrap() — DEV_AUTH_BYPASS integráció', () => {
+  beforeEach(() => {
+    configMock.migrationsDir = REAL_MIGRATIONS_DIR
+    configMock.seedAdminPin = '1234'
+    configMock.devAuthBypass = true
+  })
+
+  it('VALÓDI admin (pin_hash-sel) ÉS a dev-admin sor is létrejön — ebben a sorrendben', async () => {
+    const { bootstrap } = await import('./bootstrap.js')
+    const { getSqlite } = await import('./connection.js')
+
+    await bootstrap({ log, hashPin: (pin) => `hash:${pin}` })
+
+    const rows = getSqlite()
+      .prepare('SELECT id, role, pin_hash AS pinHash FROM users')
+      .all() as Array<{ id: string; role: string; pinHash: string | null }>
+
+    // KÉT sor: a valódi (PIN-nel belépni tudó) admin ÉS a dev-bypass fantomja.
+    expect(rows).toHaveLength(2)
+
+    const realAdmin = rows.find((r) => r.pinHash !== null)
+    expect(realAdmin).toBeDefined()
+    expect(realAdmin?.role).toBe('admin')
+    expect(realAdmin?.pinHash).toBe('hash:1234')
+
+    const devUser = rows.find((r) => r.id === 'dev-admin')
+    expect(devUser).toBeDefined()
+    expect(devUser?.role).toBe('admin')
+    expect(devUser?.pinHash).toBeNull()
+  })
+
+  it('DEV_AUTH_BYPASS=false mellett NEM jön létre dev-admin sor', async () => {
+    configMock.devAuthBypass = false
+    const { bootstrap } = await import('./bootstrap.js')
+    const { getSqlite } = await import('./connection.js')
+
+    await bootstrap({ log, hashPin: (pin) => `hash:${pin}` })
+
+    const devUser = getSqlite().prepare("SELECT id FROM users WHERE id = 'dev-admin'").get()
+    expect(devUser).toBeUndefined()
+  })
+
+  it('kétszer futtatva idempotens: nem hoz létre második dev-admin sort', async () => {
+    const { bootstrap } = await import('./bootstrap.js')
+    const { getSqlite } = await import('./connection.js')
+
+    await bootstrap({ log, hashPin: (pin) => `hash:${pin}` })
+    await bootstrap({ log, hashPin: (pin) => `hash:${pin}` })
+
+    const count = getSqlite().prepare("SELECT count(*) AS n FROM users WHERE id = 'dev-admin'").get() as {
+      n: number
+    }
+    expect(count.n).toBe(1)
   })
 })
 

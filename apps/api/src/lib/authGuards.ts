@@ -15,8 +15,13 @@ import { config } from '../config.js'
 import { sendError } from './errors.js'
 import type { CurrentUser, UserRole } from './authPlugin.js'
 
-/** Fejlesztői megkerülés: fake admin, hogy az audit-napló ne legyen üres. */
-const DEV_USER: CurrentUser = { id: 'dev-admin', name: 'Fejlesztői admin', role: 'admin' }
+/**
+ * Fejlesztői megkerülés: fake admin, hogy az audit-napló ne legyen üres.
+ * Exportált, hogy a `bootstrap.ts` a VALÓDI `users`-sort ugyanezzel az
+ * id-vel/névvel hozza létre (`seedDevBypassUser`) — egy hely a névért,
+ * nem két, egymástól függetlenül karbantartott literál.
+ */
+export const DEV_USER: CurrentUser = { id: 'dev-admin', name: 'Fejlesztői admin', role: 'admin' }
 
 function applyDevBypass(req: FastifyRequest): void {
   // A `formatUser` alakját utánozzuk: { id, name, role } — NEM { sub, ... }.

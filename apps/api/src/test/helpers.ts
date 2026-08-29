@@ -32,6 +32,7 @@ vi.mock('../config.js', () => ({
 
 const { closeDatabase, openDatabase } = await import('../db/connection.js')
 const { runMigrations } = await import('../db/migrate.js')
+const { seedDevBypassUser } = await import('../db/bootstrap.js')
 const { registerErrorHandler, apiNotFoundHandler } = await import('../lib/errorHandler.js')
 const { genReqId, registerRequestContext } = await import('../lib/requestContext.js')
 const { customersRoutes } = await import('../routes/customers.js')
@@ -60,16 +61,14 @@ export async function buildTestApp(): Promise<FastifyInstance> {
   const { sqlite } = openDatabase(path.join(dir, 'teszt.sqlite'), silentLog)
   await runMigrations({ sqlite, log: silentLog, dir: migrationsDir })
 
-  // A `authGuards.ts` DEV_USER-je (`id: 'dev-admin'`) NEM létező sorra mutat —
-  // az `audit_log.user_id` és a `trash.deleted_by` viszont valódi idegenkulcs
-  // a `users` táblára (`foreign_keys = ON`). Valódi sor nélkül minden mutáció
-  // az audit-írásnál idegenkulcs-hibával bukna. Ezt a sort a fejlesztői
-  // megkerülés személyazonossága kedvéért itt hozzuk létre — ugyanaz a hiány,
-  // ami egy éles DEV_AUTH_BYPASS-szal indított, friss adatbázisú szerveren is
-  // jelentkezne.
-  sqlite
-    .prepare(`INSERT INTO users (id, name, role, active) VALUES ('dev-admin', 'Fejlesztői admin', 'admin', 1)`)
-    .run()
+  // A `bootstrap.ts` `seedDevBypassUser`-je hozza létre a `authGuards.ts`
+  // DEV_USER-jének (`id: 'dev-admin'`) megfelelő VALÓDI sort — ugyanazt a
+  // függvényt, amit egy éles DEV_AUTH_BYPASS-szal indított szerver a
+  // `bootstrap()`-ban hívna. Enélkül az `audit_log.user_id` és a
+  // `trash.deleted_by` idegenkulcsa (`foreign_keys = ON`) az első
+  // mutációnál elbukna. Közvetlen hívás kell, mert ez a teszt-út nem fut
+  // végig a teljes `bootstrap()`-on (ld. a fájl fejlécét).
+  seedDevBypassUser(silentLog)
 
   const app = Fastify({ genReqId, logger: false })
   registerErrorHandler(app)

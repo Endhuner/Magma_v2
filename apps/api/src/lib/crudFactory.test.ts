@@ -1,5 +1,7 @@
 import { describe, expect, it, beforeEach } from 'vitest'
 import { buildTestApp, seedCustomer } from '../test/helpers.js'
+import { getSqlite } from '../db/connection.js'
+import { subscribe, type SseEvent } from './sseBroadcaster.js'
 
 describe('crudFactory — kötelező verzióellenőrzés HTTP-szinten', () => {
   let app: Awaited<ReturnType<typeof buildTestApp>>
@@ -69,5 +71,52 @@ describe('crudFactory — kötelező verzióellenőrzés HTTP-szinten', () => {
     expect(lomtar.json().items).toContainEqual(
       expect.objectContaining({ entityType: 'customer', entityId: id, entityName: 'Törlendő Kft.' }),
     )
+  })
+
+  it('DEV_AUTH_BYPASS mellett a mutáció auditja VALÓDI felhasználóra hivatkozik, nem fantom sorra', async () => {
+    const { id } = await seedCustomer(app, { name: 'Auditált Kft.' })
+
+    const auditRow = getSqlite()
+      .prepare("SELECT user_id AS userId FROM audit_log WHERE entity_id = ? AND action = 'create'")
+      .get(id) as { userId: string | null } | undefined
+    expect(auditRow?.userId).toBe('dev-admin')
+
+    // A hivatkozott felhasználó TÉNYLEG létezik a `users` táblában — enélkül
+    // ez az egész írás idegenkulcs-hibával bukott volna (foreign_keys = ON).
+    const userRow = getSqlite().prepare('SELECT id FROM users WHERE id = ?').get(auditRow?.userId)
+    expect(userRow).toBeDefined()
+  })
+
+  it('visszagörgetett tranzakcióról NEM megy ki SSE-esemény (39. szabály)', async () => {
+    const events: SseEvent[] = []
+    const unsubscribe = subscribe((event) => events.push(event))
+
+    try {
+      // A dev-admin felhasználó törlésével kényszerítjük ki az idegenkulcs-hibát:
+      // a KÖVETKEZŐ mutáció audit-írása (user_id='dev-admin') elbukik, a teljes
+      // tranzakció (a rekord-írással együtt) visszagördül.
+      getSqlite().prepare("DELETE FROM users WHERE id = 'dev-admin'").run()
+
+      const res = await app.inject({
+        method: 'POST', url: '/api/v1/customers',
+        payload: { name: 'Visszagörgetett Kft.' },
+      })
+
+      // A `recordAudit` (auditService.ts) MINDEN naplózási hibát INTERNAL-lá
+      // egyszerűsít (a busy-eset kivételével) — a lényeg itt nem a pontos
+      // hibakód, hanem hogy a mutáció TÉNYLEG elbukott és visszagördült.
+      expect(res.statusCode).toBe(500)
+      expect(res.json().error.code).toBe('INTERNAL')
+
+      // A rekord SEM jött létre — valódi rollback, nem csak egy néma broadcast-kihagyás.
+      const created = getSqlite()
+        .prepare('SELECT count(*) AS n FROM customers WHERE name = ?')
+        .get('Visszagörgetett Kft.') as { n: number }
+      expect(created.n).toBe(0)
+
+      expect(events).toHaveLength(0)
+    } finally {
+      unsubscribe()
+    }
   })
 })

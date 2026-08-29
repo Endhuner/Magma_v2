@@ -20,6 +20,7 @@ import { sql } from 'drizzle-orm'
 import type { Logger } from 'pino'
 import { config } from '../config.js'
 import { withBusyRetry } from '../lib/errors.js'
+import { DEV_USER } from '../lib/authGuards.js'
 import { getDb, getSqlite, openDatabase, quickCheck, registerGracefulShutdown } from './connection.js'
 import { inspectMigrations, runMigrations, type MigrationStatus } from './migrate.js'
 import { users } from './schema.js'
@@ -142,6 +143,44 @@ export function seedAdmin(
 }
 
 /**
+ * DEV_AUTH_BYPASS: az `authGuards.ts` `dev-admin` felhasználója valódi sorra
+ * mutasson a `users` táblában — különben az első mutáló írás az `audit_log`
+ * (és a lomtár `trash.deleted_by`) idegenkulcs-ellenőrzésén bukik, mert
+ * `foreign_keys = ON` mellett a hivatkozott szülősor nem létezik.
+ *
+ * SORREND: ez a hívó (`bootstrap()`) MINDIG a `seedAdmin()` UTÁN hívja. Ha
+ * fordítva történne, a `users` tábla már nem volna üres, amikor a
+ * `seedAdmin` lefut — az NÉMÁN kihagyná az első, PIN-nel belépni tudó admin
+ * létrehozását. A rendszer elindulna, a dev-bypass működne, de PIN-es
+ * belépés soha nem lenne lehetséges egy friss adatmappán.
+ *
+ * `pinHash: null` — ez a sor NEM login-azonosító, kizárólag az idegenkulcs
+ * célpontja. Idempotens (`onConflictDoNothing`): újraindításkor, meglévő
+ * adatbázison sem hoz létre második sort.
+ */
+export function seedDevBypassUser(log: Logger): void {
+  const now = new Date().toISOString()
+  const result = getDb()
+    .insert(users)
+    .values({
+      id: DEV_USER.id,
+      name: DEV_USER.name,
+      role: DEV_USER.role,
+      notes: 'DEV_AUTH_BYPASS automatikus felhasználója — csak az audit-napló idegenkulcsához kell, PIN-nel nem lehet vele belépni.',
+      pinHash: null,
+      active: true,
+      lastLoginAt: null,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .onConflictDoNothing()
+    .run()
+  if (result.changes > 0) {
+    log.warn(`[bootstrap] DEV_AUTH_BYPASS felhasználó létrehozva: '${DEV_USER.id}' — csak fejlesztéshez!`)
+  }
+}
+
+/**
  * Induláskori önteszt. Ugyanezt hívja a `GET /api/v1/ready` és a
  * `npm run doctor` is — így semmi nem marad csak az indulási logban.
  */
@@ -244,6 +283,12 @@ export async function bootstrap(opts: BootstrapOptions): Promise<BootstrapResult
   if (!admin.created && admin.count > 0) {
     log.debug(`[bootstrap] ${admin.count} felhasználó van, admin-seedelés kihagyva`)
   }
+
+  // 5b. DEV_AUTH_BYPASS fantom-felhasználója — KIZÁRÓLAG a valódi admin UTÁN
+  // (ld. `seedDevBypassUser` fejléce: a sorrend felcserélése néma
+  // admin-kihagyást okozna). Production-ben `config.devAuthBypass` már a
+  // config.ts Zod-sémája miatt sem lehet igaz, ide tehát nem juthat el.
+  if (config.devAuthBypass) seedDevBypassUser(log)
 
   // 6. Önteszt.
   const checks = runSelfTest()
