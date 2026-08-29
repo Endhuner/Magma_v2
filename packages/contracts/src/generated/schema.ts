@@ -4,11 +4,8 @@
 // A CI diffeli ezt a fájlt; eltérés = build-hiba.
 
 import { createInsertSchema, createSelectSchema } from 'drizzle-zod'
-// A 'zod/v4' aljelentés kell, nem a sima 'zod': a drizzle-zod 0.8 a zod v4
-// magjára épül, a telepített zod 3.25+ pedig ezt a magot a v4 aljelentés
-// alatt hordozza — a sima 'zod' import (v3 API) itt típushibát adna.
-import type { z } from 'zod/v4'
-import * as schema from '@produktivpro/api/db/schema'
+import type { z } from 'zod'
+import * as schema from '@produktivpro/api/src/db/schema.js'
 
 /** `users` — User */
 export const userSelectSchema = createSelectSchema(schema.users)
