@@ -12,7 +12,7 @@ Négy ellentmondás a **tervdokumentumokban** volt, nem a kódban — azokat má
 
 ## Hogyan hivatkozz egy döntésre
 
-A számozás **folyamatos, 1-től 44-ig**, körökre bontva:
+A számozás **folyamatos, 1-től 50-ig**, körökre bontva:
 
 | Kör | Globális számok | Miről szól |
 |---|---|---|
@@ -455,7 +455,7 @@ A számozás **folyamatos, 1-től 44-ig**, körökre bontva:
 
 **A baj.** A `POST /generate-pdf` bemenete `{ html, filename }` — vagyis a sablon-kitöltés a kliensen marad, a szerver csak nyomtat. A rés-lista 11. tétele ezzel szemben „szerveroldali sablon-kitöltés és renderelés"-t ír elő. A következmény kétirányú: (a) a most megszületett `template_bindings` tábla és a `customer > product > default` feloldás egyetlen fogyasztó nélkül marad, ahogy az `allocateSequence()` (SZL/CMR foglalás) is — három kész mag hívó nélkül; (b) egy bejelentkezett felhasználó tetszőleges HTML-t küldhet a Chromiumba, és a sablon gépenként eltérhet, ami pont a v3 „minden gépen más" osztálya.
 
-**Döntés.** A spec nyer: a végpont bemenete `{ kind, entityId }` (esetleg `overrides`), a HTML a szerveren áll össze a feloldott sablonból, a szükséges sorszám pedig UGYANABBAN a tranzakcióban foglalódik az `allocateSequence`-szel. A jelenlegi `{ html }` alak legfeljebb átmeneti állapotként tartható meg, és akkor is csak `requireRole('admin')` mögött — de a 19. lépésnél cserélendő, mert a sablonrendszernek enélkül nincs értelme.
+**Döntés.** A spec nyer: a végpont bemenete `{ kind, entityId }` (esetleg `overrides`), a HTML a szerveren áll össze a feloldott sablonból, a szükséges sorszám pedig UGYANABBAN a tranzakcióban foglalódik az `allocateSequence`-szel. A jelenlegi `{ html }` alak legfeljebb átmeneti állapotként tartható meg, és akkor is csak `requireRole('admin')` mögött — de a 19. lépésnél cserélendő, mert a sablonrendszernek enélkül nincs értelme. *(Kiegészítés — 4. kör, 2026-08-29: a `{ kind, entityId }` út a 6. tervben elkészül; a `{ html }` ág admin mögött TARTÓSAN megmarad hibakereső-útként — normál folyamatbeli fogyasztója nincs, a szerkesztő előnézete kliens-oldali kitöltés, nem szerverhívás.)*
 
 ### 44. jelenlet-backend (attendance.ts, leave.ts, appSettings.ts) ↔ konkurencia-sse (crudFactory.ts, sseBroadcaster.ts)
 
@@ -471,7 +471,7 @@ A számozás **folyamatos, 1-től 44-ig**, körökre bontva:
 
 Ez a kör nem illesztési vizsgálatból, hanem **tervezési körből** született (2026-08-29): a 2. terv lezárásakor három kész magnak (`template_bindings`, a `customer > product > default` feloldás, `allocateSequence`) nem volt hívója. A döntések a v3.5.1 **élő adatainak** felméréséből indultak: 9 mentett sablon, 4 renderelő, 4 különböző helyőrző-szótár, és semmi nem ellenőrizte az egyezésüket.
 
-**45. Valódi verziótörténet.** A v3-ban a verziózás másolással megy (`_v2`, `_v3(másolat)`, dátumozott nevek) — a felmérés szerint a másolatok pont a hibás helyőrzőjű sablonok után születtek, mert se történet, se validálás nem volt. Az új `document_template_versions` tábla minden tartalmi mentés (body/styles/layout/translations változás) előtt elteszi a régi állapotot, a mentéssel **egy tranzakcióban** (a `crudFactory` új `beforeUpdate` horgán át). A **visszaállítás nem külön végpont**: a kliens a verzió tartalmát PATCH-eli vissza — így ingyen kapja a 428/409-et, az auditot és az automatikus verzió-mentést. Darablimit nincs (pár KB-os sorok). A `template_id` oszlopon **szándékosan nincs idegen kulcs**: a lomtárba helyezés törli az eredeti sort, és egy FK vagy a történetet törölné (CASCADE), vagy a törlést blokkolná (sima FK). Az árván maradt verziósorok pár KB-nyi, láthatatlan szemetet érnek — elfogadott ár.
+**45. Valódi verziótörténet.** A v3-ban a verziózás másolással megy (`_v2`, `_v3(másolat)`, dátumozott nevek) — a felmérés szerint a másolatok pont a hibás helyőrzőjű sablonok után születtek, mert se történet, se validálás nem volt. Az új `document_template_versions` tábla minden tartalmi mentés (name/body/styles/layout/translations változás) előtt elteszi a régi állapotot, a mentéssel **egy tranzakcióban** (a `crudFactory` új `beforeUpdate` horgán át). A **visszaállítás nem külön végpont**: a kliens a verzió tartalmát PATCH-eli vissza — így ingyen kapja a 428/409-et, az auditot és az automatikus verzió-mentést. Darablimit nincs (pár KB-os sorok). A `template_id` oszlopon **szándékosan nincs idegen kulcs**: a lomtárba helyezés törli az eredeti sort, és egy FK vagy a történetet törölné (CASCADE), vagy a törlést blokkolná (sima FK). Az árván maradt verziósorok pár KB-nyi, láthatatlan szemetet érnek — elfogadott ár.
 
 **46. Sablon-szintű szótár.** A magyar és az „angol" szállítólevél-sablon **bájtra azonos szerkezetű és CSS-ű** — csak 6 felirat tér el (és az „angol" valójában kétnyelvű: „Qty (pcs) / Mennyiség (db)"). `translations` JSON-oszlop (`{kulcs: {hu, en, de}}`), a body `{{t.kulcs}}`-csal hivatkozik; a renderelés nyelve a vevő `language` mezője, fallback `hu`. Az átvett sablonok **nem** konvertálódnak erőből — a kétnyelvű feliratok maradnak, a szótár akkor kerül használatba, amikor a szerkesztőben szétszeded őket.
 

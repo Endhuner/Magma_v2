@@ -181,7 +181,7 @@ document_templates
 
 document_template_versions
   id, template_id (SZÁNDÉKOSAN FK nélkül — a lomtár-kompatibilitás miatt, ld. 45. döntés),
-  version (fajtánként növekvő), name, body, styles, layout, translations,
+  version (sablononként növekvő), name, body, styles, layout, translations,
   supports_items, saved_by, created_at
   UNIQUE (template_id, version)
 
