@@ -5,7 +5,7 @@
 
 import { createInsertSchema, createSelectSchema } from 'drizzle-zod'
 import type { z } from 'zod'
-import * as schema from '@produktivpro/api/src/db/schema.js'
+import * as schema from '../../../../apps/api/src/db/schema.ts'
 
 /** `users` — User */
 export const userSelectSchema = createSelectSchema(schema.users)

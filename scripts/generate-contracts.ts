@@ -23,6 +23,15 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 /** A generált fájl helye a repóban. */
 export const OUTPUT_FILE = path.resolve(here, '../packages/contracts/src/generated/schema.ts')
 
+// RELATÍV útvonal a '@produktivpro/api' csomagnév helyett — SZÁNDÉKOS (ld.
+// packages/contracts/src/index.ts fejléce): az apps/api csomagnak nincs
+// package.json main/exports mezője, tehát ez mindig a nyers .ts forrást
+// töltené be — de egy csomagnév-alapú (nem relatív) specifikátor '.ts'
+// kiterjesztéssel a `tsc` EMIT lépését töri (TS2877: csak relatív útvonalnál
+// tudja a fordítás '.js'-re írni). Relatív útvonallal ez nem probléma: a
+// `rewriteRelativeImportExtensions` (tsconfig.base.json) fordításkor '.js'-re
+// írja, dev-ben és a fordított kiszolgálásnál pedig a nyers .ts-t tölti be
+// közvetlenül a fájlrendszerből, csomag-feloldás nélkül.
 const HEADER = `// GENERÁLT FÁJL — NE SZERKESZD KÉZZEL.
 // Forrás: apps/api/src/db/schema.ts
 // Újragenerálás: npm run contracts
@@ -30,7 +39,7 @@ const HEADER = `// GENERÁLT FÁJL — NE SZERKESZD KÉZZEL.
 
 import { createInsertSchema, createSelectSchema } from 'drizzle-zod'
 import type { z } from 'zod'
-import * as schema from '@produktivpro/api/src/db/schema.js'
+import * as schema from '../../../../apps/api/src/db/schema.ts'
 `
 
 function lowerFirst(value: string): string {
