@@ -147,14 +147,14 @@ describe('bootstrap() — integráció (valódi mappa, valódi SQLite)', () => {
     }
   })
 
-  it('boldog út: friss adatmappán végigfut, migrál (mind a hét tábla), pontosan egy admint seedel, az önteszt a valósággal egyezik', async () => {
+  it('boldog út: friss adatmappán végigfut, migrál (mind a huszonkilenc tábla), pontosan egy admint seedel, az önteszt a valósággal egyezik', async () => {
     const { bootstrap } = await import('./bootstrap.js')
     const { getSqlite } = await import('./connection.js')
 
     const result = await bootstrap({ log, hashPin: (pin) => `hash:${pin}` })
 
     expect(result.migrations.ok).toBe(true)
-    expect(result.migrations.applied).toEqual(['0000_vaz'])
+    expect(result.migrations.applied).toEqual(['0000_vaz', '0001_torzsadat_termeles_sablonok'])
     expect(result.degraded).toEqual([])
 
     const sqlite = getSqlite()
@@ -170,8 +170,30 @@ describe('bootstrap() — integráció (valódi mappa, valódi SQLite)', () => {
         'app_settings',
         'attendance_punches',
         'audit_log',
+        'customers',
+        'delivery_notes',
         'document_sequences',
+        'document_templates',
+        'filled_forms',
+        'inventory_items',
+        'inventory_transactions',
         'leave_requests',
+        'machine_maintenance',
+        'machine_planning_assignments',
+        'machine_planning_log',
+        'machines',
+        'materials',
+        'messages',
+        'orders',
+        'price_lists',
+        'product_datasheets',
+        'production_defects',
+        'production_logs',
+        'production_shifts',
+        'products',
+        'quotes',
+        'template_bindings',
+        'tools',
         'trash',
         'users',
       ].sort()
@@ -284,7 +306,11 @@ describe('bootstrap() — integráció (valódi mappa, valódi SQLite)', () => {
 
     const result = await bootstrap({ log, hashPin: (pin) => `hash:${pin}` })
 
-    expect(result.migrations.applied).toEqual(['0000_vaz', '0001_teszt_oszlop'])
+    expect(result.migrations.applied).toEqual([
+      '0000_vaz',
+      '0001_torzsadat_termeles_sablonok',
+      '0001_teszt_oszlop',
+    ])
 
     // Pontosan egy mentés készült — a MÁSODIK bootstrap-hívás pending
     // migrációja előtt (az elsőnél még nem volt mit menteni).

@@ -42,7 +42,7 @@ describe('leave_requests séma', () => {
 })
 
 describe('CONTRACT_NAMES', () => {
-  it('minden váz-táblához tartozik szerződés-név', () => {
+  it('minden táblához tartozik szerződés-név', () => {
     expect(Object.keys(CONTRACT_NAMES)).toEqual([
       'users',
       'auditLog',
@@ -51,6 +51,28 @@ describe('CONTRACT_NAMES', () => {
       'documentSequences',
       'attendancePunches',
       'leaveRequests',
+      'customers',
+      'products',
+      'materials',
+      'tools',
+      'machines',
+      'machineMaintenance',
+      'orders',
+      'deliveryNotes',
+      'inventoryItems',
+      'inventoryTransactions',
+      'productionShifts',
+      'productionDefects',
+      'productionLogs',
+      'machinePlanningAssignments',
+      'machinePlanningLog',
+      'documentTemplates',
+      'templateBindings',
+      'messages',
+      'quotes',
+      'priceLists',
+      'productDatasheets',
+      'filledForms',
     ])
   })
 })
