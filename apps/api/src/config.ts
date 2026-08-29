@@ -18,6 +18,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import dotenv from 'dotenv'
 import { z } from 'zod'
+import { isValidCron } from './lib/cron.js'
 
 /* ------------------------------------------------------------------ *
  * Útvonal-gyökér: a saját fájlhelyünkből, nem a cwd-ből
@@ -187,38 +188,15 @@ function isValidOrigin(candidate: string): boolean {
 }
 
 /**
- * Öt mezős cron-kifejezés szerkezeti ellenőrzése (perc óra nap hónap hét).
- * ponytail: szándékosan nincs cron-könyvtár a config-ban — a ténylegesen KÖVETKEZŐ
- * futásidőt az ütemező számolja; ide csak annyi kell, hogy az elgépelt kifejezés
- * ne csendben ne-fusson. Hónap-/napnevek (JAN, MON) nem támogatottak.
+ * Cron-ellenőrzés — EGYETLEN forrásból (00-dontesek.md 35. döntés).
+ * A config korábban saját, csak-szerkezeti ellenőrzést tartalmazott; ez két
+ * cron-nyelvtant jelentett volna: a config elfogadna valamit, amit az
+ * ütemező (`lib/cron.ts`) máshogy értene, és a mentés némán rossz időben
+ * futna. Innentől a config CSAK re-exportál, az `isValidCron` maga a
+ * `parseCron`-t hívja meg, ugyanazt a nyelvtant, amit a `backupScheduler` is
+ * használ a KÖVETKEZŐ futásidő kiszámolásához.
  */
-const CRON_FIELD_RANGES: ReadonlyArray<readonly [number, number]> = [
-  [0, 59],
-  [0, 23],
-  [1, 31],
-  [1, 12],
-  [0, 7],
-]
-
-export function isValidCron(expression: string): boolean {
-  const fields = expression.trim().split(/\s+/)
-  if (fields.length !== 5) return false
-  return fields.every((field, index) => {
-    const [min, max] = CRON_FIELD_RANGES[index]!
-    return field.split(',').every((part) => {
-      const [range, step, ...rest] = part.split('/')
-      if (rest.length > 0 || range === undefined || range === '') return false
-      if (step !== undefined && !/^[1-9]\d*$/.test(step)) return false
-      if (range === '*') return true
-      const bounds = range.split('-')
-      if (bounds.length > 2) return false
-      const numbers = bounds.map((b) => (/^\d+$/.test(b) ? Number(b) : Number.NaN))
-      if (numbers.some((n) => Number.isNaN(n) || n < min || n > max)) return false
-      if (numbers.length === 2 && numbers[0]! > numbers[1]!) return false
-      return true
-    })
-  })
-}
+export { isValidCron }
 
 /** Tiltólistás JWT-titkok: a dokumentációs minták és a klasszikus placeholderek. */
 function isBlocklistedSecret(secret: string): boolean {
