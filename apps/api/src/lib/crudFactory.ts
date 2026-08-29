@@ -55,7 +55,7 @@ import { z, type ZodTypeAny } from 'zod'
 import { getDb, getSqlite } from '../db/connection.js'
 import { requireAuth, requireRole } from './authGuards.js'
 import type { UserRole } from './authPlugin.js'
-import { auditActorFrom, diffChanges, recordAudit } from './auditService.js'
+import { type AuditActor, auditActorFrom, diffChanges, recordAudit } from './auditService.js'
 import type { AuditEntityType } from './auditLabels.js'
 import { assertVersionMatches } from './concurrency.js'
 import { NotFoundError, ValidationError, withBusyRetry } from './errors.js'
@@ -108,6 +108,17 @@ export interface CrudOptions<TInsert extends ZodTypeAny, TUpdate extends ZodType
   }
   /** Kimenő szűrés (pl. a `pinHash` eltávolítása). Listánál soronként fut. */
   redactOutput?: (row: Row) => Row
+  /**
+   * A create-tranzakción BELÜL, az INSERT előtt fut. Ugyanazon a kapcsolaton
+   * írhat (getSqlite()), ahogy a recordAudit; dobása mindent visszagörget.
+   */
+  beforeCreate?: (values: Row, actor: AuditActor) => void
+  /**
+   * Az update-tranzakción BELÜL, az UPDATE előtt fut, a RÉGI sorral és a
+   * (már szerializált) patch-csel. A patch-et GAZDAGÍTHATJA (származtatott
+   * mező). Dobása mindent visszagörget.
+   */
+  beforeUpdate?: (before: Row, patch: Row, actor: AuditActor) => void
 }
 
 /* ------------------------------------------------------------------ *
@@ -199,6 +210,8 @@ export function registerCrudRoutes<TInsert extends ZodTypeAny, TUpdate extends Z
     defaultSort,
     permissions,
     redactOutput = (row) => row,
+    beforeCreate,
+    beforeUpdate,
   } = opts
 
   const base = `/${resource}`
@@ -336,6 +349,9 @@ export function registerCrudRoutes<TInsert extends ZodTypeAny, TUpdate extends Z
     // ugyanabba a tranzakcióba esik.
     withBusyRetry(() =>
       db.transaction((tx) => {
+        // A horog a tranzakción BELÜL fut — a verziótörténet és a mutáció
+        // vagy együtt ér célba, vagy együtt görged vissza (45. döntés).
+        if (beforeCreate) beforeCreate(row, actor)
         tx.insert(table)
           .values(row as never)
           .run()
@@ -379,6 +395,9 @@ export function registerCrudRoutes<TInsert extends ZodTypeAny, TUpdate extends Z
     const actor = auditActorFrom(req)
     const afterRaw = withBusyRetry(() =>
       db.transaction((tx) => {
+        // A horog a tranzakción BELÜL fut — a verziótörténet és a mutáció
+        // vagy együtt ér célba, vagy együtt görged vissza (45. döntés).
+        if (beforeUpdate) beforeUpdate(beforeRaw, update, actor)
         tx.update(table)
           .set(update as never)
           .where(eq(idColumn, id))
