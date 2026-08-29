@@ -180,6 +180,11 @@ function readApplied(sqlite: BetterSqlite3.Database): string[] {
 /**
  * Csak OLVAS: a `/api/v1/ready` és a `npm run doctor` is ezt hívja, ezért
  * szándékosan nem hozza létre a nyilvántartó táblát.
+ *
+ * FIGYELEM tesztíróknak: a `dir` alapértéke `config.migrationsDir`, a `config`
+ * singleton viszont tesztkörnyezetben `null` (ld. a config.ts tesztkapuját).
+ * Tesztből MINDIG adj át explicit `dir`-t — enélkül kriptikus TypeError-t kapsz
+ * a beszédes MigrationSetupError helyett.
  */
 export function inspectMigrations(
   sqlite: BetterSqlite3.Database,
@@ -240,7 +245,15 @@ export async function backupBeforeMigration(
   return dest
 }
 
-/** "Már korábban alkalmazva" jellegű SQLite-hibák — idempotencia miatt tűrjük. */
+/**
+ * „Már korábban alkalmazva" jellegű SQLite-hibák — idempotencia miatt tűrjük.
+ *
+ * ponytail: hibaüzenet-tartalom alapú heurisztika. A better-sqlite3 nem ad külön
+ * hibakódot erre az esetre, ezért a szövegre kell szűrni. Plafonja: ha az SQLite
+ * valaha átfogalmazza ezeket az üzeneteket, a tolerancia némán megszűnik, és egy
+ * újrafuttatott migráció hibára fut. Felfelé vezető út: a migrációk írása
+ * `IF NOT EXISTS` alakban, hogy a tolerancia egyáltalán ne kelljen.
+ */
 function isAlreadyApplied(message: string): boolean {
   return message.includes('duplicate column name') || message.includes('already exists')
 }

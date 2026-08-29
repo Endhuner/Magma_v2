@@ -61,8 +61,16 @@ function inspectFile(file: string): FileInfo {
   let st
   try {
     st = statSync(file)
-  } catch {
-    // ponytail: szándékos — a hiányzó fájl normál eset (új adatbázis).
+  } catch (err) {
+    // A hiányzó fájl normál eset: ilyenkor ÚJ adatbázis jön létre.
+    // Minden más statSync-hiba (pl. EACCES jogosultsági hiba) viszont VALÓDI hiba —
+    // ha azt is "új adatbázis"-ként kezelnénk, a jogosultsági probléma csak jóval
+    // később, a `new Database(...)` hívásnál bukna ki, félrevezető üzenettel.
+    if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+      throw new DatabaseFileError(
+        `[db] az adatbázisfájl nem vizsgálható: ${file} — ${(err as Error).message}`
+      )
+    }
     return { exists: false, empty: true, size: 0, header: '' }
   }
   if (!st.isFile()) {
