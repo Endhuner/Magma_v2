@@ -18,3 +18,4 @@
  * lefordítanánk ezt a csomagot, a kimenetben ez helyesen `.js`-re váltson.
  */
 export * from './generated/schema.ts'
+export * from './templateCatalog.ts'
