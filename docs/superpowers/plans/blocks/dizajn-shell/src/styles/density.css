@@ -1,0 +1,59 @@
+/**
+ * Sűrűség — két mód a v3.5.1 négy skinje helyett (spec 6.2).
+ *
+ *   Iroda: 34 px sor · 13–14 px betű · 38 px gomb
+ *   Üzem:  46 px sor · 15 px betű   · 52 px gomb
+ *
+ * SZABÁLY: `@media (pointer: coarse)` automatikusan Üzem-re vált, de a
+ * fejlécből kézzel felülbírálható. A választás ESZKÖZÖNKÉNT él
+ * (localStorage, ld. `src/lib/density.ts`), nem felhasználónként — az üzemi
+ * tablet így akkor is Üzem marad, ha admin lép be rajta.
+ *
+ * A kézi választás a <html data-density="iroda|uzem"> attribútummal jön;
+ * amíg nincs attribútum, a pointer dönt.
+ */
+
+:root {
+  --row: 34px;      /* táblázat-sormagasság */
+  --fs: 14px;       /* törzsszöveg */
+  --fs-sm: 13px;    /* táblázat-cella, másodlagos szöveg */
+  --field: 34px;    /* beviteli mező, szűrő-vezérlő */
+  --btn: 38px;      /* gomb érintőmagasság */
+  --cardpad: 16px;  /* kártya belső margó */
+  --nav-h: 34px;    /* menüpont magassága */
+}
+
+/* Érintőképernyő kézi választás nélkül → Üzem. */
+@media (pointer: coarse) {
+  :root:not([data-density]) {
+    --row: 46px;
+    --fs: 15px;
+    --fs-sm: 15px;
+    --field: 44px;
+    --btn: 52px;
+    --cardpad: 20px;
+    --nav-h: 44px;
+  }
+}
+
+/* Kézi felülbírálás — mindkét irányban, hogy a coarse-automatika is
+   visszakapcsolható legyen Iroda módba. */
+:root[data-density='iroda'] {
+  --row: 34px;
+  --fs: 14px;
+  --fs-sm: 13px;
+  --field: 34px;
+  --btn: 38px;
+  --cardpad: 16px;
+  --nav-h: 34px;
+}
+
+:root[data-density='uzem'] {
+  --row: 46px;
+  --fs: 15px;
+  --fs-sm: 15px;
+  --field: 44px;
+  --btn: 52px;
+  --cardpad: 20px;
+  --nav-h: 44px;
+}

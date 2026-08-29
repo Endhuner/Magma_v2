@@ -503,7 +503,7 @@ Egészséges `ready` válasz:
 
 ```json
 {
-  "status": "ok",
+  "status": "degraded",
   "checks": {
     "db":         { "ok": true, "file": ".../data/produktivpro.sqlite", "quickCheck": "ok" },
     "migrations": { "ok": true, "applied": 29, "pending": [], "orphanFiles": [] },
@@ -514,7 +514,7 @@ Egészséges `ready` válasz:
 }
 ```
 
-`status: "degraded"` esetén a `checks` megmondja, mi hiányzik — a UI rendszer-sávja ugyanezt mutatja.
+**SZABÁLY:** a hiányzó PDF-motor **degradál** — a fenti példa is ezért `"degraded"`. Friss fejlesztői gépen tehát a `/ready` alapból nem zöld, és ez szándékos: a dokumentum vezérelve, hogy semmi ne maradjon csak a naplóban. A `checks` megmondja, mi hiányzik; a UI rendszer-sávja ugyanezt mutatja. Az `/api/v1/health` viszont továbbra is gyors és zöld — az élet-jel és a készenlét két külön kérdés.
 
 ---
 

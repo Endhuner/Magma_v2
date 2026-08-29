@@ -193,7 +193,7 @@ template_bindings
 - **`orderStatusSchema.catch('Felvéve')` törölve.** Ismeretlen státusz `400`-at ad, nem néma átírást. (Az importőr külön, olvasható hibalistát ad.)
 - **Audit entitás-enum egységesítve** — a DB-hint, a TS-union és a shared-készlet ma három különböző halmaz.
 - **`TAB_TO_PATH` legacy fül→útvonal híd törölve**, a `?tab=` query-s Sablonok-fülek valódi útvonalakká válnak.
-- **PORT:** egyetlen alapérték (`80`), a `config.ts` 5050-es defaultja és a startup-log `${PORT:-5050}` szövege eltűnik.
+- **PORT:** egyetlen alapérték az egész rendszerben: **`5050`**. A v3.5.1-ben három érték élt egyszerre (`config.ts` 5050, Dockerfile/compose 80, Unraid-sablon 5050→8080). A 80 a konténer-világ maradványa — konténer nélkül macOS-en root-jogot igényelne, ezért az 5050 marad. A Vite dev-proxy alapértéke (`VITE_DEV_API_TARGET`) ugyanerre mutat.
 - **CMR ↔ szállítólevél — nem hiba, de törékeny.** A korábbi gyanú, hogy a CMR által auto-létrehozott szállítólevél nem kapja meg a `shippedQuantities`-t, **megdőlt**: az `App.tsx:2234` átadja (`shippedQuantities: shipped ?? undefined`), a `pendingShippedRef` a validációs elágazás előtt áll be, és a `partialShipment.test.ts` teszttel is fedve van. A két mechanizmus (a delivery-jegy viszi a mennyiséget, a CMR-jegyet a `shippedForOrder` kihagyja) pontosan lefedi egymást.
   **Ami viszont valódi kockázat:** ha valaki **kitörli az auto-létrehozott szállítólevelet** és meghagyja a CMR-t, a szállított mennyiség nyoma elveszik — a mennyiség nélküli CMR-jegyet a `shippedForOrder` kihagyja, így a hátralék visszaugrik a teljes rendeltre.
   **SZABÁLY (v4):** a CMR-jegy és a hozzá auto-létrehozott szállítólevél **kölcsönösen hivatkozik egymásra** (`delivery_notes.linked_note_id`), és a párja nélkül egyik sem törölhető — a törlés vagy mindkettőt viszi, vagy elutasításra kerül. A `shippedQuantities` **mindkét rekordba** bekerül; a `shippedForOrder` továbbra is kihagyja a CMR-t a duplázás ellen, de a mennyiség így a CMR-jegyből is rekonstruálható.
@@ -264,7 +264,7 @@ CREATE TABLE attendance_punches (
   work_date   TEXT NOT NULL,                       -- YYYY-MM-DD: a BELÉPÉS napja
   in_at       TEXT NOT NULL,                       -- ISO, UTC, ms
   out_at      TEXT,                                -- NULL = még bent
-  source      TEXT NOT NULL DEFAULT 'kiosk',       -- kiosk | manual | import
+  source      TEXT NOT NULL DEFAULT 'kiosk',       -- kiosk | kiosk-offline | manual | import
   note        TEXT NOT NULL DEFAULT '',
   created_at  TEXT NOT NULL,
   updated_at  TEXT NOT NULL,
@@ -326,7 +326,12 @@ Operátor-kártyák rácsban. Állapotok prioritási sorrendben: *Szabadságon* 
 
 **SZABÁLY (a kioszk nem nyit session-t):** a `POST /api/v1/attendance/punch` **egyszeri** művelet — `{ employeeId, pin }` bemenet, és **nem** állít be `pp_session` sütit. A kioszk-tablet így nem marad bejelentkezve senki nevében.
 
-**SZABÁLY (kioszk-zárolás):** a brute-force védelem a kioszkon **dolgozónként** számol, nem IP-nként. Egy közös tabletről sok ember jelentkezik ugyanarról az IP-ről; az IP-alapú zárolás ott mindenkit kizárna. Kulcs: `employeeId`, 5 hibás PIN → 60 mp zárolás **csak arra a dolgozóra**. A kioszk-végpont egyúttal külön, laza IP-limitet kap a teljes elárasztás ellen.
+**SZABÁLY (kioszk-zárolás):** a brute-force védelem kulcsa a **`userId` + IP páros**, nem a puszta IP és nem is a puszta `userId`. 5 hibás PIN → 60 mp zárolás, csak arra a dolgozóra, arról a gépről. A kioszk-végpont ezen felül külön, laza IP-limitet kap a teljes elárasztás ellen.
+
+Miért páros:
+- **Csak IP:** egy közös tabletről húsz ember jelentkezik ugyanarról a címről — az első ember öt elgépelése az egész műszakot kizárná.
+- **Csak `userId`:** bárhonnan öt rossz PIN-nel célzottan ki lehetne zárni egy dolgozót a saját kioszkjáról (kizárás-DoS).
+- **Páros:** mindkettőt kizárja, és a kötelező teszt (20 dolgozó, egy IP, a hatodik **helyes** PIN nem kaphat `429`-et) ezzel is zöld.
 
 **Offline:** a be/ki rögzítés helyi sorba kerül és visszajátszódik — ez az egyetlen offline út a rendszerben. Offline a PIN-t nem tudjuk ellenőrizni, ezért a sor a **beírt PIN-t nem tárolja**: offline módban a rögzítés `source: 'kiosk-offline'` jelöléssel megy be, és a Napi listán külön jelölést kap, hogy utólag ellenőrizhető legyen.
 
