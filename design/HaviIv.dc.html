@@ -1,0 +1,200 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&display=swap">
+  <style>
+    body { margin: 0; font-family: 'IBM Plex Sans', system-ui, sans-serif; background: #FFFFFF; }
+    a { color: #C15F3C; text-decoration: none; }
+    a:hover { color: #9E4A2C; }
+    .sheet {
+      --fg:#1F1E1B; --fg-2:#6E6A60; --line:#C9C4B6; --line-2:#E4E0D4;
+      --panel:#F3F1EA; --ok-soft:#EDF2EC; --ok:#41603F; --warn-soft:#F8F0E3; --warn:#8F5B24;
+      width:794px; height:1123px; box-sizing:border-box; padding:38px;
+      background:#FFFFFF; color:var(--fg); display:flex; flex-direction:column;
+    }
+    .mono { font-family:'JetBrains Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+    .serif { font-family:'Source Serif 4', Georgia, 'Times New Roman', serif; }
+    .sheet table { width:100%; border-collapse:collapse; }
+    .sheet th { font-size:12px; font-weight:600; color:var(--fg-2); text-align:left; padding:5px 7px; border:0.75px solid var(--line); background:var(--panel); }
+    .sheet td { font-size:12px; padding:4px 7px; border:0.75px solid var(--line); height:22px; box-sizing:border-box; }
+  </style>
+</helmet>
+
+<div class="sheet">
+
+  <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:20px; padding-bottom:12px; border-bottom:1.5px solid var(--fg);">
+    <div style="display:flex; flex-direction:column; gap:3px;">
+      <div class="serif" style="font-size:23px; font-weight:600; letter-spacing:-0.015em;">Jelenléti ív</div>
+      <div style="font-size:13px; color:var(--fg-2);">Magma Kft. · 1044 Budapest, Ipari út 12.</div>
+    </div>
+    <div style="display:flex; flex-direction:column; gap:3px; text-align:right;">
+      <div style="font-size:16px; font-weight:600;">Kovács Ádám</div>
+      <div class="mono" style="font-size:13px; color:var(--fg-2);">2026. augusztus</div>
+    </div>
+  </div>
+
+  <div style="display:flex; gap:26px; padding:9px 0 11px 0; font-size:12px; color:var(--fg-2);">
+    <div>Munkanap a hónapban: <span class="mono" style="color:var(--fg); font-weight:500;">20</span></div>
+    <div>Ledolgozott nap: <span class="mono" style="color:var(--fg); font-weight:500;">{{daysWorked}}</span></div>
+    <div>Szabadság: <span class="mono" style="color:var(--fg); font-weight:500;">5 nap</span></div>
+    <div>Munkarend: <span style="color:var(--fg);">H–P, ünnepnapokkal</span></div>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th style="width:118px;">Nap</th>
+        <th style="width:210px;">Munkaidő-sávok</th>
+        <th style="width:60px; text-align:right;">Óra</th>
+        <th style="width:78px; text-align:right;">Egyenért.</th>
+        <th>Megjegyzés</th>
+      </tr>
+    </thead>
+    <tbody>
+      <sc-for list="{{days}}" as="d" hint-placeholder-count="31">
+        <tr style="background:{{d.bg}};">
+          <td style="white-space:nowrap;">
+            <span class="mono" style="font-weight:500;">{{d.num}}.</span>
+            <span style="color:{{d.dayColor}};">{{d.weekday}}</span>
+          </td>
+          <td class="mono" style="{{d.bandStyle}}">{{d.bands}}</td>
+          <td class="mono" style="text-align:right;">{{d.hours}}</td>
+          <td class="mono" style="text-align:right; font-weight:500;">{{d.weighted}}</td>
+          <td style="font-size:11.5px; color:var(--fg-2);">{{d.note}}</td>
+        </tr>
+      </sc-for>
+    </tbody>
+    <tfoot>
+      <tr style="background:var(--panel);">
+        <td style="font-weight:600;">Összesen</td>
+        <td style="font-size:11.5px; color:var(--fg-2);">normál {{sumNormal}} · délutáni {{sumAfternoon}} · hétvégi/ünnep {{sumWeekend}}</td>
+        <td class="mono" style="text-align:right; font-weight:600;">{{sumHours}}</td>
+        <td class="mono" style="text-align:right; font-weight:600;">{{sumWeighted}}</td>
+        <td></td>
+      </tr>
+    </tfoot>
+  </table>
+
+  <div style="font-size:11px; color:var(--fg-2); padding-top:9px; line-height:1.55;">
+    SZ = jóváhagyott szabadság · SZ? = függő kérelem · (+1) = a sáv a következő napra nyúlik át.
+    Pótlék: délutáni (14:00-tól) ×1,15 · hétvégi és ünnepnap ×1,5.
+  </div>
+
+  <div style="flex:1;"></div>
+
+  <div style="display:flex; gap:56px; padding-top:26px;">
+    <div style="flex:1; display:flex; flex-direction:column; gap:5px;">
+      <div style="border-bottom:0.75px solid var(--fg);"></div>
+      <div style="font-size:11.5px; color:var(--fg-2);">munkavállaló aláírása</div>
+    </div>
+    <div style="flex:1; display:flex; flex-direction:column; gap:5px;">
+      <div style="border-bottom:0.75px solid var(--fg);"></div>
+      <div style="font-size:11.5px; color:var(--fg-2);">munkáltató aláírása</div>
+    </div>
+  </div>
+
+</div>
+</x-dc>
+
+<script data-dc-script data-props='{"$preview":{"width":794,"height":1123}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const WEEK = ['Vasárnap', 'Hétfő', 'Kedd', 'Szerda', 'Csütörtök', 'Péntek', 'Szombat']
+    // 2026-08-01 szombat  ->  dow(d) = (5 + d) % 7
+    const dow = (d) => (5 + d) % 7
+    const HOLIDAY = { 20: 'Ünnepnap — Szent István' }
+    const LEAVE = { 10: 1, 11: 1, 12: 1, 13: 1, 14: 1 }
+
+    // Napi sávok: [[be, ki, atnyulik]]
+    const NORMAL = [['06:58', '11:30', false], ['12:02', '15:04', false]]
+    const BANDS = {
+      3: NORMAL, 4: NORMAL, 5: NORMAL, 6: NORMAL, 7: NORMAL,
+      17: NORMAL, 18: NORMAL, 19: NORMAL, 21: NORMAL,
+      22: [['07:00', '13:00', false]],
+      24: NORMAL, 25: NORMAL,
+      26: [['06:55', '15:20', false]],
+      27: [['13:00', '21:00', false]],
+      28: [['22:00', '06:02', true]],
+      29: [['06:58', '11:30', false], ['12:02', '15:04', false]]
+    }
+    const NOTES = { 22: 'Ledolgozott szombat', 26: 'Szünet nélküli nap', 27: 'Délutáni műszak', 28: 'Éjszakai — átnyúlik 29-re' }
+
+    const mins = (t) => { const p = t.split(':'); return (+p[0]) * 60 + (+p[1]) }
+    const fmt = (m) => (m === 0 ? '' : Math.floor(m / 60) + ':' + String(Math.round(m % 60)).padStart(2, '0'))
+
+    let tN = 0, tA = 0, tW = 0, worked = 0
+    const days = []
+
+    for (let d = 1; d <= 31; d++) {
+      const w = dow(d)
+      const weekend = (w === 0 || w === 6)
+      const holiday = !!HOLIDAY[d]
+      const leave = !!LEAVE[d]
+      const bands = BANDS[d] || []
+      const isWorkday = !weekend && !holiday
+
+      let normal = 0, afternoon = 0, weekendM = 0
+      bands.forEach((b) => {
+        const s = mins(b[0])
+        const e = b[2] ? mins(b[1]) + 1440 : mins(b[1])
+        const len = Math.max(0, e - s)
+        if (!isWorkday) { weekendM += len }
+        else {
+          const cut = 14 * 60
+          normal += Math.max(0, Math.min(e, cut) - s)
+          afternoon += Math.max(0, e - Math.max(s, cut))
+        }
+      })
+      const total = normal + afternoon + weekendM
+      const weighted = normal + afternoon * 1.15 + weekendM * 1.5
+      tN += normal; tA += afternoon; tW += weekendM
+      if (total > 0) worked += 1
+
+      let bandsText = bands.map((b) => b[0] + '–' + b[1] + (b[2] ? ' (+1)' : '')).join(' · ')
+      let bandStyle = 'color:var(--fg);'
+      let note = NOTES[d] || (holiday ? HOLIDAY[d] : '')
+      let bg = 'transparent'
+
+      if (leave) {
+        bandsText = 'SZABADSÁG'
+        bandStyle = 'color:var(--ok); font-weight:600; letter-spacing:0.06em; font-size:11.5px;'
+        bg = 'var(--ok-soft)'
+        note = 'SZ · jóváhagyva'
+      } else if (!isWorkday) {
+        bg = 'var(--panel)'
+        if (bands.length === 0) bandsText = ''
+      }
+
+      days.push({
+        num: String(d).padStart(2, '0'),
+        weekday: WEEK[w],
+        dayColor: isWorkday ? 'var(--fg)' : 'var(--fg-2)',
+        bands: bandsText,
+        bandStyle: bandStyle,
+        hours: fmt(total),
+        weighted: fmt(Math.round(weighted)),
+        note: note,
+        bg: bg
+      })
+    }
+
+    return {
+      days: days,
+      daysWorked: worked + ' nap',
+      sumNormal: fmt(tN),
+      sumAfternoon: fmt(tA),
+      sumWeekend: fmt(tW),
+      sumHours: fmt(tN + tA + tW),
+      sumWeighted: fmt(Math.round(tN + tA * 1.15 + tW * 1.5))
+    }
+  }
+}
+</script>
+</body>
+</html>

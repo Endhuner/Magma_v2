@@ -1,0 +1,193 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&display=swap">
+  <style>
+    body { margin: 0; font-family: 'IBM Plex Sans', system-ui, sans-serif; background: #FAF9F5; }
+    a { color: #C15F3C; text-decoration: none; }
+    a:hover { color: #9E4A2C; }
+    .sys {
+      --bg:#FAF9F5; --surface:#FFFFFF; --panel:#F3F1EA; --panel-2:#EAE7DC;
+      --fg:#1F1E1B; --fg-2:#6E6A60; --border:#E4E0D4; --border-2:#D5D0C0;
+      --accent:#C15F3C; --accent-soft:#F7EBE5;
+      --ok:#4F6F52; --ok-soft:#EAF0E9; --warn:#B0722F; --warn-soft:#F8F0E3; --bad:#A63D2F; --bad-soft:#F8EAE7;
+      width:1200px; box-sizing:border-box; padding:34px 38px 40px 38px; background:var(--bg); color:var(--fg);
+      display:flex; flex-direction:column; gap:26px; font-size:14px;
+    }
+    .mono { font-family:'JetBrains Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+    .serif { font-family:'Source Serif 4', Georgia, 'Times New Roman', serif; }
+    .sec { display:flex; flex-direction:column; gap:13px; }
+    .sec-h { display:flex; align-items:baseline; gap:11px; padding-bottom:7px; border-bottom:1px solid var(--border); }
+    .sec-t { font-size:12px; font-weight:600; letter-spacing:0.09em; text-transform:uppercase; color:var(--fg-2); }
+    .sec-d { font-size:12.5px; color:var(--fg-2); }
+    .card { background:var(--surface); border:1px solid var(--border); border-radius:12px; }
+    .chip { display:inline-flex; align-items:center; padding:3px 10px; border-radius:999px; font-size:12px; font-weight:500; }
+    .btn { display:inline-flex; align-items:center; justify-content:center; gap:7px; height:38px; padding:0 15px; border-radius:9px; font-size:14px; font-weight:500; border:1px solid var(--border-2); background:var(--surface); color:var(--fg); }
+    .sw { display:flex; flex-direction:column; gap:6px; }
+    .sw-b { height:52px; border-radius:9px; border:1px solid rgba(0,0,0,0.07); }
+    .sw-n { font-size:11.5px; color:var(--fg-2); line-height:1.4; }
+    .sw-v { font-size:10.5px; color:var(--fg-2); opacity:0.75; }
+  </style>
+</helmet>
+
+<div class="sys">
+
+  <div style="display:flex; align-items:flex-end; gap:16px;">
+    <div style="display:flex; flex-direction:column; gap:4px;">
+      <div class="serif" style="font-size:30px; font-weight:600; letter-spacing:-0.02em;">ProduktívPro — dizájn-rendszer</div>
+      <div style="color:var(--fg-2); font-size:13.5px;">Egyetlen token-réteg. Nincs skin-rendszer, nincs Radix-színimport, nincs Spark-örökség.</div>
+    </div>
+    <div style="flex:1;"></div>
+    <div class="mono" style="font-size:11px; color:var(--fg-2); border:1px solid var(--border); border-radius:8px; padding:5px 10px;">tokens.css · v4.0.0</div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-h"><span class="sec-t">Tipográfia</span><span class="sec-d">Source Serif 4 címsor · IBM Plex Sans törzs · JetBrains Mono minden számhoz (tabular-nums)</span></div>
+    <div style="display:flex; gap:34px; align-items:flex-start;">
+      <div style="flex:1; display:flex; flex-direction:column; gap:9px;">
+        <div class="serif" style="font-size:30px; font-weight:600; letter-spacing:-0.02em;">Jelenléti ív</div>
+        <div class="serif" style="font-size:19px; font-weight:600; letter-spacing:-0.01em;">Havi összesítő</div>
+        <div style="font-size:14px; line-height:1.6; max-width:430px;">A törzsszöveg IBM Plex Sans 14 px, sorköz 1,6. A táblázatokban 13 px, üzemi módban 15 px — a mérethierarchia nem változik, csak a lépték.</div>
+        <div style="font-size:12px; color:var(--fg-2); text-transform:uppercase; letter-spacing:0.06em; font-weight:500;">Mezőfelirat</div>
+      </div>
+      <div style="flex:0 0 330px; display:flex; flex-direction:column; gap:7px;">
+        <div class="mono" style="font-size:26px; font-weight:500;">7:34</div>
+        <div class="mono" style="font-size:16px;">2026-08-29 · 06:58–11:30</div>
+        <div class="mono" style="font-size:14px;">1 248 db · 4 312,50 EUR</div>
+        <div class="sw-n">A számok mindig monospace + tabular-nums, hogy a táblázatoszlopok szám-szinten igazodjanak.</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-h"><span class="sec-t">Színek</span><span class="sec-d">Meleg semleges alap, agyag kiemelés. A sötét téma külön hangolt, nem invertálás.</span></div>
+    <div style="display:grid; grid-template-columns:repeat(8, minmax(0, 1fr)); gap:12px;">
+      <sc-for list="{{light}}" as="c" hint-placeholder-count="8">
+        <div class="sw">
+          <div class="sw-b" style="background:{{c.hex}};"></div>
+          <div class="sw-n">{{c.name}}</div>
+          <div class="mono sw-v">{{c.hex}}</div>
+        </div>
+      </sc-for>
+    </div>
+    <div style="background:#1A1815; border-radius:12px; padding:16px; display:grid; grid-template-columns:repeat(8, minmax(0, 1fr)); gap:12px;">
+      <sc-for list="{{dark}}" as="c" hint-placeholder-count="8">
+        <div class="sw">
+          <div class="sw-b" style="background:{{c.hex}}; border-color:rgba(255,255,255,0.09);"></div>
+          <div class="sw-n" style="color:#A69F91;">{{c.name}}</div>
+          <div class="mono sw-v" style="color:#A69F91;">{{c.hex}}</div>
+        </div>
+      </sc-for>
+    </div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-h"><span class="sec-t">Rendelés-státuszok</span><span class="sec-d">Tíz státusz, egy harmonikus skálán — nem tíz külön ötlet</span></div>
+    <div style="display:flex; flex-wrap:wrap; gap:9px;">
+      <sc-for list="{{statuses}}" as="s" hint-placeholder-count="10">
+        <span class="chip" style="{{s.style}}">{{s.label}}</span>
+      </sc-for>
+    </div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-h"><span class="sec-t">Vezérlők</span><span class="sec-d">Iroda 38 px · Üzem 52 px érintőmagasság</span></div>
+    <div style="display:flex; gap:26px; align-items:flex-start; flex-wrap:wrap;">
+      <div style="display:flex; gap:9px; align-items:center;">
+        <div class="btn" style="background:var(--accent); border-color:var(--accent); color:#FFFFFF;">Elsődleges</div>
+        <div class="btn">Másodlagos</div>
+        <div class="btn" style="border-color:transparent; background:transparent; color:var(--fg-2);">Szöveges</div>
+        <div class="btn" style="border-color:var(--bad); color:var(--bad);">Törlés</div>
+      </div>
+      <div style="display:flex; gap:9px; align-items:center;">
+        <div class="btn" style="height:52px; padding:0 22px; font-size:16px; background:var(--accent); border-color:var(--accent); color:#FFFFFF;">Érkezés</div>
+        <div class="btn" style="height:52px; padding:0 22px; font-size:16px;">Távozás</div>
+      </div>
+      <div style="display:flex; gap:9px; align-items:center;">
+        <div style="display:flex; align-items:center; height:38px; padding:0 12px; border:1px solid var(--border-2); border-radius:9px; background:var(--surface); width:150px; color:var(--fg-2);">Beviteli mező</div>
+        <div style="display:flex; align-items:center; justify-content:space-between; height:38px; padding:0 12px; border:1px solid var(--accent); border-radius:9px; background:var(--surface); width:150px; box-shadow:0 0 0 3px var(--accent-soft);">
+          <span>Fókuszban</span>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="opacity:0.5;"><path d="M6 9l6 6 6-6"></path></svg>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-h"><span class="sec-t">Táblázat-sűrűség</span><span class="sec-d">Két mód négy skin helyett — a coarse pointer automatikusan Üzemre vált</span></div>
+    <div style="display:flex; gap:18px;">
+      <sc-for list="{{densities}}" as="d" hint-placeholder-count="2">
+        <div class="card" style="flex:1; overflow:hidden;">
+          <div style="display:flex; align-items:baseline; gap:9px; padding:11px 15px; border-bottom:1px solid var(--border); background:var(--panel);">
+            <span style="font-weight:600;">{{d.title}}</span>
+            <span class="mono" style="font-size:11.5px; color:var(--fg-2);">{{d.meta}}</span>
+          </div>
+          <table style="width:100%; border-collapse:collapse;">
+            <tbody>
+              <sc-for list="{{d.rows}}" as="r" hint-placeholder-count="4">
+                <tr style="background:{{r.bg}};">
+                  <td style="{{r.cell}} font-weight:500;">{{r.a}}</td>
+                  <td style="{{r.cell}}">{{r.b}}</td>
+                  <td style="{{r.cell}} text-align:right; font-family:'JetBrains Mono', ui-monospace, monospace; font-variant-numeric:tabular-nums;">{{r.c}}</td>
+                </tr>
+              </sc-for>
+            </tbody>
+          </table>
+        </div>
+      </sc-for>
+    </div>
+  </div>
+
+</div>
+</x-dc>
+
+<script data-dc-script data-props='{"$preview":{"width":1200,"height":1180}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const light = [
+      ['Alap', '#FAF9F5'], ['Felület', '#FFFFFF'], ['Panel', '#F3F1EA'], ['Panel+', '#EAE7DC'],
+      ['Szöveg', '#1F1E1B'], ['Halvány', '#6E6A60'], ['Keret', '#E4E0D4'], ['Agyag', '#C15F3C']
+    ]
+    const dark = [
+      ['Alap', '#1A1815'], ['Felület', '#232019'], ['Panel', '#201D17'], ['Panel+', '#2C2820'],
+      ['Szöveg', '#F1EDE3'], ['Halvány', '#A69F91'], ['Keret', '#332F26'], ['Agyag', '#E0876A']
+    ]
+    const st = [
+      ['Felvéve', '#EFEBE2', '#6E6A60'],
+      ['Előkészítve', '#F3EDD9', '#8A6D1F'],
+      ['Folyamatban', '#F7EBE5', '#C15F3C'],
+      ['Csomagolás alatt', '#F6EEE3', '#A9762F'],
+      ['Elkészült', '#EAF0E9', '#4F6F52'],
+      ['Részben szállítva', '#E7EFEC', '#3F6B60'],
+      ['Kiszállítva', '#E9ECF0', '#4A5C72'],
+      ['Kiszállítva/Számlázva', '#E4E7EC', '#3A4A5E'],
+      ['Szünetel', '#EFEBE2', '#7A7060'],
+      ['Javítás alatt', '#F8EAE7', '#A63D2F']
+    ]
+    const rows = [
+      ['Kovács Ádám', '2026-08-29', '7:34'],
+      ['Tóth Bence', '2026-08-29', '7:47'],
+      ['Varga Dániel', '2026-08-29', '7:54'],
+      ['Kiss Attila', '2026-08-29', '7:54']
+    ]
+    const mk = (bg, cell) => rows.map((r, i) => ({ a: r[0], b: r[1], c: r[2], cell: cell, bg: i % 2 === 1 ? bg : 'transparent' }))
+    return {
+      light: light.map((c) => ({ name: c[0], hex: c[1] })),
+      dark: dark.map((c) => ({ name: c[0], hex: c[1] })),
+      statuses: st.map((s) => ({ label: s[0], style: 'background:' + s[1] + ';color:' + s[2] + ';' })),
+      densities: [
+        { title: 'Iroda', meta: '34 px sor · 13 px', cell: 'padding:0 14px; height:34px; font-size:13px; border-bottom:1px solid var(--border);', rows: mk('var(--panel)', 'padding:0 14px; height:34px; font-size:13px; border-bottom:1px solid var(--border);') },
+        { title: 'Üzem', meta: '46 px sor · 15 px', cell: 'padding:0 16px; height:46px; font-size:15px; border-bottom:1px solid var(--border);', rows: mk('var(--panel)', 'padding:0 16px; height:46px; font-size:15px; border-bottom:1px solid var(--border);') }
+      ]
+    }
+  }
+}
+</script>
+</body>
+</html>

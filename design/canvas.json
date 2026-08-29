@@ -1,0 +1,79 @@
+{
+  "artboards": [
+    {
+      "file": "Main.dc.html",
+      "x": 0,
+      "y": 0,
+      "w": 1440,
+      "h": 900,
+      "title": "Kioszk",
+      "is_interactive": true
+    },
+    {
+      "file": "NapiLista.dc.html",
+      "x": 1560,
+      "y": 0,
+      "w": 1440,
+      "h": 900,
+      "title": "Napi lista"
+    },
+    {
+      "file": "Szabadsagok.dc.html",
+      "x": 0,
+      "y": 1060,
+      "w": 1440,
+      "h": 900,
+      "title": "Szabadságok"
+    },
+    {
+      "file": "HaviIv.dc.html",
+      "x": 1560,
+      "y": 1060,
+      "w": 794,
+      "h": 1123,
+      "title": "Havi ív (A4 nyomtatás)",
+      "print": "fixed"
+    },
+    {
+      "file": "Rendszer.dc.html",
+      "x": 0,
+      "y": 2320,
+      "w": 1200,
+      "h": 1340,
+      "title": "Dizájn-rendszer"
+    }
+  ],
+  "annotations": [
+    {
+      "id": "note-punch",
+      "x": 0,
+      "y": -190,
+      "w": 560,
+      "text": "KIOSZK — sávos (punch) modell, a TIR 3.1-ből átvéve.\nNaponta több be/ki sáv, nyitott sáv = „még bent”. A régi napi-egy-sor modell nem tudta kezelni az ebédet, a megszakított műszakot és az éjszakai átfordulást.\nA gombok kattinthatók: rögzíts érkezést/távozást."
+    },
+    {
+      "id": "note-lista",
+      "x": 1560,
+      "y": -190,
+      "w": 560,
+      "text": "NAPI LISTA — a TIR 3.1 „Termelési jelenlét” táblája, id-alapú szerkesztéssel (nem lista-index alapon, mint a TIR-ben).\nÚj oszlop: Forrás (Kioszk / Kézi) és Nap össz.\nAz éjszakai sáv a belépés napján marad, a kilépés a következő napra esik."
+    },
+    {
+      "id": "note-print",
+      "x": 2440,
+      "y": 1060,
+      "w": 380,
+      "text": "HAVI ÍV — álló A4, nyomtatásra.\nAz „Érkezés / Távozás” két oszlopa helyett egy „Munkaidő-sávok” oszlop, mert egy napra több sáv is eshet.\nPótlék: délutáni ×1,15 · hétvégi és ünnep ×1,5. Az ünnepnapok a magyar naptárból (mozgó ünnepekkel)."
+    },
+    {
+      "id": "note-rendszer",
+      "x": 1320,
+      "y": 2320,
+      "w": 400,
+      "text": "DIZÁJN-RENDSZER — egyetlen token-réteg.\nAmi kikerül: a három egymásra rétegzett CSS-fájl (main.css / theme.css / index.css), a 30 Radix-színcsalád importja, a #spark-app scope, a halott [data-appearance=\"dark\"] beállítás és a négy skin.\nAmi bejön: világos/sötét + két sűrűség (Iroda / Üzem), és egyetlen ikonkészlet."
+    }
+  ],
+  "launch": {
+    "view": "canvas"
+  }
+}

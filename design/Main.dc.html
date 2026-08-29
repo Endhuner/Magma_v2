@@ -1,0 +1,319 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&display=swap">
+  <style>
+    body { margin: 0; font-family: 'IBM Plex Sans', system-ui, sans-serif; background: #FAF9F5; }
+    a { color: #C15F3C; text-decoration: none; }
+    a:hover { color: #9E4A2C; }
+
+    .app {
+      --bg:#FAF9F5; --surface:#FFFFFF; --panel:#F3F1EA; --panel-2:#EAE7DC;
+      --fg:#1F1E1B; --fg-2:#6E6A60; --border:#E4E0D4; --border-2:#D5D0C0;
+      --accent:#C15F3C;
+      --accent-soft: color-mix(in srgb, var(--accent) 11%, var(--surface));
+      --accent-ink: var(--accent);
+      --ok:#4F6F52; --ok-soft:#EAF0E9;
+      --warn:#B0722F; --warn-soft:#F8F0E3;
+      --bad:#A63D2F; --bad-soft:#F8EAE7;
+      --row:34px; --fs:14px; --btn:40px; --cardpad:16px;
+    }
+    .app.dark {
+      --bg:#1A1815; --surface:#232019; --panel:#201D17; --panel-2:#2C2820;
+      --fg:#F1EDE3; --fg-2:#A69F91; --border:#332F26; --border-2:#413C30;
+      --accent-soft: color-mix(in srgb, var(--accent) 20%, var(--surface));
+      --accent-ink: color-mix(in srgb, var(--accent) 72%, #FFFFFF);
+      --ok:#8AAE8E; --ok-soft:#232C22;
+      --warn:#D2954F; --warn-soft:#332818;
+      --bad:#D2735F; --bad-soft:#33201C;
+    }
+    .app.uzem { --row:46px; --fs:15px; --btn:56px; --cardpad:20px; }
+
+    .app { display:flex; width:1440px; height:900px; background:var(--bg); color:var(--fg); font-size:var(--fs); overflow:hidden; }
+    .mono { font-family:'JetBrains Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+    .serif { font-family:'Source Serif 4', Georgia, 'Times New Roman', serif; }
+    .nav-i { display:flex; align-items:center; gap:10px; padding:7px 10px; border-radius:8px; color:var(--fg-2); cursor:default; }
+    .nav-i:hover { background:var(--panel-2); }
+    .nav-g { display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:8px; color:var(--fg); font-weight:500; }
+    .nav-s { display:flex; align-items:center; padding:6px 10px 6px 38px; border-radius:8px; color:var(--fg-2); font-size:13px; }
+    .nav-s.on { background:var(--accent-soft); color:var(--accent-ink); font-weight:600; }
+    .chip { display:inline-flex; align-items:center; gap:6px; padding:3px 9px; border-radius:999px; font-size:12px; font-weight:500; line-height:1.5; }
+    .card { background:var(--surface); border:1px solid var(--border); border-radius:12px; }
+  </style>
+</helmet>
+
+<div class="app {{themeClass}} {{densityClass}}" style="--accent: {{accent}}">
+
+  <aside style="width:248px; flex:0 0 248px; background:var(--panel); border-right:1px solid var(--border); display:flex; flex-direction:column;">
+    <div style="display:flex; align-items:center; gap:10px; padding:15px 14px; border-bottom:1px solid var(--border);">
+      <div style="width:32px; height:32px; border-radius:9px; background:var(--accent); display:flex; align-items:center; justify-content:center;">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21V10l6 4V10l6 4V6l6 4v11z"></path></svg>
+      </div>
+      <div style="display:flex; flex-direction:column; gap:1px;">
+        <div class="serif" style="font-size:17px; font-weight:600; letter-spacing:-0.012em;">ProduktívPro</div>
+        <div class="mono" style="font-size:10px; color:var(--fg-2); letter-spacing:0.02em;">v4.0.0</div>
+      </div>
+    </div>
+
+    <nav style="flex:1; padding:10px 8px; display:flex; flex-direction:column; gap:1px; overflow:hidden;">
+      <div class="nav-i">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13a9 9 0 0 1 18 0"></path><path d="M12 13l4-3"></path><path d="M3 19h18"></path></svg>
+        <span>Áttekintés</span>
+      </div>
+      <div class="nav-i">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21V10l6 4V10l6 4V6l6 4v11z"></path></svg>
+        <span>Gyártás</span>
+      </div>
+
+      <div class="nav-g" style="margin-top:2px;">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg>
+        <span>Jelenlét</span>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="margin-left:auto; opacity:0.5;"><path d="M6 9l6 6 6-6"></path></svg>
+      </div>
+      <div style="display:flex; flex-direction:column; gap:1px;">
+        <div class="nav-s on">Kioszk</div>
+        <div class="nav-s">Napi lista</div>
+        <div class="nav-s">Havi ív</div>
+        <div class="nav-s">Szabadságok</div>
+      </div>
+
+      <div class="nav-i" style="margin-top:2px;">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="17" rx="2"></rect><path d="M9 3h6v4H9z"></path><path d="M9 12h6"></path><path d="M9 16h4"></path></svg>
+        <span>Rendelések</span>
+      </div>
+      <div class="nav-i">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8l-9-5-9 5 9 5 9-5z"></path><path d="M3 8v8l9 5 9-5V8"></path></svg>
+        <span>Készlet</span>
+      </div>
+      <div class="nav-i">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h11v9H3z"></path><path d="M14 10h4l3 3v3h-7z"></path><circle cx="7" cy="18.5" r="1.8"></circle><circle cx="17" cy="18.5" r="1.8"></circle></svg>
+        <span>Szállítás</span>
+      </div>
+      <div class="nav-i">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"></path><path d="M14 3v5h5"></path></svg>
+        <span>Dokumentumok</span>
+      </div>
+      <div class="nav-i">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12V4h8l9 9-8 8-9-9z"></path><circle cx="7.6" cy="7.6" r="1.2"></circle></svg>
+        <span>Árajánlat</span>
+      </div>
+      <div class="nav-i">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M15 9h-4.5a1.9 1.9 0 0 0 0 3.8h3a1.9 1.9 0 0 1 0 3.8H9"></path><path d="M12 6.5v11"></path></svg>
+        <span>Aktuális árak</span>
+      </div>
+      <div class="nav-i">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M12 2.5v3M12 18.5v3M4.6 4.6l2.1 2.1M17.3 17.3l2.1 2.1M2.5 12h3M18.5 12h3M4.6 19.4l2.1-2.1M17.3 6.7l2.1-2.1"></path></svg>
+        <span>Beállítások</span>
+      </div>
+    </nav>
+
+    <div style="display:flex; align-items:center; gap:10px; padding:11px 14px; border-top:1px solid var(--border);">
+      <div class="mono" style="width:30px; height:30px; border-radius:999px; background:var(--panel-2); border:1px solid var(--border-2); display:flex; align-items:center; justify-content:center; font-size:11px; color:var(--fg-2);">VD</div>
+      <div style="display:flex; flex-direction:column; gap:0;">
+        <div style="font-size:13px; font-weight:500;">Végvári Dániel</div>
+        <div style="font-size:11px; color:var(--fg-2);">Admin · Iroda</div>
+      </div>
+    </div>
+  </aside>
+
+  <div style="flex:1; min-width:0; display:flex; flex-direction:column;">
+
+    <header style="height:58px; flex:0 0 58px; display:flex; align-items:center; gap:14px; padding:0 22px; border-bottom:1px solid var(--border); background:var(--surface);">
+      <div class="serif" style="font-size:19px; font-weight:600; letter-spacing:-0.01em;">Kioszk</div>
+      <div style="width:1px; height:20px; background:var(--border);"></div>
+      <div style="color:var(--fg-2); font-size:13px;">Jelenlét</div>
+      <div style="flex:1;"></div>
+      <div style="display:flex; align-items:center; gap:8px; height:34px; padding:0 12px; border:1px solid var(--border); border-radius:9px; background:var(--bg); width:230px; color:var(--fg-2);">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4.2-4.2"></path></svg>
+        <span style="font-size:13px;">Keresés…</span>
+        <span class="mono" style="margin-left:auto; font-size:10px; border:1px solid var(--border); border-radius:5px; padding:1px 5px;">⌘K</span>
+      </div>
+      <div style="display:flex; align-items:center; gap:2px; padding:3px; border:1px solid var(--border); border-radius:9px;">
+        <div class="chip" style="{{irodaChipStyle}}">Iroda</div>
+        <div class="chip" style="{{uzemChipStyle}}">Üzem</div>
+      </div>
+      <div style="width:34px; height:34px; border:1px solid var(--border); border-radius:9px; display:flex; align-items:center; justify-content:center; color:var(--fg-2);">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="{{themeIcon}}"></path></svg>
+      </div>
+    </header>
+
+    <main style="flex:1; min-height:0; overflow:hidden; padding:22px;">
+
+      <div style="display:flex; align-items:flex-end; gap:16px; margin-bottom:18px;">
+        <div style="display:flex; flex-direction:column; gap:3px;">
+          <div class="serif" style="font-size:26px; font-weight:600; letter-spacing:-0.015em;">2026. augusztus 29., szombat</div>
+          <div style="color:var(--fg-2); font-size:13px;">Munkanapon kívüli nap · a rögzített órák hétvégi pótlékkal (×1,5) számolnak</div>
+        </div>
+        <div style="flex:1;"></div>
+        <div style="display:flex; gap:10px;">
+          <div class="card" style="padding:9px 15px; display:flex; flex-direction:column; gap:1px; min-width:96px;">
+            <div style="font-size:11px; color:var(--fg-2); text-transform:uppercase; letter-spacing:0.05em;">Bent</div>
+            <div class="mono" style="font-size:20px; font-weight:500; color:var(--ok);">{{bentCount}} fő</div>
+          </div>
+          <div class="card" style="padding:9px 15px; display:flex; flex-direction:column; gap:1px; min-width:96px;">
+            <div style="font-size:11px; color:var(--fg-2); text-transform:uppercase; letter-spacing:0.05em;">Ma összesen</div>
+            <div class="mono" style="font-size:20px; font-weight:500;">{{totalToday}}</div>
+          </div>
+        </div>
+      </div>
+
+      <div style="display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:14px;">
+        <sc-for list="{{people}}" as="p" hint-placeholder-count="8">
+          <div class="card" style="padding:var(--cardpad); display:flex; flex-direction:column; gap:11px;">
+            <div style="display:flex; align-items:center; gap:9px;">
+              <div class="mono" style="width:32px; height:32px; flex:0 0 32px; border-radius:999px; background:var(--panel-2); border:1px solid var(--border-2); display:flex; align-items:center; justify-content:center; font-size:11px; color:var(--fg-2);">{{p.initials}}</div>
+              <div class="serif" style="font-size:17px; font-weight:600; letter-spacing:-0.01em;">{{p.name}}</div>
+            </div>
+
+            <div style="display:flex; align-items:center; gap:8px;">
+              <span class="chip" style="{{p.badgeStyle}}">{{p.badgeText}}</span>
+              <span class="mono" style="margin-left:auto; font-size:14px; font-weight:500; color:{{p.totalColor}};">{{p.totalText}}</span>
+            </div>
+
+            <div class="mono" style="font-size:12px; color:var(--fg-2); min-height:32px; line-height:1.6; white-space:pre-line;">{{p.bandsText}}</div>
+
+            <sc-if value="{{p.showButton}}" hint-placeholder-val="{{ true }}">
+              <div onClick="{{p.punch}}" style="{{p.btnStyle}}">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="{{p.btnIconA}}"></path><path d="{{p.btnIconB}}"></path><path d="{{p.btnIconC}}"></path></svg>
+                <span>{{p.btnText}}</span>
+              </div>
+            </sc-if>
+          </div>
+        </sc-for>
+      </div>
+
+    </main>
+  </div>
+</div>
+</x-dc>
+
+<script data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"Megjelenés"},"density":{"editor":"enum","options":["Iroda","Üzem"],"default":"Üzem","section":"Megjelenés"},"accent":{"editor":"color","default":"#C15F3C","options":["#C15F3C","#B8733F","#7A6A55","#4F6F52"],"section":"Megjelenés"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props)
+    // Sávos (punch) modell: naponta több be/ki sáv; out === null = "még bent".
+    this.state = {
+      now: '15:04',
+      people: [
+        { id: 'a', name: 'Kovács Ádám',   leave: false, bands: [['06:58','11:30'], ['12:02', null]] },
+        { id: 'b', name: 'Tóth Bence',    leave: false, bands: [['06:45','11:30'], ['12:00','15:02']] },
+        { id: 'c', name: 'Nagy Péter',    leave: false, bands: [] },
+        { id: 'd', name: 'Szabó Márk',    leave: true,  bands: [] },
+        { id: 'e', name: 'Varga Dániel',  leave: false, bands: [['07:10', null]] },
+        { id: 'f', name: 'Horváth Zsolt', leave: false, bands: [['06:50','11:30'], ['12:00','15:00']] },
+        { id: 'g', name: 'Molnár Gábor',  leave: false, bands: [] },
+        { id: 'h', name: 'Kiss Attila',   leave: false, bands: [['06:40','11:28'], ['11:58', null]] }
+      ]
+    }
+  }
+
+  mins(t) { const p = String(t).split(':'); return (+p[0]) * 60 + (+p[1]) }
+  fmt(m) { return Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0') }
+
+  punch(id) {
+    const now = this.state.now
+    const people = this.state.people.map((p) => {
+      if (p.id !== id || p.leave) return p
+      const bands = p.bands.map((b) => b.slice())
+      const last = bands[bands.length - 1]
+      if (last && last[1] === null) last[1] = now
+      else bands.push([now, null])
+      return Object.assign({}, p, { bands: bands })
+    })
+    this.setState({ people: people })
+  }
+
+  renderVals() {
+    const dark = this.props.dark === true
+    const uzem = (this.props.density ?? 'Üzem') === 'Üzem'
+    const accent = this.props.accent ?? '#C15F3C'
+    const nowM = this.mins(this.state.now)
+
+    const chipOn = 'background:var(--accent-soft);color:var(--accent-ink);font-weight:600;'
+    const chipOff = 'background:transparent;color:var(--fg-2);'
+
+    const signIn = ['M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4', 'M10 17l5-5-5-5', 'M15 12H3']
+    const signOut = ['M9 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4', 'M16 17l5-5-5-5', 'M21 12H9']
+
+    let bent = 0
+    let totalAll = 0
+
+    const people = this.state.people.map((p) => {
+      const open = p.bands.length > 0 && p.bands[p.bands.length - 1][1] === null
+      const worked = p.bands.reduce((s, b) => s + Math.max(0, (b[1] === null ? nowM : this.mins(b[1])) - this.mins(b[0])), 0)
+      if (open) bent += 1
+      totalAll += worked
+
+      const initials = p.name.split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase()
+      const bandsText = p.bands.length === 0
+        ? '—'
+        : p.bands.map((b) => b[0] + ' – ' + (b[1] === null ? 'most' : b[1])).join('\n')
+
+      let badgeText, badgeStyle, totalColor
+      if (p.leave) {
+        badgeText = 'Szabadságon'
+        badgeStyle = 'background:var(--panel-2);color:var(--fg-2);'
+        totalColor = 'var(--fg-2)'
+      } else if (open) {
+        badgeText = 'Bent van'
+        badgeStyle = 'background:var(--ok-soft);color:var(--ok);'
+        totalColor = 'var(--ok)'
+      } else if (p.bands.length === 0) {
+        badgeText = 'Még nem érkezett'
+        badgeStyle = 'background:var(--warn-soft);color:var(--warn);'
+        totalColor = 'var(--fg-2)'
+      } else {
+        badgeText = 'Végzett'
+        badgeStyle = 'background:var(--panel-2);color:var(--fg-2);'
+        totalColor = 'var(--fg)'
+      }
+
+      const icon = open ? signOut : signIn
+      const btnBase = 'display:flex;align-items:center;justify-content:center;gap:9px;height:var(--btn);border-radius:10px;font-size:15px;font-weight:600;cursor:pointer;user-select:none;font-family:inherit;'
+      const btnStyle = open
+        ? btnBase + 'background:var(--surface);color:var(--fg);border:1px solid var(--border-2);'
+        : btnBase + 'background:' + accent + ';color:#FFFFFF;border:1px solid ' + accent + ';'
+
+      return {
+        id: p.id,
+        name: p.name,
+        initials: initials,
+        badgeText: badgeText,
+        badgeStyle: badgeStyle,
+        bandsText: bandsText,
+        totalText: p.leave ? '—' : this.fmt(worked),
+        totalColor: totalColor,
+        showButton: !p.leave,
+        btnText: open ? 'Távozás' : 'Érkezés',
+        btnStyle: btnStyle,
+        btnIconA: icon[0],
+        btnIconB: icon[1],
+        btnIconC: icon[2],
+        punch: () => this.punch(p.id)
+      }
+    })
+
+    return {
+      accent: accent,
+      themeClass: dark ? 'dark' : '',
+      densityClass: uzem ? 'uzem' : 'iroda',
+      themeIcon: dark
+        ? 'M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z'
+        : 'M12 4.5v-2M12 21.5v-2M4.9 4.9L3.5 3.5M20.5 20.5l-1.4-1.4M4.5 12h-2M21.5 12h-2M4.9 19.1l-1.4 1.4M20.5 3.5l-1.4 1.4',
+      irodaChipStyle: uzem ? chipOff : chipOn,
+      uzemChipStyle: uzem ? chipOn : chipOff,
+      bentCount: bent,
+      totalToday: this.fmt(totalAll),
+      people: people
+    }
+  }
+}
+</script>
+</body>
+</html>
