@@ -3,6 +3,34 @@ import { buildTestApp, seedCustomer } from '../test/helpers.js'
 import { getSqlite } from '../db/connection.js'
 import { subscribe, type SseEvent } from './sseBroadcaster.js'
 
+/**
+ * Előfeltétel-ellenőrzés: a lenti tesztek közül kettő IDEGENKULCS-hibára épül
+ * (a visszagörgetett tranzakció és az audit-FK esete). Ha a `foreign_keys` pragma
+ * bármiért nem élne a tesztkörnyezetben, azok a tesztek NEM buknának el a hiba
+ * hiányában — hanem vakon zöldek lennének, rossz okból.
+ *
+ * Ez a blokk azt méri, hogy maga a mérőeszköz működik-e.
+ */
+describe('a tesztkörnyezet előfeltétele', () => {
+  it('a foreign_keys pragma ténylegesen aktív — enélkül az FK-alapú tesztek vakok', async () => {
+    await buildTestApp()
+    const [row] = getSqlite().pragma('foreign_keys') as Array<{ foreign_keys: number }>
+    expect(row.foreign_keys).toBe(1)
+  })
+
+  it('az idegenkulcs tényleg fog: nem létező felhasználóra hivatkozó audit-sor elutasításra kerül', async () => {
+    await buildTestApp()
+    expect(() =>
+      getSqlite()
+        .prepare(
+          `insert into audit_log (id, entity_type, entity_id, entity_name, action, user_id, created_at)
+           values (?, 'customer', 'x', 'x', 'create', 'nincs-ilyen-felhasznalo', ?)`
+        )
+        .run('fk-proba', new Date().toISOString())
+    ).toThrow(/FOREIGN KEY/i)
+  })
+})
+
 describe('crudFactory — kötelező verzióellenőrzés HTTP-szinten', () => {
   let app: Awaited<ReturnType<typeof buildTestApp>>
 
