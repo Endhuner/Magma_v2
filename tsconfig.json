@@ -1,7 +1,8 @@
 {
   "files": [],
   "references": [
-    { "path": "apps/api" },
-    { "path": "packages/contracts" }
+    { "path": "apps/api" }
+    // A packages/contracts ide a 6. feladatban kerül vissza, amikor forrást kap —
+    // most üres, a `tsc -b` "No inputs were found" hibát adna rá.
   ]
 }
