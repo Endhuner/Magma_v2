@@ -94,7 +94,11 @@ describe('document-templates — verziótörténet (45. döntés)', () => {
   })
 
   it('a verziólista és egy verzió tartalma lekérdezhető', async () => {
-    const created = (await createTemplate(app)).json() as { id: string; updatedAt: string }
+    // Nem-üres szótárral seedelünk, hogy a roundtrip (objektum → DB-string →
+    // objektum) tényleges tartalmon mérődjön.
+    const seededTranslations = { cim: { hu: 'Cím', en: 'Title', de: 'Titel' } }
+    const created = (await createTemplate(app, { translations: seededTranslations }))
+      .json() as { id: string; updatedAt: string }
     await app.inject({
       method: 'PATCH',
       url: `/api/v1/document-templates/${created.id}`,
@@ -108,7 +112,11 @@ describe('document-templates — verziótörténet (45. döntés)', () => {
 
     const one = await app.inject({ method: 'GET', url: `/api/v1/document-templates/${created.id}/versions/1` })
     expect(one.statusCode).toBe(200)
-    expect((one.json() as { body: string }).body).toContain('{{#items}}')
+    const content = one.json() as { body: string; layout: unknown; translations: unknown }
+    expect(content.body).toContain('{{#items}}')
+    // A JSON-mezők OBJEKTUMKÉNT jönnek vissza, nem DB-beli stringként.
+    expect(content.layout).toEqual({ page: 'A4' })
+    expect(content.translations).toEqual(seededTranslations)
 
     const missing = await app.inject({ method: 'GET', url: `/api/v1/document-templates/${created.id}/versions/9` })
     expect(missing.statusCode).toBe(404)

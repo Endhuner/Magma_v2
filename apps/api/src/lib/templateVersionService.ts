@@ -14,6 +14,10 @@ const CONTENT_FIELDS = ['name', 'body', 'styles', 'layout', 'translations'] as c
 /**
  * Igaz, ha a (már szerializált) patch tartalmi mezőt VÁLTOZTAT. A layout és a
  * translations itt már string — a nyers sorral string-string összevetés megy.
+ *
+ * A JSON.stringify beszúrási sorrendet őriz — egy kulcssorrendet átrendező
+ * kliens hamis-pozitív verziósort képez; ez pár KB ártalmatlan többlet
+ * (a 45. döntés árazása), NEM ok kanonizáló gépezetre.
  */
 export function isContentChange(before: Row, patch: Row): boolean {
   return CONTENT_FIELDS.some(

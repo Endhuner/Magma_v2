@@ -25,7 +25,7 @@ import { getSqlite } from '../db/connection.js'
 import { documentTemplates, templateBindings } from '../db/schema.js'
 import { requireAuth } from '../lib/authGuards.js'
 import { registerCrudRoutes } from '../lib/crudFactory.js'
-import { NotFoundError, ValidationError } from '../lib/errors.js'
+import { InternalError, NotFoundError, ValidationError } from '../lib/errors.js'
 import { isContentChange, recordTemplateVersion } from '../lib/templateVersionService.js'
 
 type Row = Record<string, unknown>
@@ -35,7 +35,16 @@ const translationsSchema = z.record(z.string(), z.record(z.string(), z.string())
 /** A (szerializált) sorból/patch-ből: szótár-objektum. */
 function parseTranslations(value: unknown): Record<string, Record<string, string>> {
   if (typeof value !== 'string' || value === '') return {}
-  return translationsSchema.parse(JSON.parse(value))
+  try {
+    return translationsSchema.parse(JSON.parse(value))
+  } catch (err) {
+    // A friss create/patch-út Zod-validált, ide csak a DB-ből olvasott sérült
+    // érték juthat — arról nem a kliens tehet: őszinte 500, nem 400.
+    throw new InternalError('Sérült translations-JSON az adatbázisban.', {
+      context: { value },
+      cause: err,
+    })
+  }
 }
 
 function throwIfInvalid(kind: TemplateKind, body: string, translations: Record<string, Record<string, string>>): void {
