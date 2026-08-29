@@ -36,7 +36,7 @@ function insertTemplate(id: string): void {
 }
 
 describe('document_template_versions', () => {
-  it('a translations oszlop alapértéke {} — a 0001-es sablonsor is kap értéket', () => {
+  it('a translations oszlop alapértéke {} — a translations-t nem említő INSERT is {}-t kap', () => {
     insertTemplate('t1')
     const row = sqlite
       .prepare('SELECT translations FROM document_templates WHERE id = ?')

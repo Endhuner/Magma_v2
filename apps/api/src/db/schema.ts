@@ -888,13 +888,13 @@ export const documentTemplateVersions = sqliteTable(
     layout: text('layout').notNull().default('{}'),
     translations: text('translations').notNull().default('{}'),
     supportsItems: integer('supports_items', { mode: 'boolean' }).notNull().default(false),
-    /** Ki mentette azt a változatot, AMIT ez a sor eltett. */
+    /** A mentést végző felhasználó, akinek a mentése ezt az állapotot LEVÁLTOTTA — a leváltott állapot szerzőjét nem tároljuk. */
     savedBy: text('saved_by').notNull().default(''),
     createdAt: text('created_at').notNull().default(nowDefault),
   },
   (t) => [
+    /** A bal-prefix a template_id-lekérdezést is fedi — külön index nem kell. */
     uniqueIndex('document_template_versions_unique_idx').on(t.templateId, t.version),
-    index('document_template_versions_template_idx').on(t.templateId),
   ]
 )
 

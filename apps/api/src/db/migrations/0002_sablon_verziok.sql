@@ -20,5 +20,6 @@ CREATE TABLE `document_template_versions` (
 );
 --> statement-breakpoint
 CREATE UNIQUE INDEX `document_template_versions_unique_idx` ON `document_template_versions` (`template_id`,`version`);
---> statement-breakpoint
-CREATE INDEX `document_template_versions_template_idx` ON `document_template_versions` (`template_id`);
+-- Külön template_id-index SZÁNDÉKOSAN nincs: az egyedi (template_id, version)
+-- index bal-prefixe fedi a template_id-lekérdezést, és az ORDER BY version-t is
+-- rendezés nélkül szolgálja ki.
