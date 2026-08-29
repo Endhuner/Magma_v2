@@ -1,19 +1,24 @@
-# Kötelező döntések — a v4 váz építése előtt
+# Kötelező döntések — a v4 építése előtt
 
 **Dátum:** 2026-08-29 · Kiegészítés a [váz + jelenlét tervhez](../specs/2026-08-29-produktivpro-v4-vaz-jelenlet-design.md) és a [futtatási dokumentumhoz](../specs/2026-08-29-produktivpro-v4-futtatas-es-hibakiszures.md)
 
-Hét, egymástól függetlenül dolgozó szerző készítette el a váz technikai magjait (a kimenetük a [`blocks/`](blocks/README.md) mappában van). Egy nyolcadik átvizsgálta, hol mondanak ellent egymásnak — **16 ellentmondást** talált. Az alábbi döntések kötelezőek: a `blocks/` referencia-kódot ezekkel kell összeegyeztetni, mielőtt bármelyik fájl a repóba kerül.
+Tizennégy technikai magot írtak meg egymástól függetlenül dolgozó szerzők (a kimenetük a [`blocks/`](blocks/README.md) mappában, 132 fájl). Három illesztési kör kereste bennük az ellentmondást — **összesen 44-et talált**. Az alábbi döntések kötelezőek: a `blocks/` referencia-kódot ezekkel kell összeegyeztetni, mielőtt bármelyik fájl a repóba kerül.
 
 Négy ellentmondás a **tervdokumentumokban** volt, nem a kódban — azokat már javítottam a specekben; itt a döntés indoklása szerepel.
+
+> **Miért ennyi.** Ez nem a szerzők hibája, hanem a párhuzamos munka ára: ha tizennégy ember külön szobában ír kódot ugyanahhoz a rendszerhez, a határfelületeken elkerülhetetlenül szétcsúsznak. Az olcsó pillanat erre a tervezés, nem az integráció.
 
 ---
 
 ## Összefoglaló
 
+
+### 1. kör — a váz technikai magjai — 16 ellentmondás
+
 | # | Miről | Döntés |
 |---|---|---|
-| 1 | `errors.ts` két paradigmája | A dobás-alapú taxonómia nyer; a `sendError` megmarad, de csak burkolóként |
-| 2 | Verzióellenőrzés státuszkódja | Új kód: `PRECONDITION_REQUIRED → 428`; a 412 marad üzleti előfeltételre |
+| 1 | `errors.ts` két paradigmája | A dobás-alapú taxonómia nyer; a `sendError` csak guard-burkoló |
+| 2 | Verzióellenőrzés státuszkódja | Új kód: `PRECONDITION_REQUIRED → 428`; a 412 marad üzletire |
 | 3 | Config mezőnevek | A config a névadó, de a `pdfEngine` MINDIG a feloldott érték |
 | 4 | JWT-titok tulajdonosa | A config oldja fel, nem a bootstrap |
 | 5 | Migrációs állapot lekérdezése | `inspectMigrations(sqlite, dir?)` nyer |
@@ -22,16 +27,57 @@ Négy ellentmondás a **tervdokumentumokban** volt, nem a kódban — azokat má
 | 8 | Degradál-e a hiányzó PDF? | **Igen** — a prózai szabály nyer, a minta-JSON hibás volt *(a specben javítva)* |
 | 9 | PORT alapértéke | **5050** — a 80 a konténer-világ maradványa *(a specben javítva)* |
 | 10 | Kioszk-zárolás kulcsa | **`userId` + IP páros** — mindkét egyoldalú kulcs támadható *(a specben javítva)* |
-| 11 | `source` értékkészlete | Négy érték, a `kiosk-offline`-nal együtt *(a specben javítva)* |
-| 12 | A `contracts` csomag „generált" hatóköre | Csak a `src/generated/` mappa |
-| 13 | Két `version.ts` | Két fájl rendben, de EGY forrás: `apps/api/package.json` |
-| 14 | Toaster smoke-teszt horgonya | A `<Toaster />` kötelezően kap `data-testid="toaster"`-t |
-| 15 | Süti-beállítások forrása | Kizárólag `config.cookieSecure` + `config.sessionTtlSeconds` |
+| 11 | `source` értékkészlete | Négy érték, a `kiosk-offline`-nal *(a specben javítva)* |
+| 12 | A „generált" hatóköre | Csak a `packages/contracts/src/generated/` mappa |
+| 13 | Két `version.ts` | Két fájl, EGY forrás: `apps/api/package.json` |
+| 14 | Toaster-teszt horgonya | A `<Toaster />` kötelezően kap `data-testid="toaster"`-t |
+| 15 | Süti-beállítások forrása | Kizárólag `config.cookieSecure` + `sessionTtlSeconds` |
 | 16 | Két IP-sebességkorlát | Egy implementáció: a `lockout.ts` `checkIpFlood`-ja |
+
+### 2. kör — keresztmetsző szolgáltatások és frontend — 15 ellentmondás
+
+| # | Miről | Döntés |
+|---|---|---|
+| 17 | jelenlet-backend (routes/attendance.ts DELETE) ↔ audit-lomtar-sorszam (trashService/auditService) ↔ doc2 kemény invariáns | Az audit-mag nyer, kivétel nélkül |
+| 18 | jelenlet-backend (attendance/leave PATCH) ↔ konkurencia-sse (concurrency.ts, sseBroadcaster.ts) ↔ futtatás-spec 3. Konkurencia | A konkurencia-mag nyer: minden jelenléti PATCH első sora `assertVersionMatches(req, current)`, és minden sikeres commit után `broa |
+| 19 | konkurencia-sse (crudFactory.ts) ↔ jelenlet-backend (attendance.ts, leave.ts) | A jelenléti route-ok maradnak kézzel írva, DE csak vékony hívóként |
+| 20 | jelenlet-ui (KioszkPage, NapiListaPage) ↔ jelenlet-backend (attendance.ts, attendanceExport.ts) | A backend útvonalcsaládja nyer (`/attendance…`), mert a spec 5 |
+| 21 | jelenlet-ui (@/lib/api) ↔ frontend-api (@/lib/apiFetch, @/lib/errorToToast, @/lib/config) | A frontend-api nyer mindhárom néven (`@/lib/apiFetch`, `@/lib/errorToToast`, `@/lib/config`), a `toastApiError` név nem születik m |
+| 22 | konkurencia-sse (src/lib/queries.ts) ↔ frontend-api (src/lib/queryClient.ts) | A globális `mutationCache |
+| 23 | jelenlet-ui (lib/offlineQueue.ts) ↔ frontend-api (components/ConnectionBanner.tsx) | A ConnectionBanner nyer (ő a spec által előírt `/api/v1/health`-pinger, és ő rajzolja az állandó fejléc-sávot); az `offlineQueue`  |
+| 24 | jelenlet-ui (query-kulcsok) ↔ konkurencia-sse (keys.* és az SSE-invalidálás) | A `keys |
+| 25 | konkurencia-sse (concurrency.ts, queries.ts) ↔ hibakezelés (errors.ts) ↔ frontend-api (apiFetch.ts) | Két, pontosan behatárolt bővítés, sehol máshol: (1) `errors |
+| 26 | hibakezelés (errors.ts STATUS_BY_CODE) ↔ 00-dontesek 2. ↔ konkurencia-sse (PreconditionRequiredError) | A 2 |
+| 27 | pdf-mentes (lib/cron.ts) ↔ config (config.ts saját isValidCron-ja) | A `lib/cron |
+| 28 | hibakezelés (routes/health.ts) ↔ pdf-mentes (isPdfAvailable, backupHealth) ↔ 00-dontesek 3./7./8. | A döntések + pdf-mentes nyernek: `checks` = `{db, migrations, admin, dataDir, backupDir, pdf}`; a `backupDir` blokk a `runSelfTest |
+| 29 | konkurencia-sse (crudFactory.ts) / auth-pin (authPlugin.ts) ↔ db-séma + contracts (USER_ROLES) | A séma/contracts nyer (a megvalósítási sorrend 3 |
+| 30 | jelenlet-backend (attendance.ts patchBodySchema) ↔ 00-dontesek 11. (PUNCH_SOURCES) | A `PUNCH_SOURCES` nyer: `z |
+| 31 | db-sema-teljes (schema.ts) ↔ db-migracio (schema.ts) ↔ audit-lomtar-sorszam (auditLabels.ts) | A db-sema-teljes `schema |
+
+### 3. kör — jelenlét és a teljes séma — 13 ellentmondás
+
+| # | Miről | Döntés |
+|---|---|---|
+| 32 | konkurencia-sse (concurrency.ts, src/lib/queries.ts) ↔ hibakezelés (errors.ts) ↔ frontend-api (apiFetch.ts) | A konkurencia-sse igénye nyer, mert a két verzió különbségét mutató dialógus a spec 3 |
+| 33 | jelenlet-ui (SzabadsagokPage.tsx) ↔ jelenlet-backend (leave.ts) ↔ 00-dontesek 2. döntés | A backend nyer — a kötelező verzióellenőrzés a 2 |
+| 34 | frontend-api (queryClient.ts globális mutationCache.onError) ↔ konkurencia-sse (queries.ts) + jelenlet-ui (SzabadsagokPage, MunkanaptarPage) | A globális `mutationCache |
+| 35 | frontend-api (ConnectionBanner.tsx) ↔ jelenlet-ui (offlineQueue.ts, KioszkPage.tsx) ↔ konkurencia-sse (src/lib/sse.ts) | A `ConnectionBanner` állapotgépe nyer, mert az működik munkamenet nélkül is (a kioszk nem nyit sessiont, tehát SSE-je sincs), és m |
+| 36 | jelenlet-ui (KioszkPage, SzabadsagokPage, HaviIvPage, MunkanaptarPage) ↔ jelenlet-backend + konkurencia-sse | A UI igénye nyer, mert a kioszk-rács, a Beállítások-képernyő és a dolgozó-választó a spec 5 |
+| 37 | db-sema-teljes (schema.ts, migrations.test.ts) ↔ 00-dontesek megvalósítási sorrend 3. és 13. lépése ↔ audit-lomtar-sorszam (auditLabels.ts) | A db-sema-teljes fájlja nyer tartalomban, a sorrend nyer szervezésben, és a kettő úgy fér össze, hogy a fájl két menetben kerül be |
+| 38 | konkurencia-sse (crudFactory.ts, pdf-mentes/routes/pdf.ts) ↔ jelenlet-backend (attendance.ts, leave.ts) + audit-lomtar-sorszam (auditLog.ts, trash.ts) | A ` |
+| 39 | konkurencia-sse (crudFactory.ts) + auth-pin (authPlugin.ts) ↔ db-sema-teljes (schema.ts USER_ROLES, PUNCH_SOURCES) ↔ 00-dontesek 11. döntés | A séma nyer, változtatás nélkül: az `authPlugin |
+| 40 | jelenlet-backend (attendance.ts attendanceListQuerySchema) ↔ jelenlet-ui (NapiListaPage.tsx) | A `mind|bent|lezart` nyer (ezt küldi az egyetlen tényleges hívó, és ez a magyar szótár illeszkedik a felület címkéihez) |
+| 41 | pdf-mentes (backupService.backupHealth) ↔ hibakezelés (routes/health.ts checkBackupDir) ↔ 00-dontesek 7. döntés (runSelfTest) | A 7 |
+| 42 | audit-lomtar-sorszam (routes/auditLog.ts POST /audit-log/prune) ↔ futtatás-spec kemény invariánsa + rés-lista 3. | A spec nyer: a végpont törlendő |
+| 43 | pdf-mentes (routes/pdf.ts) ↔ rés-lista 11. tétel ↔ db-sema-teljes (documentTemplates, templateBindings) + audit-lomtar-sorszam (sequenceService) | A spec nyer: a végpont bemenete `{ kind, entityId }` (esetleg `overrides`), a HTML a szerveren áll össze a feloldott sablonból, a  |
+| 44 | jelenlet-backend (attendance.ts, leave.ts, appSettings.ts) ↔ konkurencia-sse (crudFactory.ts, sseBroadcaster.ts) | A crudFactory konvenciója nyer: minden mutáló ág a commit UTÁN kiad egy eseményt, a resource nevével (`attendance`, `leave`, `sett |
 
 ---
 
 ## Részletek
+
+
+## 1. kör — a váz technikai magjai
 
 ### 1. `errors.ts` két paradigmája
 
@@ -121,7 +167,7 @@ Négy ellentmondás a **tervdokumentumokban** volt, nem a kódban — azokat má
 
 **Döntés.** Négy érték, a `kiosk-offline`-nal együtt; az 5.2 DDL kommentje elavult az 5.4-hez képest. Az EGYETLEN forrás a `schema.ts` `PUNCH_SOURCES` konstansa; az `attendanceCalc.ts` `PunchSource`-a és `Punch` interfésze nem saját deklaráció, hanem a generált típusból származtatott alias (`type Punch = AttendancePunch`), a `PunchTimes` marad `Pick<...>`. Így a DB oszlopkészlete és a számítómag Punch-alakja nem tud némán szétcsúszni.
 
-### 12. A `contracts` csomag „generált" hatóköre
+### 12. A „generált" hatóköre
 
 **Érintett:** váz-spec 2.2.1 ↔ jelenlét-mag ↔ db-migráció (a contracts csomag)
 
@@ -137,7 +183,7 @@ Négy ellentmondás a **tervdokumentumokban** volt, nem a kódban — azokat má
 
 **Döntés.** Két version.ts fájl rendben van (két külön bundle), két version-FORRÁS nincs. Mindkettő az `apps/api/package.json` version mezőjét olvassa: a `vite.config.ts` innen injektálja a `VITE_APP_VERSION`-t. Az `apps/api/package.json` azért nyer a gyökér fölött, mert a config-mag helyesen jegyzi meg, hogy ez az egyetlen útvonal, ami dev és `dist` alatt is ugyanoda mutat. A verzió-emelés ezt az egy fájlt írja.
 
-### 14. Toaster smoke-teszt horgonya
+### 14. Toaster-teszt horgonya
 
 **Érintett:** váz-spec 8 / futtatás-spec 3 (Toaster smoke-teszt) ↔ dizájn-shell
 
@@ -161,55 +207,282 @@ Négy ellentmondás a **tervdokumentumokban** volt, nem a kódban — azokat má
 
 **Döntés.** Egy implementáció: a `lockout.ts` `checkIpFlood(ip, now?)`-ja marad, a `clientError.ts` ezt hívja saját kvótával. Nem érdemes külön absztrakciót építeni rá — a `checkIpFlood` már pontosan ezt a feladatot végzi, és tesztelve is van.
 
+
+## 2. kör — keresztmetsző szolgáltatások és frontend
+
+### 17. jelenlet-backend (routes/attendance.ts DELETE) ↔ audit-lomtar-sorszam (trashService/auditService) ↔ doc2 kemény invariáns
+
+**Érintett:** jelenlet-backend (routes/attendance.ts DELETE) ↔ audit-lomtar-sorszam (trashService/auditService) ↔ doc2 kemény invariáns
+
+**A baj.** A `DELETE /attendance/:id` SAJÁT `INSERT INTO trash`-t ír (entityType/payload/deletedBy kézzel összerakva) a `moveToTrash()` helyett, és EGYETLEN audit-sort sem ír. Ugyanígy a `PATCH /attendance/:id` és a `PATCH /leave/:id`: nulla `recordAudit`. A jelenlet-backend-ben nulla találat a `recordAudit|moveToTrash|broadcast|assertVersionMatches` grepre. Ez pontosan a v3 hibája (nyom nélküli írás), és két soft-delete implementáció is születik ugyanarra a táblára.
+
+**Döntés.** Az audit-mag nyer, kivétel nélkül. A jelenléti route-ok NEM írnak közvetlenül a `trash` táblába és nem mutálnak audit nélkül: `moveToTrash({entityType:'attendancePunch', entityId, actor})` és `recordAudit(..., sqlite)` a hívó tranzakciójában. Indok: a doc2 kemény invariánsa („ha nem tudunk auditálni, nem írunk adatot sem") csak akkor kikényszeríthető, ha EGY írója van az auditnak és EGY implementációja a soft delete-nek — a kézi trash-INSERT ráadásul némán kihagyja a `restoreFromTrash` által elvárt payload-alakot.
+
+### 18. jelenlet-backend (attendance/leave PATCH) ↔ konkurencia-sse (concurrency.ts, sseBroadcaster.ts) ↔ futtatás-spec 3. Konkurencia
+
+**Érintett:** jelenlet-backend (attendance/leave PATCH) ↔ konkurencia-sse (concurrency.ts, sseBroadcaster.ts) ↔ futtatás-spec 3. Konkurencia
+
+**A baj.** A `PATCH /attendance/:id` és `PATCH /leave/:id` nem hívja az `assertVersionMatches`-t (nincs verzió-fejléc), és egyik mutáló ág sem hív `broadcast`-ot. A spec viszont KÖTELEZŐ verzióellenőrzést ír elő MINDEN PATCH/PUT-ra, és a napi lista élő frissítése SSE-n múlik.
+
+**Döntés.** A konkurencia-mag nyer: minden jelenléti PATCH első sora `assertVersionMatches(req, current)`, és minden sikeres commit után `broadcast('attendance', 'update'|'delete', id)`. Indok: a v3 hibája szó szerint az volt, hogy a verzióellenőrzés VÉLETLENÜL kikapcsolható maradt — ha az első kézzel írt route kihagyhatja, a szabály már az induláskor lyukas.
+
+### 19. konkurencia-sse (crudFactory.ts) ↔ jelenlet-backend (attendance.ts, leave.ts)
+
+**Érintett:** konkurencia-sse (crudFactory.ts) ↔ jelenlet-backend (attendance.ts, leave.ts)
+
+**A baj.** Átfedő hatáskör: a `registerCrudRoutes` teljes REST-felületet ad (lista {items,total}, :id, POST/PATCH/PUT/DELETE, audit+lomtár egy tranzakcióban, verzióellenőrzés, SSE), a jelenléti route-ok viszont ugyanezt kézzel, gyengébben csinálják ugyanarra a két táblára.
+
+**Döntés.** A jelenléti route-ok maradnak kézzel írva, DE csak vékony hívóként. Nem tolhatók be a crudFactory-ba, mert négy dolgot tudnak, amit a generikus gyár nem: a részleges unique index adta „egy nyitott sáv" 409, a `work_date` újraszámolása `inAt` változásakor, a havi ív `employeeId`-ja a JWT-ből (nem a kérésből), és a `POST /attendance/punch` session nélküli, PIN-es útja. Cserébe KÖTELEZŐEN ugyanazt a négy építőelemet használják, amit a gyár: `assertVersionMatches`, `recordAudit`, `moveToTrash`, `broadcast` — plusz `registerTrashable('attendancePunch', …)`. A crudFactory a többi (törzsadat, rendelés, szállítólevél) resource egyetlen mintája marad.
+
+### 20. jelenlet-ui (KioszkPage, NapiListaPage) ↔ jelenlet-backend (attendance.ts, attendanceExport.ts)
+
+**Érintett:** jelenlet-ui (KioszkPage, NapiListaPage) ↔ jelenlet-backend (attendance.ts, attendanceExport.ts)
+
+**A baj.** Ugyanaz a fogalom két útvonalon: a UI `/attendance/punches`, `/attendance/punches/:id`, `/attendance/punches/export.xlsx` címre hív, a backend `/attendance`, `/attendance/:id`, `/attendance/export.xlsx` néven regisztrál. A UI ezen felül két nem létező végpontot hív: `GET /attendance/kiosk` és `POST /attendance/offline-punch`.
+
+**Döntés.** A backend útvonalcsaládja nyer (`/attendance…`), mert a spec 5.4 által rögzített `POST /api/v1/attendance/punch` ennek a testvére, és mert a resource-név egyszerre URL-szegmens, SSE-esemény-típus és query-kulcs (crudFactory szabály) — az `attendance` erre alkalmas, a `punches` alszegmens fölösleges második nevet szülne. A UI-t kell javítani. A két hiányzó végpont a jelenlét-backend feladata (ld. rések).
+
+### 21. jelenlet-ui (@/lib/api) ↔ frontend-api (@/lib/apiFetch, @/lib/errorToToast, @/lib/config)
+
+**Érintett:** jelenlet-ui (@/lib/api) ↔ frontend-api (@/lib/apiFetch, @/lib/errorToToast, @/lib/config)
+
+**A baj.** A jelenlét-UI egy nem létező `@/lib/api` modulból importál `ApiError`, `apiFetch`, `apiUrl` és `toastApiError` néven. A `toastApiError` ugyanaz a fogalom, mint a frontend-api `errorToToast`-ja, csak más néven; az `apiUrl` a frontend-api `config.ts`-ében él.
+
+**Döntés.** A frontend-api nyer mindhárom néven (`@/lib/apiFetch`, `@/lib/errorToToast`, `@/lib/config`), a `toastApiError` név nem születik meg. Indok: a frontend-api a 19. rés gazdája, a boríték→toast→`data-testid="toaster"` kört TESZTTEL zárja le a valódi AppRoot fán, és a `@/lib/api` gyűjtőmodul pont azt a copy-paste réteget hozná vissza, amit a spec egy olvasási pontra vágott.
+
+### 22. konkurencia-sse (src/lib/queries.ts) ↔ frontend-api (src/lib/queryClient.ts)
+
+**Érintett:** konkurencia-sse (src/lib/queries.ts) ↔ frontend-api (src/lib/queryClient.ts)
+
+**A baj.** Dupla toast minden elbukott íráson: a `queries.ts` mind a három mutációja `errorToToast(error, …)`-t hív az `onError`-ben, miközben a `queryClient` `mutationCache.onError`-je MINDEN mutáció hibájára szintén meghívja az `errorToToast`-ot.
+
+**Döntés.** A globális `mutationCache.onError` nyer, a `queries.ts` saját `errorToToast` hívásai törlendők (a `toast.success` és a 409-es ütközés-tár marad). Indok: a frontend-api kifejezetten azért tette globálissá, hogy az írás láthatósága NE a hívóhely fegyelmén múljon; ahol a mutáció maga rajzol hibafelületet (409 → UtkozesDialog), ott a már meglévő `meta: { csendes: true }` kimenekülő ág a helyes eszköz.
+
+### 23. jelenlet-ui (lib/offlineQueue.ts) ↔ frontend-api (components/ConnectionBanner.tsx)
+
+**Érintett:** jelenlet-ui (lib/offlineQueue.ts) ↔ frontend-api (components/ConnectionBanner.tsx)
+
+**A baj.** Két független kapcsolat-figyelő és két dev offline-kapcsoló: `startConnectionMonitor` + `setKenyszeritettOffline`/`kenyszeritettOfflineE` az offline sorban, `getKapcsolat`/`subscribeKapcsolat`/`setSzimulaltOffline` a sávban. Két ping ugyanarra a `/api/v1/health`-re, és két egymásnak ellentmondható „offline" igazság ugyanazon a tableten.
+
+**Döntés.** A ConnectionBanner nyer (ő a spec által előírt `/api/v1/health`-pinger, és ő rajzolja az állandó fejléc-sávot); az `offlineQueue` a `subscribeKapcsolat`/`getKapcsolat`-ra iratkozik fel, saját monitorja és saját kapcsolója törölve. Indok: a 14. rés kifejezetten EGY kapcsolat-figyelőről beszél, és két pinger mellett a „sorba tettem, mert offline vagy" és a „online vagy" állapot egyszerre lehet igaz.
+
+### 24. jelenlet-ui (query-kulcsok) ↔ konkurencia-sse (keys.* és az SSE-invalidálás)
+
+**Érintett:** jelenlet-ui (query-kulcsok) ↔ konkurencia-sse (keys.* és az SSE-invalidálás)
+
+**A baj.** A jelenlét-oldalak `queryClient.invalidateQueries({ queryKey: ['jelenlet'] })`-et hívnak, az SSE-kliens viszont `invalidateQueries({ queryKey: [type] })`-t, ahol a `type` a resource neve (`attendance`). A szerver-esemény tehát SOHA nem frissítené a kioszkot és a napi listát — pont ott, ahol az élő frissítés a legfontosabb.
+
+**Döntés.** A `keys.resource(r) = [r]` konvenció nyer, a `['jelenlet']` kulcs törlendő. Indok: a resource-név egyetlen forrásként való használata (URL + SSE-típus + query-kulcs) az a szabály, ami a v3 hibáját (a sablonlista frissült rendelés-mentésre, a szállítólevél nem) megszünteti.
+
+### 25. konkurencia-sse (concurrency.ts, queries.ts) ↔ hibakezelés (errors.ts) ↔ frontend-api (apiFetch.ts)
+
+**Érintett:** konkurencia-sse (concurrency.ts, queries.ts) ↔ hibakezelés (errors.ts) ↔ frontend-api (apiFetch.ts)
+
+**A baj.** A 409-es válasz `current` mezője (a szerver aktuális rekordja) sehol nincs a boríték típusában: az `AppErrorOptions`-ben nincs `current`, az `ErrorEnvelope`-ben nincs `current`, az `ApiError` osztálynak nincs `current` mezője — a `queries.ts` mégis `(error as ApiError).current`-et olvas. Jelen állapotban nem fordul le, és a ütközés-dialógus üres lenne.
+
+**Döntés.** Két, pontosan behatárolt bővítés, sehol máshol: (1) `errors.ts` — `AppErrorOptions.current?: unknown` és `toEnvelope` kiírja az `error.current`-et; (2) `apiFetch.ts` — az `ApiError` kiolvassa ugyanezt. A boríték továbbra is EGY forrásból származik (döntés 1.), csak egy mezővel bővül; a kliens nem importál backend-modult.
+
+### 26. hibakezelés (errors.ts STATUS_BY_CODE) ↔ 00-dontesek 2. ↔ konkurencia-sse (PreconditionRequiredError)
+
+**Érintett:** hibakezelés (errors.ts STATUS_BY_CODE) ↔ 00-dontesek 2. ↔ konkurencia-sse (PreconditionRequiredError)
+
+**A baj.** Az errors.ts a `PRECONDITION`-t 428-ra képezi, a döntés viszont azt mondja: `PRECONDITION → 412` marad az üzleti előfeltételre, és ÚJ kód jön, `PRECONDITION_REQUIRED → 428`. A konkurencia-mag `PreconditionRequiredError`-t dob, ami még nem létezik. Mellette a pdf-mentes `CronParseError`-t vezet be, ami nincs a kód→státusz táblában.
+
+**Döntés.** A 2. döntés szó szerint nyer: 11 elemű `ERROR_CODES`, `PRECONDITION: 412`, `PRECONDITION_REQUIRED: 428`, új `PreconditionRequiredError` osztály, és az `errorHandler.test.ts` mindkettőt rögzíti. A `CronParseError` maradhat a taxonómián KÍVÜL, mert kizárólag indulási/config-validálási úton dobódik és a `backupScheduler` elkapja — de tilos route-ból hívható úton hagyni; ha valaha route-ból is hívnánk a `parseCron`-t, `ValidationError`-ra kell fordítani.
+
+### 27. pdf-mentes (lib/cron.ts) ↔ config (config.ts saját isValidCron-ja)
+
+**Érintett:** pdf-mentes (lib/cron.ts) ↔ config (config.ts saját isValidCron-ja)
+
+**A baj.** Két cron-nyelvtan: a config szerkezeti ellenőrzője és az ütemező tényleges értelmezője. A pdf-mentes kivonta egy config-mentes `lib/cron.ts`-be, és azt kéri, hogy a config innen importálja/re-exportálja az `isValidCron`-t — ez viszont az első kör config-magjának fájlját módosítja.
+
+**Döntés.** A `lib/cron.ts` nyer, a config `isValidCron`-ja onnan re-exportálódik. Indok: ez ugyanaz a szabály, mint a 6. döntés (`config.migrationsDir` az egyetlen alapérték) — egy fogalomnak egy implementációja; a `BACKUP_CRON`, amit a config átenged, de az ütemező máshogy ért, néma „soha nem fut le a mentés" hibát ad. A modul függőség-mentes, tehát nincs körkörös import.
+
+### 28. hibakezelés (routes/health.ts) ↔ pdf-mentes (isPdfAvailable, backupHealth) ↔ 00-dontesek 3./7./8.
+
+**Érintett:** hibakezelés (routes/health.ts) ↔ pdf-mentes (isPdfAvailable, backupHealth) ↔ 00-dontesek 3./7./8.
+
+**A baj.** A health.ts a már megszüntetett `config.pdfEngineReason`-t olvassa (3. döntés törölte), a `degraded` számításából KIHAGYJA a pdf-et (a 8. döntés szerint degradálnia KELL), saját `checkBackupDir()`-t számol (a 7. döntés szerint az adatot a `runSelfTest()` adja), és nincs `dataDir` blokkja. Közben a pdf-mentes egy harmadik forrást hoz: `isPdfAvailable()` és `backupHealth()`.
+
+**Döntés.** A döntések + pdf-mentes nyernek: `checks` = `{db, migrations, admin, dataDir, backupDir, pdf}`; a `backupDir` blokk a `runSelfTest()` írhatóság-eredményének és a `backupHealth()` `lastBackup`/`consecutiveFailures` mezőinek ÖSSZEFŰZÉSE a route-ban; a `pdf` blokk `isPdfAvailable()` + `config.degraded.pdf` (nem `pdfEngineReason`); a `degraded` tartalmazza a pdf-et. A health.test.ts pdf-re vonatkozó állítását meg kell fordítani.
+
+### 29. konkurencia-sse (crudFactory.ts) / auth-pin (authPlugin.ts) ↔ db-séma + contracts (USER_ROLES)
+
+**Érintett:** konkurencia-sse (crudFactory.ts) / auth-pin (authPlugin.ts) ↔ db-séma + contracts (USER_ROLES)
+
+**A baj.** A `crudFactory` a `UserRole`-t az `./authPlugin.js`-ből importálja, ahol az egy kézzel írt `'admin'|'operator'|'viewer'` union — miközben a séma `USER_ROLES` konstansa és a generált contracts-típus ugyanennek a másik deklarációja. Két forrás ugyanarra az enumra a szerveren.
+
+**Döntés.** A séma/contracts nyer (a megvalósítási sorrend 3. pontja szó szerint innen származtatja a `UserRole`-t). Az `authPlugin` legfeljebb típus-aliasként re-exportálhatja. Indok: ugyanaz az érv, mint a `PunchSource`-nál (11. döntés) — a DB oszlopkészlete és a kód uniója nem csúszhat szét némán.
+
+### 30. jelenlet-backend (attendance.ts patchBodySchema) ↔ 00-dontesek 11. (PUNCH_SOURCES)
+
+**Érintett:** jelenlet-backend (attendance.ts patchBodySchema) ↔ 00-dontesek 11. (PUNCH_SOURCES)
+
+**A baj.** A PATCH törzs sémája beírt `z.enum(['kiosk','kiosk-offline','manual','import'])`-ot használ a `source`-ra, miközben a 11. döntés szerint az EGYETLEN forrás a `schema.ts` `PUNCH_SOURCES` konstansa.
+
+**Döntés.** A `PUNCH_SOURCES` nyer: `z.enum(PUNCH_SOURCES)`. Apró tétel, de pont az a minta, amit a 11. döntés zárt le — egy ötödik forrásérték felvételekor a séma és a route némán szétcsúszna.
+
+### 31. db-sema-teljes (schema.ts) ↔ db-migracio (schema.ts) ↔ audit-lomtar-sorszam (auditLabels.ts)
+
+**Érintett:** db-sema-teljes (schema.ts) ↔ db-migracio (schema.ts) ↔ audit-lomtar-sorszam (auditLabels.ts)
+
+**A baj.** Két `apps/api/src/db/schema.ts` eltérő tartalommal: 7 váz-tábla / 21 audit-entitás vs. 30+ tábla / 24 audit-entitás. Az `auditLabels.ts` `ENTITY_LABELS`-e TELJES `Record`-ként a 24 elemű készletre készült (`message`, `productDatasheet`, `filledForm`), tehát a kis sémával FORDÍTÁSI HIBÁT ad — vagyis az audit-mag nem is fordul le, amíg a teljes séma nincs bent.
+
+**Döntés.** A db-sema-teljes `schema.ts`-e nyer (a db-migracio séma-fájlját felváltja, nem kiegészíti), és emiatt a teljes sémát ELŐRE kell hozni a megvalósítási sorrendben, az audit elé. Indok: a kis séma külön életútja azt jelentené, hogy a `schema.ts`-t, a generált contractsot és az `ENTITY_LABELS`-t kétszer írjuk meg — ez drágább, mint a nagyobb séma-fájl korai bevitele, ami futásidőben semmit nem kockáztat (az extra táblák üresek, route-juk még nincs).
+
+
+## 3. kör — jelenlét és a teljes séma
+
+### 32. konkurencia-sse (concurrency.ts, src/lib/queries.ts) ↔ hibakezelés (errors.ts) ↔ frontend-api (apiFetch.ts)
+
+**Érintett:** konkurencia-sse (concurrency.ts, src/lib/queries.ts) ↔ hibakezelés (errors.ts) ↔ frontend-api (apiFetch.ts)
+
+**A baj.** A 409-es ütközés-dialógus a szerver aktuális rekordján áll, de az soha nem jut el a klienshez. A `concurrency.ts` így dob: `new ConflictError(msg, { current: view })` — az `AppErrorOptions`-ban viszont nincs `current` mező (csak fields/retryAfterSec/context/statusCode/cause), és a `toEnvelope` sem adja ki. A kliens oldalon ugyanez: az `ApiError`-nak nincs `current` property-je, a `borotekbolHiba` nem olvassa ki, a `queries.ts` `utkozesRekord()`-ja mégis `(error as ApiError).current`-et néz. Következmény: az `utkozesRekord` MINDIG `null`-t ad, a `setUtkozes` sosem fut le, az `UtkozesDialog` sosem nyílik meg — a 409 néma toasttá degradálódik, ami pontosan a v3 „csendes reload" hibája új köntösben, és a TS-fordítás is elszáll a nem létező property-n.
+
+**Döntés.** A konkurencia-sse igénye nyer, mert a két verzió különbségét mutató dialógus a spec 3. fejezetének kötelező eleme, és a `current` nélkül a 428/409 pár fele használhatatlan. Egy mezőbővítés három helyen: `AppErrorOptions.current?: unknown` + a `toEnvelope` kiadja (a `fields`/`retryAfterSec` mintájára, csak ha van), `ApiError.current` + a `borotekbolHiba` beolvassa. A bővítés a 2. lépésben, az egyesített `errors.ts`-be megy — utólag minden 409-es ág átírandó lenne. A `context` NEM alkalmas rá: az szándékosan csak naplóba megy.
+
+### 33. jelenlet-ui (SzabadsagokPage.tsx) ↔ jelenlet-backend (leave.ts) ↔ 00-dontesek 2. döntés
+
+**Érintett:** jelenlet-ui (SzabadsagokPage.tsx) ↔ jelenlet-backend (leave.ts) ↔ 00-dontesek 2. döntés
+
+**A baj.** A `leave.ts` PATCH-je `assertVersionMatches(req, current)`-et hív, ami fejléc hiányában 428-at dob. A `SzabadsagokPage` `elbiralas` mutációja viszont csupasz `apiFetch('/leave/:id', { method: 'PATCH', body: { status } })` — nincs `x-if-unmodified-since` fejléc, és a `Kerelem` típusból nem is olvassa az `updatedAt`-ot. Következmény: MINDEN jóváhagyás és elutasítás 428-cal bukik, a funkció 0%-ban működik. A Napi lista ugyanezt már helyesen csinálja (`useUpdate`), tehát a két jelenlét-képernyő két különböző mintát követ.
+
+**Döntés.** A backend nyer — a kötelező verzióellenőrzés a 2. döntés és a rés-lista 7. tétele, és pont az a szabály, amit véletlenül kikapcsolhatóvá tenni tilos. A UI javítandó: az elbírálás a közös `useUpdate('leave')`-re cserélendő (az küldi a fejlécet, kezeli a 409-dialógust és a rollbacket), a `Kerelem` típusba felveendő az `updatedAt`. Ugyanez a csapda vár a `PUT /settings/:kulcs`-ra: ott viszont a beállítás kulcs-szintű blob, nincs `updatedAt` szerződés a kliensnél — ezért ki kell mondani, hogy a verziófejléc a rekord-PATCH-ekre kötelező, a beállítás-mentés pedig szándékosan last-write-wins, adminjoggal és audittal.
+
+### 34. frontend-api (queryClient.ts globális mutationCache.onError) ↔ konkurencia-sse (queries.ts) + jelenlet-ui (SzabadsagokPage, MunkanaptarPage)
+
+**Érintett:** frontend-api (queryClient.ts globális mutationCache.onError) ↔ konkurencia-sse (queries.ts) + jelenlet-ui (SzabadsagokPage, MunkanaptarPage)
+
+**A baj.** A `frontend-api` a `mutationCache.onError`-ban EGY helyen hívja az `errorToToast`-ot, kifejezetten azzal az indokkal, hogy „nem a hívó fegyelmén múlik". A `queries.ts` `useCreate`/`useUpdate`/`useRemove`-ja, a `SzabadsagokPage` mindkét mutációja és a `MunkanaptarPage` mentései viszont MIND saját `onError`-ban is `errorToToast`-ot hívnak. Következmény: minden hibás mutációra két toast jelenik meg egymás alatt, ugyanazzal a szöveggel és ugyanazzal a `requestId`-vel — a 409-es ágon pedig a toast a dialógus MELLETT is felvillan, holott a queries.ts kommentje szerint ott szándékosan nincs toast.
+
+**Döntés.** A globális `mutationCache.onError` marad az egyetlen kimondó (frontend-api nyer). A lokális `onError`-ok CSAK azt csinálják, amit a globális nem tud: rollback (`visszaallit`), 409 → `setUtkozes`, űrlapmező-hibák (`setError`) — `errorToToast`-ot nem hívnak. A 409-es ág és minden saját felülettel válaszoló mutáció a már meglévő `meta: { csendes: true }` kimenekülő ágat használja; a globális kezelő a 401 mellett a 409-et is kihagyja, ugyanazzal az indoklással (már van látható felület).
+
+### 35. frontend-api (ConnectionBanner.tsx) ↔ jelenlet-ui (offlineQueue.ts, KioszkPage.tsx) ↔ konkurencia-sse (src/lib/sse.ts)
+
+**Érintett:** frontend-api (ConnectionBanner.tsx) ↔ jelenlet-ui (offlineQueue.ts, KioszkPage.tsx) ↔ konkurencia-sse (src/lib/sse.ts)
+
+**A baj.** Három független kapcsolat-állapotgép él egymás mellett. (1) A `ConnectionBanner` 15/5 másodpercenként pingeli az `/api/v1/health`-et, modul-szintű `getKapcsolat()`/`subscribeKapcsolat()` állapottal és egy dev offline-kapcsolóval a jobb alsó sarokban. (2) Az `offlineQueue.ts` SAJÁT pingelőt futtat 20 másodpercenként, saját `online` mezővel és saját `setKenyszeritettOffline()` dev-kapcsolóval — ráadásul beégetett `HEALTH_URL = '/api/v1/health'` sztringgel, ami szó szerint sérti a `frontend-api/src/lib/config.ts` kimondott szabályát („kézzel összefűzött '/api/v1/' + valami sztring nincs"). (3) Az SSE-kliens `connected|reconnecting|failed` állapotot vezet. Az `AppRoot` a `ConnectionBanner` sávját fixen a képernyő tetejére teszi, a `KioszkPage` pedig még egy saját, állandóan látható offline sávot és még egy dev-kapcsolót rajzol. Két ping, három igazság, két sáv, két kapcsoló.
+
+**Döntés.** A `ConnectionBanner` állapotgépe nyer, mert az működik munkamenet nélkül is (a kioszk nem nyit sessiont, tehát SSE-je sincs), és mert már modul-szintű, React-en kívülről olvasható API-t ad — pont amit az offline sor kér. Az `offlineQueue.ts`-ből törlendő a ping, a timer, a `HEALTH_URL` és a `setKenyszeritettOffline`; helyette `subscribeKapcsolat`-ra iratkozik és `getKapcsolat().online`-t olvas. A `KioszkPage` saját sávja és kapcsolója törlendő (az `AppRoot` sávja a belépőképernyőn is látszik, a kioszkon is). Az SSE `useSseStatus()` MEGMARAD, de más szerepben: a fejléc SSE-jelzője, nem a rendszer online-sága — ezt a két fogalmat a fejlécen is külön kell mutatni.
+
+### 36. jelenlet-ui (KioszkPage, SzabadsagokPage, HaviIvPage, MunkanaptarPage) ↔ jelenlet-backend + konkurencia-sse
+
+**Érintett:** jelenlet-ui (KioszkPage, SzabadsagokPage, HaviIvPage, MunkanaptarPage) ↔ jelenlet-backend + konkurencia-sse
+
+**A baj.** A jelenlét-UI négy olyan végpontot hív, amelynek egyik magban sincs gazdája: `GET /attendance/kiosk` (az operátor-kártyák rácsa a mai sávokkal és a szabadság-állapottal), `POST /attendance/offline-punch` (a helyi sor visszajátszása), `GET`/`PUT /settings/work-calendar` és `/settings/attendance-settings` (az `appSettings.ts` csak a szolgáltatás-réteget adja, route-ot nem), valamint `GET /users?limit=500` (a dolgozó-választóhoz). A négyből a legveszélyesebb az `offline-punch`: PIN nélküli rögzítés, aminek sem a jogosultsági szabálya, sem a bemeneti alakja nincs sehol kimondva.
+
+**Döntés.** A UI igénye nyer, mert a kioszk-rács, a Beállítások-képernyő és a dolgozó-választó a spec 5.4/5.5 kötelező elemei — a végpontokat meg kell írni. De az `offline-punch` NEM születhet meg hitelesítetlen, PIN nélküli végpontként: `requireAuth` mögé kerül (a kioszk-tablet az `AuthGate` mögött van, csak a punch maga session-mentes), a törzs `{ employeeId, tipus, at }`, a szerver a rögzítés VALÓDI idejét fogadja el (nem a beérkezését), és `source: 'kiosk-offline'`-t ír. A `/settings/:kulcs` az `appSettings.ts` `getAttendanceSettings`/`saveAttendanceSettings` és `getWorkCalendar`/`saveWorkCalendar` párjára ül rá, `requireRole('admin')`-nal. A `/users` a crudFactory-val megy, `redactOutput`-tal a `pinHash`-re.
+
+### 37. db-sema-teljes (schema.ts, migrations.test.ts) ↔ 00-dontesek megvalósítási sorrend 3. és 13. lépése ↔ audit-lomtar-sorszam (auditLabels.ts)
+
+**Érintett:** db-sema-teljes (schema.ts, migrations.test.ts) ↔ 00-dontesek megvalósítási sorrend 3. és 13. lépése ↔ audit-lomtar-sorszam (auditLabels.ts)
+
+**A baj.** A teljes séma EGY fájlban érkezik 29 táblával és 24 elemű `AUDIT_ENTITY_TYPES`-szal, a kötelező sorrend viszont a vázat a 3., a törzsadatot a 13. lépésre teszi — és a `migrations.test.ts` kifejezetten a schema.ts ↔ migrációk EGYEZÉSÉT méri. Ha a 3. lépés a teljes fájlt viszi be, a teszt piros (22 táblának nincs alkalmazott migrációja), ha a vázat viszi, akkor a 13. lépésig két, kézzel karbantartott séma-változat él. Ehhez jön egy rejtett, kemény függés: az `auditLabels.ts` `ENTITY_LABELS`-e TELJES `Record<AuditEntityType, string>` 24 bejegyzéssel — a 21 elemű váz-készlettel fordítási hibát ad, tehát az audit-mag a teljes séma ELŐTT nem fordul le.
+
+**Döntés.** A db-sema-teljes fájlja nyer tartalomban, a sorrend nyer szervezésben, és a kettő úgy fér össze, hogy a fájl két menetben kerül be: a 3. lépés a `0000_vaz.sql`-t és a schema.ts váz-szeletét kapja (a `users … leave_requests` blokk bizonyítottan bájtazonos a db-migracio magéval, tehát ez tiszta vágás), a 13. lépés fűzi hozzá a maradék 22 táblát, a `0001_…sql`-t, a `CONTRACT_NAMES` 29 bejegyzését és az `AUDIT_ENTITY_TYPES` három új elemét. Ebből következik egy sorrend-kényszer, amit ki kell mondani: az audit/lomtár-mag NEM mehet a teljes séma elé, tehát a rés-lista 15. tételének „audit megy elsőnek" szabálya a teljes séma UTÁNI sorrendre értendő.
+
+### 38. konkurencia-sse (crudFactory.ts, pdf-mentes/routes/pdf.ts) ↔ jelenlet-backend (attendance.ts, leave.ts) + audit-lomtar-sorszam (auditLog.ts, trash.ts)
+
+**Érintett:** konkurencia-sse (crudFactory.ts, pdf-mentes/routes/pdf.ts) ↔ jelenlet-backend (attendance.ts, leave.ts) + audit-lomtar-sorszam (auditLog.ts, trash.ts)
+
+**A baj.** Két hibakezelési stílus ugyanarra a feladatra. A crudFactory és a PDF-route `schema.parse(req.body)`-t hív, és a dobott Zod-hibát a KÖZPONTI `setErrorHandler` fordítja borítékká (`isZodLike` → `zodIssuesToFields`) — pontosan az 1. döntés dobás-alapú útja. Az attendance, a leave, az audit-log és a trash route viszont route-onként megismétli ugyanezt kézzel: `safeParse` → `if (!parsed.success) throw new ValidationError('Érvénytelen szűrő.', { fields: zodIssuesToFields(...) })`, minden végponton más magyar bevezetővel, sőt két helyen egy másolt `mezoHibak()` segédfüggvénnyel is. Nyolc sor ott, ahol egy elég, és a bevezető szövegek máris szétcsúsztak („Érvénytelen kérés." / „Érvénytelen szűrő." / „Érvénytelen szűrő a lomtár lekérdezésében.").
+
+**Döntés.** A `.parse()` + központi kezelő nyer: az 1. döntés kifejezetten EGYETLEN normalizálási pontot ír elő, és a kézi ág nem ad hozzá semmit, csak felületet a szétcsúszásra. A route-okból törlendő a `safeParse`-blokk és a duplikált `mezoHibak()`. Ahol tényleg kell saját bevezető mondat, ott egy háromsoros közös segéd a helye (`parseOr(schema, input, 'Érvénytelen szűrő.')`), nem végpontonkénti nyolc sor.
+
+### 39. konkurencia-sse (crudFactory.ts) + auth-pin (authPlugin.ts) ↔ db-sema-teljes (schema.ts USER_ROLES, PUNCH_SOURCES) ↔ 00-dontesek 11. döntés
+
+**Érintett:** konkurencia-sse (crudFactory.ts) + auth-pin (authPlugin.ts) ↔ db-sema-teljes (schema.ts USER_ROLES, PUNCH_SOURCES) ↔ 00-dontesek 11. döntés
+
+**A baj.** A 11. döntés kimondja, hogy az értékkészletek EGYETLEN forrása a `schema.ts`, a 3. lépés pedig hogy „innen jön a USER_ROLES/UserRole". A crudFactory mégis `import type { UserRole } from './authPlugin.js'`-t ír, az `authPlugin.ts` pedig kézzel deklarálja: `export type UserRole = 'admin' | 'operator' | 'viewer'`. Ugyanez a jelenlétnél: az `attendance.ts` `patchBodySchema`-ja kézzel írja ki a `z.enum(['kiosk','kiosk-offline','manual','import'])` négyest — ez a `source` értékkészlet NEGYEDIK deklarációja a rendszerben, holott a 11. döntés pont ezt zárta le.
+
+**Döntés.** A séma nyer, változtatás nélkül: az `authPlugin.ts` `export type UserRole = (typeof USER_ROLES)[number]`-ra vált (a contracts-ból), a crudFactory importja maradhat ott, ahol van, mert onnantól ugyanaz a típus. Az `attendance.ts` `z.enum(PUNCH_SOURCES)`-ot használ. Mindkettő egysoros csere; ha nem most történik meg, a következő szerep- vagy forrás-bővítés két helyen fog átmenni és egy harmadikon némán elhasad.
+
+### 40. jelenlet-backend (attendance.ts attendanceListQuerySchema) ↔ jelenlet-ui (NapiListaPage.tsx)
+
+**Érintett:** jelenlet-backend (attendance.ts attendanceListQuerySchema) ↔ jelenlet-ui (NapiListaPage.tsx)
+
+**A baj.** A backend `status` szűrője öt értéket fogad el (`mind|bent|lezart|open|closed`) és az utóbbi kettőt normalizálja, azzal az indokkal, hogy „a jelenlét-UI blokk ezeket küldi". A jelenlét-UI viszont kizárólag `mind|bent|lezart`-ot küld, és a `Szuro` típusa kommentben ki is mondja: „a backend értékkészlete — nem `open`/`closed`". A kompatibilitási ág tehát egy nem létező hívó kedvéért él.
+
+**Döntés.** A `mind|bent|lezart` nyer (ezt küldi az egyetlen tényleges hívó, és ez a magyar szótár illeszkedik a felület címkéihez). Az `open`/`closed` ág és a `.transform(...)` törlendő — a blokk saját ponytail-megjegyzése is pontosan ezt írja elő arra az esetre, ha a UI már úgyis a magyar alakot küldi. Két elfogadott név egy fogalomra azt jelenti, hogy a következő olvasó két helyen keresi az igazságot.
+
+### 41. pdf-mentes (backupService.backupHealth) ↔ hibakezelés (routes/health.ts checkBackupDir) ↔ 00-dontesek 7. döntés (runSelfTest)
+
+**Érintett:** pdf-mentes (backupService.backupHealth) ↔ hibakezelés (routes/health.ts checkBackupDir) ↔ 00-dontesek 7. döntés (runSelfTest)
+
+**A baj.** A `checks.backupDir` blokknak három gazdája lett. A 7. döntés szerint az adatot a `runSelfTest()` adja, és a route csak a saját `pdf` blokkját fűzi hozzá. A `health.ts` ezzel szemben maga is fájlrendszer-próbát végez (`mkdirSync` + próbafájl + `readdirSync` a `lastBackup`-hoz). A pdf-mentes pedig egy harmadik forrást ad: `backupHealth()` → `{ ok, lastBackup, consecutiveFailures }`, a `BACKUP_FAILURE_LIMIT = 2`-vel, és a kommentjében kifejezetten azt kéri, hogy a route az önteszt eredményével FŰZZE ÖSSZE.
+
+**Döntés.** A 7. döntés kerete nyer (a route nem számol újra), a pdf-mentes ADATA nyer (az önteszt nem tud a mentések történetéről): `checks.backupDir` = `runSelfTest().backupDir` (írhatóság) + `backupHealth()` (`lastBackup`, `consecutiveFailures`). A `health.ts` saját `checkBackupDir`-je törlendő. A két egymást követő hibás mentés → `ok:false` → degraded — ez EGYBEN a spec „2 hiba → piros rendszer-sáv" számlálója is, ne szülessen meg még egyszer a kliensen.
+
+### 42. audit-lomtar-sorszam (routes/auditLog.ts POST /audit-log/prune) ↔ futtatás-spec kemény invariánsa + rés-lista 3.
+
+**Érintett:** audit-lomtar-sorszam (routes/auditLog.ts POST /audit-log/prune) ↔ futtatás-spec kemény invariánsa + rés-lista 3.
+
+**A baj.** A mag egy `POST /api/v1/audit-log/prune` végpontot szállít, ami `keepDays`-nél régebbi naplósorokat töröl VÉGLEGESEN. Ezt senki nem kérte: a rés-lista 3. tétele az írót, a lapozott olvasót és a magyar címkéket sorolja fel, semmi többet. A művelet ráadásul pont az egyetlen olyan adatot semmisíti meg, amire a rendszer kemény invariánsa épül („ha nem tudunk auditálni, adatot sem írunk"), és a saját kommentje szerint sem hagy nyomot: az `AUDIT_ENTITY_TYPES`-ban nincs `auditLog` entitás, tehát a törlés nem auditálódik, lomtárba sem kerül, egyetlen WARN naplósor marad utána — ami az első logrotálás után elenyészik.
+
+**Döntés.** A spec nyer: a végpont törlendő. Nincs mögötte se követelmény, se méret-probléma (SQLite-ban a naplótábla évekig elfér), viszont van mögötte egy admin-gomb, ami visszafordíthatatlanul megsemmisíti a rendszer nyomvonalát. Ha a napló mérete valaha tényleg gond lesz, a helye a lomtár-ürítéshez hasonló, ütemezett ÉS auditált rotáció (`startTrashCleanup` mintájára), nem egy kézi végpont.
+
+### 43. pdf-mentes (routes/pdf.ts) ↔ rés-lista 11. tétel ↔ db-sema-teljes (documentTemplates, templateBindings) + audit-lomtar-sorszam (sequenceService)
+
+**Érintett:** pdf-mentes (routes/pdf.ts) ↔ rés-lista 11. tétel ↔ db-sema-teljes (documentTemplates, templateBindings) + audit-lomtar-sorszam (sequenceService)
+
+**A baj.** A `POST /generate-pdf` bemenete `{ html, filename }` — vagyis a sablon-kitöltés a kliensen marad, a szerver csak nyomtat. A rés-lista 11. tétele ezzel szemben „szerveroldali sablon-kitöltés és renderelés"-t ír elő. A következmény kétirányú: (a) a most megszületett `template_bindings` tábla és a `customer > product > default` feloldás egyetlen fogyasztó nélkül marad, ahogy az `allocateSequence()` (SZL/CMR foglalás) is — három kész mag hívó nélkül; (b) egy bejelentkezett felhasználó tetszőleges HTML-t küldhet a Chromiumba, és a sablon gépenként eltérhet, ami pont a v3 „minden gépen más" osztálya.
+
+**Döntés.** A spec nyer: a végpont bemenete `{ kind, entityId }` (esetleg `overrides`), a HTML a szerveren áll össze a feloldott sablonból, a szükséges sorszám pedig UGYANABBAN a tranzakcióban foglalódik az `allocateSequence`-szel. A jelenlegi `{ html }` alak legfeljebb átmeneti állapotként tartható meg, és akkor is csak `requireRole('admin')` mögött — de a 19. lépésnél cserélendő, mert a sablonrendszernek enélkül nincs értelme.
+
+### 44. jelenlet-backend (attendance.ts, leave.ts, appSettings.ts) ↔ konkurencia-sse (crudFactory.ts, sseBroadcaster.ts)
+
+**Érintett:** jelenlet-backend (attendance.ts, leave.ts, appSettings.ts) ↔ konkurencia-sse (crudFactory.ts, sseBroadcaster.ts)
+
+**A baj.** A crudFactory minden sikeres commit UTÁN `broadcast(resource, action, id)`-t ad ki, és a spec 2.2.4 pontja szerint ez a rendszer frissítési mechanizmusa. A jelenlét-backend három mutáló modulja viszont egyetlen eseményt sem ad ki: az `attendance.ts` PATCH/DELETE-je, a `leave.ts` POST/PATCH-e és az `appSettings.writeSetting` mind némán ír. Közben a UI pontosan ezekre a kulcsokra épít (`['attendance']`, `['leave']`, `['settings']`), sőt a `SzabadsagokPage` kommentje kimondja, hogy a jóváhagyás a Kioszk „Szabadságon" állapotát is átírja. Következmény: a második tableten a javított sáv és a jóváhagyott szabadság csak kézi újratöltésre jelenik meg — ugyanaz a hiba, amit a 2.2.4 pont megszüntetni hivatott, csak most a nem-crudFactory route-okban.
+
+**Döntés.** A crudFactory konvenciója nyer: minden mutáló ág a commit UTÁN kiad egy eseményt, a resource nevével (`attendance`, `leave`, `settings`). Három-négy sor a három modulban. A `broadcast` szándékosan a tranzakción KÍVÜL hívandó (visszagörgetett írásról nem szólunk) — ezt a crudFactory már így csinálja, a jelenlét-modulok másolják.
+
 ---
 
-## Amit egyik mag sem fed le
+## Ami továbbra sincs lefedve
 
-Az illesztési vizsgálat 22 rést talált. Ezek a tervekben külön feladatként szerepelnek — itt a teljes lista, hogy egy se maradjon ki:
+A harmadik kör rés-listája a mérvadó (az első kettőé ebbe beleolvadt). Ezek a tervekben külön feladatként szerepelnek:
 
-1. A TELJES SÉMA HIÁNYZIK — ez a legsúlyosabb rés. A váz-spec 1. fejezete kimondja: „Séma + migráció: TELJES — minden tábla, minden éles rekord átmigrálva”, a db-migráció-mag viszont csak hét váz-táblát ad (users, auditLog, trash, appSettings, documentSequences, attendancePunches, leaveRequests). Hiányzik: customers, products, orders, inventory_items, inventory_transactions, machines, materials, tools, delivery_notes, production_shifts, machine_maintenance, machine_planning_log, document_templates, template_bindings, quotes, messages. Következmény: az ETL-mag `PLANS` tömbjének nincs cél-táblája, tehát az etl-mag jelen állapotában nem futtatható.
-2. A 3.2–3.5 séma-tisztítási döntéseknek nincs gazdája: `customer_id` + `customer_name_snapshot` a névoszlopok helyett, `orders.product_id NOT NULL`, a TEXT→real/integer oszlopkonverzió, a `document_templates` + `template_bindings` páros a `customer > product > default` feloldással, a `delivery_notes.linked_note_id` kölcsönös hivatkozás és az együttes törlés kikényszerítése, az `orderStatusSchema.catch('Felvéve')` eltávolítása, az egységesített audit entitás-enum.
-3. Audit: a `recordAudit` szerveroldali író, a `GET /api/v1/audit-log` lapozott olvasó, és a szerverre költöztetett magyar címkék (`FIELD_LABELS`, `entityLabelFor`, `actionLabelFor`) egyik magban sincsenek. Külön hiányzik a doc2 kemény invariánsa: „az audit-írás hibája a fő műveletet is visszagörgeti (egy tranzakcióban)” — ehhez a mutáló adatréteg és az audit egyetlen tranzakcióban kell fusson.
-4. Lomtár: a `trash` tábla létezik, a soft-delete/visszaállítás/30 napos ürítés nem. Hiányzik a `TRASH_RETENTION_DAYS` szerinti ürítő futás, annak auditálása és a `[trash] N rekord véglegesen törölve (>30 nap)` naplósor.
-5. Mentés: a teljes backup-alrendszer gazdátlan — a Node-folyamaton belüli cron-ütemező (`BACKUP_CRON`, `BACKUP_ENABLED`), a `.backup()`-alapú mentéskészítés, a lista/letöltő route, a `BACKUP_RETENTION_DAYS` szerinti takarítás, a `checks.backupDir.lastBackup` mező, a „következő mentés” indulási naplósor, és a „2 egymást követő hiba → piros rendszer-sáv” számláló. A config csak az `isValidCron`-t adja, a migrációs mag csak a migráció ELŐTTI mentést.
-6. SSE: a 2.2.4 pont resource-onkénti eseménytípusai, a szerveroldali kiadó, és a kliensoldali megosztott kapcsolat, ami `queryClient.invalidateQueries`-t hív. A dizájn-shell hivatkozik rá („az SSE-modul EZT importálja”), de senki nem írja meg. Ide tartozik a `connected/reconnecting/failed` állapot és a fejléc-jelző is.
-7. Optimista konkurencia: a KÖTELEZŐ `If-Unmodified-Since`/verzió fejléc minden PATCH/PUT-on, a hiányzó fejléc → 428, az ütközés → 409 + a két verzió különbségét mutató dialógus. Egyik mag sem érinti, és a hibakódkészletben sincs 428-ra képződő kód.
-8. Szerver-oldali listák: a `GET /api/v1/<resource>?q=&from=&to=&status=&sort=&limit=&offset=` → `{ items, total }` minta (2.2.3) és maga a mutáló adatréteg, ami a `withBusyRetry`-t használná. A hibakezelés-mag megírja a retry-t, de nincs réteg, ami hívja.
-9. Az `apps/api/src/index.ts` / `buildApp` maga: NÉGY mag hivatkozik rá („a buildApp-ban egyszer, a route-ok ELŐTT”, „az index.ts így naplózza a configSummary-t”, „a Fastify létrehozása ELŐTT hívja a bootstrapet”, „`Fastify({ genReqId })`”), de egyik sem tulajdonosa. A regisztrációs sorrend (genReqId → errorHandler → requestContext → authPlugin → route-ok → processGuards → listen) sehol nincs egy fájlban rögzítve.
-10. Statikus SPA-kiszolgálás: a `STATIC_DIR` alapján az index.html kiszolgálása és a `setNotFoundHandler` SPA-fallback. A hibakezelés-mag `apiNotFoundHandler`-je erre a modulra hivatkozik, de a modul nem létezik. Ez blokkolja a runbook 7. pontját (prod-szerű futtatás).
-11. PDF: a `POST /api/v1/generate-pdf`, a szerveroldali sablon-kitöltés és renderelés, az 'off' módú 503 a telepítő paranccsal, a `PDF_ARCHIVE_DIR`-be írás és a válasz `warnings` mezője. A config detektálja a motort, a `/ready` jelenti — használni senki nem használja.
-12. Jelenlét backend a punch-on túl: a sávok listázása/szerkesztése/törlése ID alapján (5.4 SZABÁLY), a havi ív adatvégpontja az operátor-önmagára korlátozással (`employeeId` a JWT-ből, nem a kérésből), a `leave_requests` beadás/jóváhagyás/elutasítás adminjoggal, és az Excel-export (`exceljs`).
-13. Jelenlét frontend: mind a négy oldal (Kioszk, Napi lista, Havi ív, Szabadságok). A `KioszkPinPad` csak a PIN-panel; hiányzik az operátor-kártyás rács a négy állapottal, a „Bent: N fő” fejléc, a 16 óránál régebbi nyitott sáv figyelmeztetése, a nyomtatható A4-es ív az aláírás-sorokkal, és az éves keret-sáv.
-14. A kioszk OFFLINE SORA — a spec szerint ez az egyetlen offline út a rendszerben, kiemelt szabállyal (a sor nem tárolja a PIN-t, `kiosk-offline` forrással játszik vissza), és egyik mag sem érinti. Vele együtt hiányzik a kapcsolat-figyelő (`/api/v1/health` ping), az állandó fejléc-sáv, a „Sikertelen műveletek” panel és a dev offline-kapcsoló.
-15. Beállítások: az `attendance-settings` és a `work-calendar` kulcs betöltése/mentése az `app_settings`-ből, a tárolt blob Zod-validálása, és a Beállítások UI. A számítómag paraméterként kapja a beállítást, de senki nem tölti be — jelenleg mindig a `DEFAULT_ATTENDANCE_SETTINGS` futna.
-16. `document_sequences` foglalás: a tábla megvan, a tranzakcióban foglaló `SZL####`/`CMR####` kiosztás (2.2.5) nincs.
-17. Adatintegritás futásidőben: a `*_raw` oszlopok, a válaszok `_integrity` mezője, és a sárga cella + tooltip a UI-n. Az ETL-mag felajánlja a `parseDecimal`-t erre az ágra, de az ág maga nincs megírva.
-18. `DEV_AUTH_BYPASS` futásidejű viselkedése: a 30 másodpercenkénti WARN sor és az állandó piros 'AUTH KIKAPCSOLVA' sáv a UI tetején, valamint a `VITE_DEV_AUTH_BYPASS` kliensoldali párja. A `RequireRole` csak annyit mond, hogy „bypass módban mindent enged”.
-19. Frontend API-kliens: a `src/lib/config.ts` (`VITE_API_BASE_URL` egyetlen olvasási pontja + a dev-beli konzol-ERROR), az `apiFetch`, a hibaboríték → toast leképezés, a `fields` → űrlapmező-hibák leképezés, és a 401 → 'session lejárt' globális figyelő. A dizájn-shell csak a `queryClient`-et adja.
-20. Eszközlánc: az ESLint-konfiguráció (`no-restricted-properties: process.env`, `no-empty` catch HIBA szinten, `console.*` tiltása a szerverkódban) — a váz-spec 8. fejezete futtatható ellenőrzésként sorolja fel. Vele együtt: a `typecheck` (`tsc --noEmit`) lépés, a pre-commit, a CI-munkafolyamat, a `drizzle.config.ts` (amit a config-mag emleget, de senki nem szállít — és amiben az `import config` mellékhatásai (mkdir, .env, JWT-fájl) drizzle-kit alatt is lefutnának), valamint a gyökér `npm run dev/dev:api/dev:web/build/start` szkriptek és a Vite dev-proxy.
-21. Ikonkészlet: a 2.2.8 SZABÁLY egyetlen ikonkészletet ír elő (Phosphor) és a shadcn-primitívekbe beégetett lucide-ikonok cseréjét. A dizájn-shell annyit mond, hogy „minden lucide-ikon kikerült”, és a `NavGroup.icon: Icon` típust hivatkozza — hogy honnan jön az `Icon`, sehol nincs kimondva.
-22. `materialConsolidationEnabled` mező hiányzik az `AppConfig`-ból. A config-mag 31 szerveroldali `ENV_KEYS`-t ígér (és a doc2 pontosan 31-et sorol fel), de a felsorolt `AppConfig` mezők között nincs párja a `MATERIAL_CONSOLIDATION_ENABLED`-nek — a hozzá tartozó napi anyagkönyvelési háttérfolyamat pedig szintén gazdátlan.
+1. `apps/api/src/index.ts` / `buildApp` továbbra sincs, és most már NYOLC mag hivatkozik rá. Ide kell a teljes regisztrációs sorrend (genReqId → errorHandler → requestContext → authPlugin → route-ok → processGuards → listen) ÉS a mostani nyolc új route-modul bekötése: `attendanceRoutes`, `leaveRoutes`, `attendanceExportRoutes`, `auditLogRoutes`, `trashRoutes`, `eventsRoutes`, `backupRoutes`, `pdfRoutes`, plusz a `registerCrudRoutes` hívások és a `startBackupScheduler` / `startTrashCleanup` indítása.
+2. Statikus SPA-kiszolgálás és `setNotFoundHandler` (rés 10.) — érintetlen. Az `apiNotFoundHandler` továbbra is egy nem létező modulra vár, tehát a runbook 7. pontja (prod-szerű futtatás) blokkolva marad.
+3. A `crudFactory`-nak EGYETLEN tényleges hívása sincs. Nincs `orders.ts`, `customers.ts`, `products.ts`, `deliveryNotes.ts` — a 22 új tábla egyikéhez sem tartozik route. Emiatt a `registerTrashable` regisztrációk, az SSE-típusnevek és a `permissions` szerep-mátrix mind elméletben állnak; a lomtár visszaállítása például ma egyetlen entitástípusra sem működne az `attendancePunch`-on kívül.
+4. A szerződés-generálás nincs átvezetve a teljes sémára: a `generate-contracts.ts` és a `packages/contracts/src/generated/schema.ts` a váz hét táblájára készült, a `CONTRACT_NAMES` viszont már 29 bejegyzést ígér. A generátor lefuttatása, a `--check` CI-kapu újra-zöldítése és az `ORDER_STATUSES`-ből `.catch()` NÉLKÜL képzett státusz-séma mind hiányzik.
+5. `GET /attendance/kiosk`, `POST /attendance/offline-punch`, `GET|PUT /settings/:kulcs` és `GET /users` — négy végpont, amit a jelenlét-UI hív, és egyik magban sincs meg (ld. konfliktus 5.).
+6. A kliens-oldali összeszerelés hiányzik: `startSse()`-t senki nem hívja (az `AuthGate` mögött kellene, hitelesítés után), a `useSseStatus()`-t senki nem rendereli (a spec fejléc-jelzője), és az `UtkozesDialog`-ot senki nem szereli fel az `AppRoot`-ba. Három kész modul, nulla belépési pont — az SSE ma egyetlen böngészőben sem kapcsolódna.
+7. Adatintegritás futásidőben (rés 17.): a `*_raw` oszlopok bekerültek a sémába, de a válaszokba `_integrity` mezőt fűző réteg és a UI sárga cellája + tooltipje továbbra sincs. Az ETL `parseDecimal`-je így olyan oszlopokba ír, amiket senki nem olvas ki.
+8. Hiányzó UI-képernyők a kész backendekhez: Lomtár (`/beallitasok/lomtar` szerepel a navigációban), Mentett fájlok (`/beallitasok/mentett`), Sablonok (`/beallitasok/sablonok`). A Változásnaplónak még navigációs bejegyzése sincs, pedig `GET /api/v1/audit-log` végpontja és magyar címkéi elkészültek.
+9. A Beállítások UI csak a Munkanaptárt fedi le (`MunkanaptarPage`). Az `attendance-settings` pótlék-mezői ott szerkeszthetők, de a többi `app_settings` kulcsnak (ha lesz) nincs mintája, és a Beállítások-route jogosultsági szabálya sincs kimondva.
+10. `DEV_AUTH_BYPASS` szerveroldali futásidejű viselkedése (rés 18.): a 30 másodpercenkénti WARN naplósor hiányzik. A kliensoldali párja (`DevBypassBanner` + `VITE_DEV_AUTH_BYPASS`) elkészült, a szerveroldali ismétlődő figyelmeztetés nem.
+11. `materialConsolidationEnabled` továbbra sem szerepel az `AppConfig`-ban (rés 22.), és a hozzá tartozó napi anyagkönyvelési háttérfolyamat is gazdátlan — a `MATERIAL_CONSOLIDATION_ENABLED` env-kulcsnak nincs olvasója.
+12. Az ETL és a végleges séma egyezését senki nem ellenőrizte. A `migrate-v1.ts` `PLANS` tömbje most már kap cél-táblákat, de a mezőnevek ↔ a 29 táblás `schema.ts` egyezése (különösen a `customer_id` + `customer_name_snapshot` csere, az `orders.product_id NOT NULL` és a TEXT→szám konverziók `*_raw` párjai) csak a 13. lépés utáni első `--dry-run`-on derül ki.
+13. A jelenlét PATCH válaszalakja nem a lista sorának alakja: az `attendance.ts` PATCH-je a nyers `punch` sort adja vissza (`after`), a `NapiListaPage` viszont `AttendanceListItem`-et vár (`employeeName`, `durationMinutes`, `dayTotalMinutes`, `open`, `openTooLong`). Az `onSettled` invalidálás elfedi, de az optimista frissítés utáni pillanatban hiányos sor kerül a gyorsítótárba.
+14. Nincs végpont-szintű teszt a 428/409 párra. A `concurrency.test.ts` a függvényt méri, a `crudFactory`-nak és a jelenlét-route-oknak viszont nincs olyan tesztje, ami HTTP-szinten bizonyítaná, hogy a fejléc nélküli PATCH 428-at, az elavult fejléc 409-et ad a `current` mezővel — pedig pont ez a mező hiányzik ma a borítékból (konfliktus 1.).
 
 ---
 
 ## Megvalósítási sorrend
 
-A függőségek úgy állnak, hogy minden lépés után futtatható marad a rendszer:
+A harmadik kör sorrendje a mérvadó — ez veszi figyelembe a teljes sémát és a jelenlétet is:
 
-1. 1. config-mag TELJESEN (config.ts, version.ts, .env.example, vite.config.ts, vitest-configok) + a hiányzó eszközlánc (ESLint-szabályok, typecheck, gyökér npm-szkriptek, drizzle.config.ts). Ez megy elsőnek, mert nulla futásidejű függősége van, ÉS mert a másik hat mag mind config-mezőket IGÉNYEL — a fenti négy névütközést (env/nodeEnv, timezone/timeZone, pdfEngine szemantika, jwtSecret tulajdonos) most egy fájlban javítani egy óra, a hetedik lépés után hét fájlban napokban mérhető. Végállapot: `npm run doctor` fut és kiírja a feloldott configot (DB-blokk nélkül), `npm run lint` és `npm run typecheck` zöld.
-2. 2. Az EGYESÍTETT `errors.ts` (hibakezelés-mag taxonómiája + a guardoknak megírt `sendError`-burkoló + a 428-cal kiegészített kód→státusz tábla), majd `requestContext.ts`, `errorHandler.ts`, `processGuards.ts`. Fastify-típusokon kívül semmitől nem függ, viszont MINDEN route utána születik — ha egyetlen végpont is elkészül előbb, saját hibaalakot fog szállítani, és a v3 2. számú megerősített hibája beépül a v4-be. Végállapot: `errors.test.ts` és `errorHandler.test.ts` zöld egy csupasz Fastify-példányon.
-3. 3. `schema.ts` + `scripts/generate-contracts.ts` + a `packages/contracts` csomag (`index.ts` a generált sémákat ÉS a kézzel írt calc-modulokat exportálja). Nincs futásidejű függősége, viszont innen jön a `USER_ROLES`/`UserRole`, a `PUNCH_SOURCES` és minden entitás-típus, amit a 4., 6., 9., 10. és 11. lépés importál. Végállapot: `generate-contracts --check` zöld (CI-kapu áll), `schema.test.ts` zöld.
-4. 4. jelenlét-mag: `workCalendar.ts` + `attendanceCalc.ts` a contracts csomagon belül, a `Punch`/`PunchSource` típusokat a 3. lépés generált sémájából származtatva (nem újradeklarálva). Tiszta függvények, se szerver, se DB nem kell hozzá — ez a legolcsóbb hely a specifikáció 8. fejezetének 8 kötelező esetét lehorgonyozni, mielőtt bármi rájuk épül. Végállapot: 27 teszt zöld, `TZ`-független.
-5. 5. `connection.ts` + `migrate.ts`. A connection szándékosan config-mentes (az útvonalat a bootstrap adja át), a migrate viszont a 2. lépés `INTEGRITY` kódját használja a saját hibaosztályaihoz, és az `inspectMigrations`-t a 8. lépés `/ready`-je fogja hívni. Végállapot: `connection.test.ts` és `migrate.test.ts` zöld, a háromirányú drift-ellenőrzés bizonyítottan buktat árva és hiányzó fájlra.
-6. 6. `passwords.ts` + `lockout.ts`. Egymástól és mindentől függetlenek, de a következő lépés `bootstrap()`-ja `hashPin`-t vár paraméterként (ez a szándékos ciklus-elkerülés — nem szabad megfordítani és a bootstrapet importáltatni az auth-maggal). A 20-dolgozós zárolási teszt itt fut le szerver nélkül. Végállapot: `lockout.test.ts` zöld.
-7. 7. `bootstrap.ts`. Az 1., 5. és 6. lépés összekötése: adatmappa → mentés → migráció → első admin → önteszt. Innentől létezik migrált adatbázis seedelt adminnal — ez az első pont, ahol a rendszernek egyáltalán van értelme elindulni. A `jwtSecret` a configból jön (ld. konfliktus), a bootstrap visszatérési típusából kikerül. Végállapot: `bootstrap.test.ts` zöld, `npm run doctor` most már a DB-blokkot is kiírja.
-8. 8. `index.ts` / `buildApp` + `authPlugin.ts` + health/clientError route-ok + a statikus SPA-kiszolgáló modul. Ez a gazdátlan összekötő lépés (ld. rések); a regisztrációs sorrendet ITT kell rögzíteni, mert négy mag hivatkozik rá. Függ 1, 2, 5, 7-től. Végállapot: `npm run dev:api` fut, `curl /api/v1/health` és `/api/v1/ready` válaszol — a `/ready` egyben az 5. és 7. lépés elfogadási tesztje, nem külön ellenőrzés.
-9. 9. `authGuards.ts` + `auth.ts` route-ok. Kell hozzá a 6. lépés (bcrypt, zárolás), a 8. lépés (jwt/cookie plugin regisztrálva) és a 7. lépés seedelt adminja — enélkül a `/auth/login` tesztelhetetlen. Végállapot: `authGuards.test.ts` zöld, parancssorból végigmegy a belépés → `/auth/me` → kilépés kör.
-10. 10. `attendancePunch.ts` route. Függ a 3. lépés `attendance_punches` táblájától (a részleges unique index adja a 409-et), a 6. lépéstől, és a 9. lépésben rögzített guard-konvencióktól — noha maga NEM használ guardot (nem nyit sessiont). Végállapot: a kioszk backendje kész, curl-lel rögzíthető egy be- és egy kilépés.
-11. 11. dizájn-shell: tokens.css, density.css, main.css, tailwind.config, `src/version.ts`, `navigation.ts`, AppShell/AppSidebar/TopBar/RequireRole, queryClient, AppRoot, main.tsx. A 3. lépéstől függ (a `UserRole` a contractsból, nem az authPluginból — különben backend→frontend importszivárgás) és az 1. lépéstől (injektált verzió). Backendtől NEM függ, tehát a 8–10. lépéssel párhuzamosan is haladhat. Végállapot: `AppRoot.test.tsx` zöld backend nélkül — ez a `data-testid="toaster"` horgony.
-12. 12. Frontend API-kliens (`src/lib/config.ts`, apiFetch, boríték→toast, `fields`→űrlaphiba, 401-figyelő), belépőképernyő, `KioszkPinPad`, Kioszk oldal. Függ 9-től, 10-től és 11-től. Ez az első teljes, végponttól végpontig futó út: belépés → kioszk → PIN → rögzítés → látható visszajelzés. Amíg ez nincs meg, egyetlen hibaüzenet-út sem bizonyított.
-13. 13. A TELJES séma additív migrációkban (customers, products, orders és a többi tábla, a 3.2–3.5 döntésekkel együtt). Függ a 3. és 5. lépéstől, és MEG KELL ELŐZNIE az ETL-t — a `PLANS` tömbnek különben nincs cél-táblája. Azért van itt és nem korábban, mert a váz-út (1–12) enélkül is fut, a séma-bővítés viszont a futó rendszeren, drift-ellenőrzéssel validálható.
-14. 14. ETL: `scripts/etl/convert.ts`, `inspect.ts`, `report.ts`, `migrate-v1.ts`. Függ 1-től (config-mezőnevek), 13-tól (teljes séma + migrációs mappa) és a version-től. Szándékosan az utolsó előtti: semmit nem ír ki, amíg az élesítési kapu át nem enged, tehát nem blokkolja a fenti lépéseket, viszont a hiányos séma azonnal séma-panasszal buktatná. Végállapot: `--dry-run` a júliusi másolaton, riporttal.
-15. 15. A gazdátlan váz-szolgáltatások, ebben a sorrendben: audit (mert az adatréteg tranzakciója rá épül) → lomtár → `document_sequences` foglalás → optimista konkurencia (428/409) → SSE → mentés-ütemező → PDF-végpont. Mind a 2., 5. és 8. lépésre épül; azért jönnek a futó szerver UTÁN, mert mindegyik egy meglévő végponthoz vagy adatréteghez csatlakozik, és külön-külön is élesíthető. Az audit megy elsőnek közülük, mert a doc2 kemény invariánsa szerint audit-írás nélkül adatot sem írunk — ha ez utólag kerül be, minden addigi mutáló ág átírandó.
-16. 16. Jelenlét UI és offline sor: Napi lista, Havi ív, Szabadságok, Excel-export, valamint a kioszk offline sora a kapcsolat-figyelővel és a „Sikertelen műveletek” panellel. Függ 4-től (számítómag), 10-től és a 15. lépés SSE-jétől és auditjától. Legvégül, mert ez az egyetlen olyan rész, ami minden alatta lévő réteget egyszerre használ — és mert az offline sor az egyetlen hely, ahol a rendszer adatot tárol a szerveren kívül, tehát a legkevésbé szabad félkész alapra építeni.
+1. 1. Config-mag TELJESEN (config.ts, version.ts, .env.example, vite.config.ts, vitest-configok) + a hiányzó eszközlánc (ESLint-szabályok, typecheck, gyökér npm-szkriptek, drizzle.config.ts). A négy névütközés (env/nodeEnv, timezone/timeZone, pdfEngine feloldott szemantika + pdfEngineRequested, jwtSecret tulajdonos) ITT javítandó, plusz a hiányzó `materialConsolidationEnabled` mező. Végállapot: `npm run doctor` kiírja a feloldott configot (DB-blokk nélkül), `lint` és `typecheck` zöld.
+2. 2. Az EGYESÍTETT `errors.ts`: a hibakezelés-mag taxonómiája + a guardoknak megírt `sendError`-burkoló + `PRECONDITION_REQUIRED → 428` (a `PRECONDITION` visszaáll 412-re) + a boríték `current` mezője (`AppErrorOptions.current`, `toEnvelope` kiadja). Utána `requestContext.ts`, `errorHandler.ts`, `processGuards.ts`. A `current` MOST kerül be, nem a konkurencia-lépésben: utólag minden 409-es ág átírandó lenne. Végállapot: `errors.test.ts` és `errorHandler.test.ts` zöld csupasz Fastify-példányon.
+3. 3. `schema.ts` VÁZ-SZELETE (users … leave_requests, bájtazonos a db-migracio magéval) + `0000_vaz.sql` + `meta/_journal.json` + `scripts/generate-contracts.ts` + a `packages/contracts` csomag, aminek az `index.ts`-e a generált sémákat ÉS a kézzel írt calc-modulokat exportálja. Innen jön a `USER_ROLES`/`UserRole` és a `PUNCH_SOURCES` — az `authPlugin` és az `attendance.ts` saját unionjai innentől tilosak. Végállapot: `generate-contracts --check` zöld, `schema.test.ts` zöld.
+4. 4. Jelenlét-számítómag a contracts csomagon belül (`workCalendar.ts`, `attendanceCalc.ts`), a `Punch`/`PunchSource` a 3. lépés generált sémájából származtatva (`type Punch = AttendancePunch`), nem újradeklarálva. Tiszta függvények, se szerver, se DB. Végállapot: 27 teszt zöld, TZ-független.
+5. 5. `connection.ts` + `migrate.ts` (`inspectMigrations(sqlite, dir = config.migrationsDir)`). Végállapot: a háromirányú drift-ellenőrzés bizonyítottan buktat árva és hiányzó migrációs fájlra.
+6. 6. `passwords.ts` + `lockout.ts`. A `userId + IP` páros kulcs, a 20-dolgozós zárolási teszt szerver nélkül lefut. Végállapot: `lockout.test.ts` zöld (a hatodik HELYES PIN nem kap 429-et).
+7. 7. `bootstrap.ts`: adatmappa → mentés → migráció → első admin → önteszt. A `jwtSecret` a configból jön, a bootstrap visszatérési típusából kikerül. Végállapot: migrált adatbázis seedelt adminnal, `npm run doctor` már a DB-blokkot is kiírja.
+8. 8. `index.ts` / `buildApp` + `authPlugin.ts` + health/clientError route-ok + a statikus SPA-kiszolgáló modul. A regisztrációs sorrend ITT rögzül, mert immár nyolc mag hivatkozik rá. A `/ready` a `runSelfTest()`-ből dolgozik (db, migrations, admin, dataDir, backupDir) + a route saját `pdf` blokkja; a hiányzó PDF DEGRADÁL (8. döntés), a `clientError` az `checkIpFlood`-ot hívja (16. döntés). Végállapot: `npm run dev:api` fut, `/api/v1/health` és `/ready` válaszol.
+9. 9. `authGuards.ts` + `auth.ts` route-ok. Végállapot: parancssorból végigmegy a belépés → `/auth/me` → kilépés kör.
+10. 10. `attendancePunch.ts` route (kioszk, session nélkül, PIN-nel). Végállapot: curl-lel rögzíthető egy be- és egy kilépés, a részleges unique index adja a 409-et.
+11. 11. Dizájn-shell: tokens.css, density.css, main.css, tailwind.config, `src/version.ts`, `navigation.ts`, AppShell/AppSidebar/TopBar/RequireRole — DE az `AppRoot.tsx`, `main.tsx` és `queryClient.ts` a frontend-api VÁLTOZATÁVAL (azok a dizájn-shell fájljainak bővítései: `data-testid="toaster"`, rendszer-sávok, globális `mutationCache.onError`). Backendtől nem függ, a 8–10. lépéssel párhuzamosan haladhat. Végállapot: `AppRoot.test.tsx` zöld backend nélkül.
+12. 12. Frontend API-kliens és az első végponttól végpontig futó út: `src/lib/config.ts`, `apiFetch` (a `current` mezővel), `errorToToast`, `sessionWatch`, `auth.tsx`, `AuthGate`, `PinLoginScreen`, `ConnectionBanner` (az EGYETLEN kapcsolat-figyelő), `DevBypassBanner`, `KioszkPinPad`. Végállapot: belépés → kioszk → PIN → rögzítés → látható visszajelzés.
+13. 13. A TELJES séma: a maradék 22 tábla a `schema.ts`-be, `0001_torzsadat_termeles_sablonok.sql`, a `CONTRACT_NAMES` 29 bejegyzése, az `AUDIT_ENTITY_TYPES` három új eleme, a szerződések újragenerálása. Előrébb nem mehet (a váz-út enélkül is fut), később viszont nem szabad: a következő lépés `auditLabels.ts`-e TELJES `Record`-ot vár a 24 elemű készletre, tehát a 21 elemű váz-készlettel le sem fordul. Végállapot: `migrations.test.ts` zöld, mind a hét DB-kényszer bizonyítottan buktat.
+14. 14. Audit + lomtár + sorszám: `auditLabels.ts`, `auditService.ts` (`recordAudit`, `diffChanges`, `auditActorFrom`, `systemActor`), `trashService.ts` (`moveToTrash`, `restoreFromTrash`, `purgeExpiredTrash`, `startTrashCleanup`), `sequenceService.ts`, `GET /audit-log`, `/trash` route-ok — a `POST /audit-log/prune` NÉLKÜL. Az audit megy elsőnek a gazdátlan szolgáltatások közül, mert audit-írás nélkül adatot sem írunk: ha ez utólag kerülne be, minden addigi mutáló ág átírandó. Végállapot: `auditService.test.ts`, `trashService.test.ts`, `sequenceService.test.ts` zöld.
+15. 15. Konkurencia + SSE + a mutáló adatréteg, ebben a sorrendben: `concurrency.ts` (428/409, `current`) → `sseBroadcaster.ts` + `GET /events` → `crudFactory.ts` (ez mind a kettőt, plusz a 14. lépést használja). Elfogadási teszt: EGY valódi resource (`customers`) felregisztrálva, curl-lel végigjátszva a fejléc nélküli PATCH → 428 és az elavult fejléc → 409 + `current` kör.
+16. 16. A többi resource felregisztrálása a gyárral (orders, products, delivery-notes, inventory, machines, materials, tools, quotes, templates, messages …), `redactOutput`-tal a `users`-re. Innen van `GET /users`, ami a jelenlét-UI dolgozó-választójának kell. Végállapot: minden entitáshoz működik a lista/olvasás/írás/lomtár + SSE.
+17. 17. Jelenlét backend: `appSettings.ts`, `attendance.ts`, `leave.ts`, `attendanceExport.ts` — a kézi `safeParse`-blokkok nélkül, `z.enum(PUNCH_SOURCES)`-szal, `broadcast`-tal minden mutáció után, ÉS a három hiányzó végponttal: `GET /attendance/kiosk`, `POST /attendance/offline-punch` (requireAuth mögött, PIN nélkül, `kiosk-offline` forrással), `GET|PUT /settings/:kulcs` (adminjog). Végállapot: curl-lel felvehető, javítható és törölhető egy sáv, lekérdezhető a havi ív és az Excel-export.
+18. 18. Jelenlét UI és az offline sor: Kioszk-rács, Napi lista, Havi ív, Szabadságok, Munkanaptár. Ebben a lépésben történik meg a kliens-oldali összeszerelés is: `startSse()` az AuthGate mögött, `UtkozesDialog` és az SSE-jelző a shellbe, az `offlineQueue` rákötése az EGY kapcsolat-figyelőre (saját ping, dev-kapcsoló és a második offline sáv törlésével), a Szabadságok elbírálásának átállítása a `useUpdate`-re (verziófejléc), és a lokális `errorToToast`-hívások kivezetése a globális kezelő javára. Legvégül, mert ez az egyetlen rész, ami minden alatta lévő réteget egyszerre használ.
+19. 19. Mentés-ütemező és PDF: `cron.ts`, `backupService.ts`, `backupScheduler.ts`, `/backup/*` route-ok, a `/ready` `backupDir` blokkjának kiegészítése (`lastBackup`, `consecutiveFailures`, 2 hiba → degraded), majd a `POST /generate-pdf` a SZERVER-oldali sablon-kitöltéssel (`document_templates` + `template_bindings` feloldás `customer > product > default`) és az `allocateSequence`-szel egy tranzakcióban. Végállapot: a sablonrendszernek és a sorszám-foglalásnak végre van hívója.
+20. 20. ETL: `scripts/etl/convert.ts`, `inspect.ts`, `report.ts`, `migrate-v1.ts` — a `--forras` és `--migraciok` alapértéke a configból. Szándékosan az utolsó előtti: semmit nem ír ki, amíg az élesítési kapu át nem enged. Végállapot: `--dry-run` a júliusi másolaton, riporttal, a mezőnevek ↔ 29 táblás séma egyezésének bizonyításával.
+21. 21. A maradék felületek a már kész backendekre: Lomtár, Változásnapló (navigációs bejegyzéssel együtt), Mentett fájlok, Sablonok, valamint az `_integrity` mező + a sárga cella és tooltip. Ezek egyenként élesíthetők, egyik sem blokkolja a többit.
 

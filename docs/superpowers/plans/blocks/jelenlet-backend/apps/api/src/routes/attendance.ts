@@ -1,0 +1,599 @@
+/**
+ * Jelenlét-sávok backendje a kioszk-végponton túl (rés-lista 12. tétel).
+ *
+ *   GET    /api/v1/attendance                 — Napi lista (admin)
+ *   PATCH  /api/v1/attendance/:id             — sáv javítása ID alapján (admin)
+ *   DELETE /api/v1/attendance/:id             — sáv törlése ID alapján (admin)
+ *   GET    /api/v1/attendance/month           — Havi ív adatai
+ *
+ * A rögzítést NEM ez a fájl végzi: az a `routes/attendancePunch.ts`
+ * `POST /api/v1/attendance/punch` végpontja (kioszk, PIN-nel, session nélkül).
+ *
+ * SZABÁLY (spec 5.4): a szerkesztés és a törlés **`id` alapján** megy. A TIR 3.1
+ * `PUT /{index}` / `DELETE /{index}` megoldása a lista pillanatnyi rendezésétől
+ * függött: két egyidejű szerkesztő más sort talált el, mint amit a felületen
+ * kijelölt. Ezt nem vesszük át.
+ *
+ * SZABÁLY (spec 5.2): a 16 óránál régebbi nyitott sáv figyelmeztető jelzést kap
+ * (`openTooLong`), de **nem záródik automatikusan** — az automatikus lezárás
+ * kitalált távozási időt írna a HR-adatba, ami adathamisítás. Csak ember
+ * javíthatja, a PATCH-en keresztül.
+ *
+ * SZABÁLY (spec 5.5): a havi ívet admin bárkiről lekérheti, operátor KIZÁRÓLAG
+ * a sajátját — és az `employeeId` ilyenkor a JWT-ből jön, nem a kérésből. Kézzel
+ * írt URL-lel sem lehet más ívét megnézni: eltérő `employeeId` → 403.
+ *
+ * SZABÁLY (00-dontesek 2. + rés-lista 7.): a PATCH KÖTELEZŐEN verziófejlécet
+ * vár (`x-if-unmodified-since`) — hiányzik → 428, ütközik → 409. A jelenlét is
+ * a közös `assertVersionMatches`-t hívja, nem saját ellenőrzést.
+ *
+ * SZABÁLY (rés-lista 3., kemény invariáns): minden mutáció ugyanabban a
+ * tranzakcióban auditál. A törlés a közös `moveToTrash`-en megy, ami a
+ * lomtárazást, a törlést és az audit-írást egyben végzi.
+ */
+import type { FastifyBaseLogger, FastifyInstance } from 'fastify'
+import {
+  and,
+  count,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  like,
+  lte,
+  type SQL,
+} from 'drizzle-orm'
+import { z } from 'zod'
+import {
+  dayBreakdown,
+  dayMinutes,
+  formatMinutes,
+  isoDate,
+  monthlySummary,
+  usedLeaveWorkdays,
+  weightedMinutes,
+  type AttendanceSettings,
+  type Breakdown,
+  type WorkdayFn,
+} from '@produktivpro/contracts'
+import { getDb, getSqlite } from '../db/connection.js'
+import { attendancePunches, leaveRequests, users } from '../db/schema.js'
+import { getAttendanceSettings, getWorkdayFn } from '../lib/appSettings.js'
+import { auditActorFrom, diffChanges, recordAudit } from '../lib/auditService.js'
+import { requireAuth, requireRole } from '../lib/authGuards.js'
+import { assertVersionMatches } from '../lib/concurrency.js'
+import { moveToTrash, registerTrashable } from '../lib/trashService.js'
+import {
+  ForbiddenError,
+  NotFoundError,
+  ValidationError,
+  withBusyRetry,
+  zodIssuesToFields,
+} from '../lib/errors.js'
+
+/**
+ * A sáv lomtárazható. A regisztráció a modul betöltésekor fut — a
+ * `trashService` innen tudja, melyik táblából és melyik oszlopból dolgozzon.
+ * A `work_date` a névoszlop: a sávnak nincs saját neve, a lomtár-listán a
+ * „Jelenléti sáv — 2026-08-03" alak a leginkább beazonosítható.
+ */
+registerTrashable('attendancePunch', { table: 'attendance_punches', nameColumn: 'work_date' })
+
+/**
+ * Ennyi óra után kap figyelmeztetést a nyitott sáv (elfelejtett kijelentkezés).
+ * Egyetlen forrás: a lista és a havi ív is ezt használja.
+ */
+export const STALE_OPEN_HOURS = 16
+
+const STALE_OPEN_MS = STALE_OPEN_HOURS * 60 * 60 * 1000
+
+const isoDatePattern = /^\d{4}-\d{2}-\d{2}$/
+const isoDateField = z.string().regex(isoDatePattern, 'Dátum kell, ÉÉÉÉ-HH-NN alakban')
+const isoInstantField = z
+  .string()
+  .refine((v) => !Number.isNaN(Date.parse(v)), 'Érvénytelen időbélyeg')
+
+/**
+ * A Napi lista lekérdező-paraméterei.
+ *
+ * A nevek a terv 2.2.3 pontjának KÖZÖS lista-konvencióját követik
+ * (`q` / `from` / `to` / `status` / `limit` / `offset`), hogy a jelenlétnek ne
+ * legyen saját paraméter-nyelvjárása a többi listához képest.
+ *
+ * A `status` értékkészlete a jelenlét sajátja: `mind | bent | lezart`. Az
+ * `open` / `closed` alak ugyanezt jelenti — a jelenlét-UI blokk ezeket küldi,
+ * és egy háromsoros normalizálás olcsóbb, mint a két oldal némán elcsúszó
+ * szótára. ponytail: ha a UI egyszer átáll, ez a két sor törölhető.
+ */
+export const attendanceListQuerySchema = z.object({
+  q: z.string().trim().max(120).optional(),
+  from: isoDateField.optional(),
+  to: isoDateField.optional(),
+  status: z
+    .enum(['mind', 'bent', 'lezart', 'open', 'closed'])
+    .default('mind')
+    .transform((v) => (v === 'open' ? 'bent' : v === 'closed' ? 'lezart' : v)),
+  limit: z.coerce.number().int().min(1).max(1000).default(100),
+  offset: z.coerce.number().int().min(0).default(0),
+})
+
+export type AttendanceListQuery = z.infer<typeof attendanceListQuerySchema>
+
+/** Egy sor a Napi listán — a spec 5.4 oszlopainak pontos megfelelője. */
+export interface AttendanceListItem {
+  id: string
+  employeeId: string
+  employeeName: string
+  workDate: string
+  inAt: string
+  outAt: string | null
+  source: string
+  note: string
+  /** Ennek a SÁVNAK a hossza percben (nyitott sávnál `now`-ig). */
+  durationMinutes: number
+  /** A dolgozó ADOTT NAPI összes perce — a „Nap össz." oszlop. */
+  dayTotalMinutes: number
+  open: boolean
+  /** 16 óránál régebben nyitott sáv: valószínűleg elfelejtett kijelentkezés. */
+  openTooLong: boolean
+  createdAt: string
+  /** A verzió is: a PATCH ezt küldi vissza `x-if-unmodified-since` fejlécben. */
+  updatedAt: string
+}
+
+export interface AttendanceListResult {
+  items: AttendanceListItem[]
+  /** A szűrőknek megfelelő ÖSSZES sáv száma (nem csak a lapon lévőké). */
+  total: number
+  /**
+   * Hány dolgozó van éppen bent — a fejléc „Bent: N fő" jelzője. Szándékosan
+   * FÜGGETLEN a szűrőktől: a „most bent lévők" a teljes üzemre értendő, nem
+   * arra a névre vagy dátumsávra, amit a felhasználó épp beállított.
+   */
+  openCount: number
+}
+
+/** A szűrőkből épített WHERE — a lista, a darabszám és az export is ezt hívja. */
+function listFilters(query: AttendanceListQuery): SQL | undefined {
+  const parts: SQL[] = []
+  if (query.q) {
+    // ponytail: LIKE — az SQLite alapból csak ASCII-ra kis/nagybetű-független.
+    // Ha az ékezetes névkeresés kevés lesz, a felső korlát az ICU-bővítmény
+    // vagy egy normalizált `name_search` oszlop; addig ez a legkevesebb kód.
+    parts.push(like(users.name, `%${query.q}%`))
+  }
+  if (query.from) parts.push(gte(attendancePunches.workDate, query.from))
+  if (query.to) parts.push(lte(attendancePunches.workDate, query.to))
+  if (query.status === 'bent') parts.push(isNull(attendancePunches.outAt))
+  if (query.status === 'lezart') parts.push(isNotNull(attendancePunches.outAt))
+  return parts.length > 0 ? and(...parts) : undefined
+}
+
+/**
+ * A Napi lista adatai. Külön exportált függvény, mert az Excel-export
+ * (`routes/attendanceExport.ts`) UGYANEZT a szűrést használja — két
+ * implementáció garantáltan szétcsúszna, és az export mást mutatna, mint a
+ * képernyő.
+ */
+export function fetchAttendanceList(
+  query: AttendanceListQuery,
+  now: Date = new Date(),
+): AttendanceListResult {
+  const db = getDb()
+  const where = listFilters(query)
+
+  const rows = db
+    .select({
+      punch: attendancePunches,
+      employeeName: users.name,
+    })
+    .from(attendancePunches)
+    .innerJoin(users, eq(users.id, attendancePunches.employeeId))
+    .where(where)
+    .orderBy(desc(attendancePunches.workDate), desc(attendancePunches.inAt))
+    .limit(query.limit)
+    .offset(query.offset)
+    .all()
+
+  const totalRow = db
+    .select({ n: count() })
+    .from(attendancePunches)
+    .innerJoin(users, eq(users.id, attendancePunches.employeeId))
+    .where(where)
+    .get()
+
+  const openRow = db
+    .select({ n: count() })
+    .from(attendancePunches)
+    .where(isNull(attendancePunches.outAt))
+    .get()
+
+  // „Nap össz." — a lapon szereplő (dolgozó, nap) párokhoz tartozó ÖSSZES sáv
+  // kell hozzá, nem csak azok, amik a lapra fértek. Ezért egy második, szűk
+  // lekérdezés megy a lapon előforduló dolgozókra és napokra.
+  const employeeIds = [...new Set(rows.map((r) => r.punch.employeeId))]
+  const workDates = [...new Set(rows.map((r) => r.punch.workDate))]
+  const dayTotals = new Map<string, number>()
+  if (employeeIds.length > 0 && workDates.length > 0) {
+    const dayRows = db
+      .select({
+        employeeId: attendancePunches.employeeId,
+        workDate: attendancePunches.workDate,
+        inAt: attendancePunches.inAt,
+        outAt: attendancePunches.outAt,
+      })
+      .from(attendancePunches)
+      .where(
+        and(
+          inArray(attendancePunches.employeeId, employeeIds),
+          inArray(attendancePunches.workDate, workDates),
+        ),
+      )
+      .all()
+    for (const r of dayRows) {
+      const key = `${r.employeeId}|${r.workDate}`
+      dayTotals.set(key, (dayTotals.get(key) ?? 0) + dayMinutes([r], now))
+    }
+  }
+
+  const items: AttendanceListItem[] = rows.map(({ punch, employeeName }) => {
+    const open = punch.outAt === null
+    return {
+      id: punch.id,
+      employeeId: punch.employeeId,
+      employeeName,
+      workDate: punch.workDate,
+      inAt: punch.inAt,
+      outAt: punch.outAt,
+      source: punch.source,
+      note: punch.note,
+      durationMinutes: dayMinutes([punch], now),
+      dayTotalMinutes: dayTotals.get(`${punch.employeeId}|${punch.workDate}`) ?? 0,
+      open,
+      openTooLong: open && now.getTime() - Date.parse(punch.inAt) >= STALE_OPEN_MS,
+      createdAt: punch.createdAt,
+      updatedAt: punch.updatedAt,
+    }
+  })
+
+  return { items, total: totalRow?.n ?? 0, openCount: openRow?.n ?? 0 }
+}
+
+// ── Havi ív ────────────────────────────────────────────────────────────────
+
+const monthQuerySchema = z.object({
+  employeeId: z.string().uuid('Érvénytelen dolgozó-azonosító').optional(),
+  month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'A hónap alakja ÉÉÉÉ-HH'),
+})
+
+/** A hónap első és utolsó napja `YYYY-MM-DD` alakban. */
+function monthRange(month: string): { first: string; last: string } {
+  const [y, m] = month.split('-').map(Number) as [number, number]
+  // A 0. nap az előző hónap utolsó napja — így nem kell hónaphossz-táblázat.
+  const lastDay = new Date(y, m, 0).getDate()
+  return { first: `${month}-01`, last: `${month}-${String(lastDay).padStart(2, '0')}` }
+}
+
+/** A hónap napjai `YYYY-MM-DD` listaként. */
+function monthDays(month: string): string[] {
+  const { last } = monthRange(month)
+  const lastDay = Number(last.slice(8))
+  return Array.from({ length: lastDay }, (_, i) => `${month}-${String(i + 1).padStart(2, '0')}`)
+}
+
+export interface MonthSheetDay {
+  date: string
+  workday: boolean
+  punches: Array<{
+    id: string
+    inAt: string
+    outAt: string | null
+    source: string
+    note: string
+    open: boolean
+    openTooLong: boolean
+    /** true, ha a sáv átnyúlik a következő naptári napra — a UI `(+1)` jelölése. */
+    spillsToNextDay: boolean
+    /** A sáv verziója — a havi ívről indított javítás is ezt küldi fejlécben. */
+    updatedAt: string
+  }>
+  minutes: number
+  /** `ó:pp` — a felület és a nyomtatott ív ugyanazt a formázást használja. */
+  minutesLabel: string
+  breakdown: Breakdown
+  weighted: number
+  /** `'approved' | 'pending' | null` — a sor háttérszínét ez adja. */
+  leaveStatus: string | null
+}
+
+/**
+ * Egy dolgozó egy hónapjának adatai: naponkénti bontás + havi összesítő +
+ * éves szabadságkeret-állás.
+ */
+export function fetchMonthSheet(
+  employeeId: string,
+  month: string,
+  settings: AttendanceSettings,
+  workdayFn: WorkdayFn,
+  now: Date = new Date(),
+): {
+  employee: { id: string; name: string }
+  month: string
+  days: MonthSheetDay[]
+  summary: ReturnType<typeof monthlySummary>
+  leave: { yearlyLeaveDays: number; usedWorkdays: number; remainingWorkdays: number }
+} {
+  const db = getDb()
+  const employee = db
+    .select({ id: users.id, name: users.name })
+    .from(users)
+    .where(eq(users.id, employeeId))
+    .get()
+  if (!employee) throw new NotFoundError('A dolgozó nem található.')
+
+  const { first, last } = monthRange(month)
+  const punches = db
+    .select()
+    .from(attendancePunches)
+    .where(
+      and(
+        eq(attendancePunches.employeeId, employeeId),
+        gte(attendancePunches.workDate, first),
+        lte(attendancePunches.workDate, last),
+      ),
+    )
+    .orderBy(attendancePunches.workDate, attendancePunches.inAt)
+    .all()
+
+  const year = Number(month.slice(0, 4))
+  const yearLeaves = db
+    .select({
+      fromDate: leaveRequests.fromDate,
+      toDate: leaveRequests.toDate,
+      status: leaveRequests.status,
+    })
+    .from(leaveRequests)
+    .where(
+      and(
+        eq(leaveRequests.employeeId, employeeId),
+        lte(leaveRequests.fromDate, `${year}-12-31`),
+        gte(leaveRequests.toDate, `${year}-01-01`),
+      ),
+    )
+    .all()
+
+  const byDate = new Map<string, typeof punches>()
+  for (const p of punches) {
+    const bucket = byDate.get(p.workDate)
+    if (bucket) bucket.push(p)
+    else byDate.set(p.workDate, [p])
+  }
+
+  const days: MonthSheetDay[] = monthDays(month).map((date) => {
+    const dayPunches = byDate.get(date) ?? []
+    const breakdown = dayBreakdown(dayPunches, workdayFn, settings, now)
+    const minutes = dayMinutes(dayPunches, now)
+    // A jóváhagyott kérelem erősebb jelzés, mint a függő — az első nyer.
+    const covering = yearLeaves.filter((l) => l.fromDate <= date && date <= l.toDate)
+    const leaveStatus =
+      covering.find((l) => l.status === 'approved')?.status ??
+      covering.find((l) => l.status === 'pending')?.status ??
+      null
+    return {
+      date,
+      workday: workdayFn(date),
+      punches: dayPunches.map((p) => {
+        const open = p.outAt === null
+        return {
+          id: p.id,
+          inAt: p.inAt,
+          outAt: p.outAt,
+          source: p.source,
+          note: p.note,
+          open,
+          openTooLong: open && now.getTime() - Date.parse(p.inAt) >= STALE_OPEN_MS,
+          spillsToNextDay: p.outAt !== null && isoDate(new Date(p.outAt)) !== date,
+          updatedAt: p.updatedAt,
+        }
+      }),
+      minutes,
+      minutesLabel: formatMinutes(minutes),
+      breakdown,
+      weighted: weightedMinutes(breakdown, settings),
+      leaveStatus,
+    }
+  })
+
+  const usedWorkdays = usedLeaveWorkdays(yearLeaves, year, workdayFn)
+  return {
+    employee,
+    month,
+    days,
+    summary: monthlySummary(punches, workdayFn, settings),
+    leave: {
+      yearlyLeaveDays: settings.yearlyLeaveDays,
+      usedWorkdays,
+      remainingWorkdays: settings.yearlyLeaveDays - usedWorkdays,
+    },
+  }
+}
+
+/**
+ * Kinek az ívét kérdezi a hívó — a hozzáférési szabály EGYETLEN helye.
+ *
+ * Admin: bárkié (`employeeId` kötelező a kérésben). Bárki más: kizárólag a
+ * sajátja, és az azonosító a JWT-ből jön. Ha a kérés MÁS azonosítót ad meg,
+ * az nem elnézés, hanem próbálkozás → 403, nem csendes felülírás.
+ */
+function resolveSheetEmployeeId(
+  user: { id: string; role: string },
+  requested: string | undefined,
+  log: FastifyBaseLogger,
+): string {
+  if (user.role === 'admin') {
+    if (!requested) {
+      throw new ValidationError('Hiányzik a dolgozó azonosítója.', {
+        fields: { employeeId: 'Kötelező mező' },
+      })
+    }
+    return requested
+  }
+  if (requested && requested !== user.id) {
+    log.warn(
+      { userId: user.id, role: user.role, requested },
+      'jelenlét: idegen havi ív lekérése megtagadva',
+    )
+    throw new ForbiddenError('Csak a saját havi íved nézheted meg.')
+  }
+  return user.id
+}
+
+// ── PATCH / DELETE ─────────────────────────────────────────────────────────
+
+const patchBodySchema = z
+  .object({
+    inAt: isoInstantField.optional(),
+    outAt: isoInstantField.nullable().optional(),
+    workDate: isoDateField.optional(),
+    note: z.string().max(500).optional(),
+    source: z.enum(['kiosk', 'kiosk-offline', 'manual', 'import']).optional(),
+  })
+  .refine((b) => Object.keys(b).length > 0, 'Nincs módosítandó mező')
+
+export async function attendanceRoutes(app: FastifyInstance): Promise<void> {
+  /** Napi lista — mások munkaideje HR-adat, ezért adminjog (spec 5.5). */
+  app.get('/attendance', { preHandler: requireRole('admin') }, async (req) => {
+    const parsed = attendanceListQuerySchema.safeParse(req.query)
+    if (!parsed.success) {
+      throw new ValidationError('Érvénytelen szűrő.', {
+        fields: zodIssuesToFields(parsed.error.issues),
+      })
+    }
+    return fetchAttendanceList(parsed.data)
+  })
+
+  /**
+   * Havi ív. `requireAuth` és nem `requireRole('admin')`: a dolgozó a SAJÁT
+   * ívét megnézheti (spec 5.5, jóváhagyott lazítás) — a szűkítést a
+   * `resolveSheetEmployeeId` végzi.
+   */
+  app.get('/attendance/month', { preHandler: requireAuth }, async (req) => {
+    const parsed = monthQuerySchema.safeParse(req.query)
+    if (!parsed.success) {
+      throw new ValidationError('Érvénytelen kérés.', {
+        fields: zodIssuesToFields(parsed.error.issues),
+      })
+    }
+    const user = req.user
+    if (!user) throw new ForbiddenError('Ehhez nincs jogosultságod.')
+    const employeeId = resolveSheetEmployeeId(user, parsed.data.employeeId, req.log)
+    return fetchMonthSheet(
+      employeeId,
+      parsed.data.month,
+      getAttendanceSettings(req.log),
+      getWorkdayFn(req.log),
+    )
+  })
+
+  /**
+   * Sáv javítása — ID alapján, sosem lista-index alapján.
+   *
+   * A verzióellenőrzés az ELSŐ lépés az írás előtt: hiányzó fejléc 428, eltérő
+   * verzió 409 — a HR-adat felülírása nem történhet észrevétlenül.
+   */
+  app.patch<{ Params: { id: string } }>(
+    '/attendance/:id',
+    { preHandler: requireRole('admin') },
+    async (req) => {
+      const parsed = patchBodySchema.safeParse(req.body)
+      if (!parsed.success) {
+        throw new ValidationError('Érvénytelen kérés.', {
+          fields: zodIssuesToFields(parsed.error.issues),
+        })
+      }
+      const db = getDb()
+      const row = db
+        .select({ punch: attendancePunches, employeeName: users.name })
+        .from(attendancePunches)
+        .innerJoin(users, eq(users.id, attendancePunches.employeeId))
+        .where(eq(attendancePunches.id, req.params.id))
+        .get()
+      if (!row) throw new NotFoundError('A munkaidő-sáv nem található.')
+      const current = row.punch
+
+      assertVersionMatches(req, current)
+
+      const inAt = parsed.data.inAt ?? current.inAt
+      const outAt = parsed.data.outAt !== undefined ? parsed.data.outAt : current.outAt
+      if (outAt !== null && Date.parse(outAt) <= Date.parse(inAt)) {
+        throw new ValidationError('A távozás nem lehet korábbi a belépésnél.', {
+          fields: { outAt: 'A távozás nem lehet korábbi a belépésnél' },
+        })
+      }
+      // A `work_date` a BELÉPÉS napja (spec 5.2). Ha az `inAt` változik és a
+      // hívó nem adott meg napot, újraszámoljuk — különben a sáv átcsúszna egy
+      // olyan nap alá, amelyiken el sem kezdődött.
+      const workDate =
+        parsed.data.workDate ??
+        (parsed.data.inAt ? isoDate(new Date(parsed.data.inAt)) : current.workDate)
+
+      const patch = {
+        inAt,
+        outAt,
+        workDate,
+        note: parsed.data.note ?? current.note,
+        source: parsed.data.source ?? current.source,
+        updatedAt: new Date().toISOString(),
+      }
+      const after = { ...current, ...patch }
+
+      // Az írás és az audit EGY tranzakcióban: ha a naplózás elbukik, a
+      // javítás is visszagördül. Az egy-nyitott-sáv szabályt a részleges unique
+      // index őrzi; a constraint-hibát a közös `setErrorHandler` fordítja 409-re.
+      const sqlite = getSqlite()
+      const tx = sqlite.transaction(() => {
+        db.update(attendancePunches).set(patch).where(eq(attendancePunches.id, current.id)).run()
+        recordAudit(
+          {
+            entityType: 'attendancePunch',
+            entityId: current.id,
+            entityName: `${row.employeeName} — ${current.workDate}`,
+            action: 'update',
+            changes: diffChanges('attendancePunch', current, after),
+            actor: auditActorFrom(req),
+          },
+          sqlite,
+        )
+      })
+      withBusyRetry(() => tx.immediate())
+
+      req.log.info({ punchId: current.id, userId: req.user?.id }, 'jelenlét: sáv módosítva')
+      return after
+    },
+  )
+
+  /**
+   * Sáv törlése — ID alapján. A közös `moveToTrash` végzi: a törölt sor teljes
+   * tartalma a lomtárba kerül, az eredeti sor törlődik, és megszületik az
+   * audit-bejegyzés — mindhárom EGY tranzakcióban. A HR-adat visszaállítható
+   * marad, és nem lehet olyan állapot, amiben a sáv eltűnt, de nyoma sem maradt.
+   */
+  app.delete<{ Params: { id: string } }>(
+    '/attendance/:id',
+    { preHandler: requireRole('admin') },
+    async (req) => {
+      const item = withBusyRetry(() =>
+        moveToTrash({
+          entityType: 'attendancePunch',
+          entityId: req.params.id,
+          actor: auditActorFrom(req),
+          notes: 'Jelenléti sáv törölve a Napi listáról.',
+        }),
+      )
+      req.log.info({ punchId: item.entityId, userId: req.user?.id }, 'jelenlét: sáv törölve')
+      return { ok: true as const, id: item.entityId, trashId: item.id }
+    },
+  )
+}

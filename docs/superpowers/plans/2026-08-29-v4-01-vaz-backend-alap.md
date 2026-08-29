@@ -422,6 +422,7 @@ Vedd alapul: [`blocks/config/apps/api/src/config.ts`](blocks/config/apps/api/src
 - **9. döntés — PORT.** Az alapérték **5050**, egyetlen helyen. A `VITE_DEV_API_TARGET` alapértéke ugyanerre mutat.
 - **13. döntés — verzió.** Az `apps/api/src/version.ts` és a `vite.config.ts` `VITE_APP_VERSION`-je is az `apps/api/package.json` `version` mezőjéből olvas. Két fájl, egy forrás.
 - **22. rés — hiányzó mező.** A `MATERIAL_CONSOLIDATION_ENABLED`-hez tartozó `materialConsolidationEnabled` mező hiányzik az `AppConfig`-ból; pótold.
+- **42. rés — a dev-bypass ne felejtődjön bekapcsolva.** Ha a `DEV_AUTH_BYPASS=true`, a szerver **30 másodpercenként** WARN sort ír a naplóba (`[auth] FIGYELEM: DEV_AUTH_BYPASS bekapcsolva — minden kérés adminként fut`). Production-ben a `true` érték eleve fail-fast. A kliensoldali párja (piros sáv a lap tetején) a 3. tervben készül.
 
 - [ ] **4. lépés: futtasd, és győződj meg róla, hogy átmegy**
 
