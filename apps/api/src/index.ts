@@ -36,6 +36,7 @@ import { registerAuthPlugins } from './lib/authPlugin.js'
 import { registerStaticSpa } from './lib/staticSpa.js'
 import { healthRoutes } from './routes/health.js'
 import { clientErrorRoutes } from './routes/clientError.js'
+import { authRoutes } from './routes/auth.js'
 
 /** `config.logLevel` + `config.logFormat` → Fastify/pino logger-opciók. */
 function buildLoggerOptions() {
@@ -78,7 +79,7 @@ export async function buildApp(): Promise<FastifyInstance> {
     async (api) => {
       await api.register(healthRoutes)
       await api.register(clientErrorRoutes)
-      // authRoutes: a 12. feladat adja hozzá (az auth.ts ekkor még nem létezik).
+      await api.register(authRoutes)
     },
     { prefix: '/api/v1' },
   )
