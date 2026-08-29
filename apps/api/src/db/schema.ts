@@ -859,12 +859,43 @@ export const documentTemplates = sqliteTable(
     styles: text('styles').notNull().default(''),
     /** JSON: lapméret, margó, rács, címke-elrendezés. */
     layout: text('layout').notNull().default('{}'),
+    /** JSON: {kulcs: {hu, en, de}} — a {{t.kulcs}} szótára (46. döntés). */
+    translations: text('translations').notNull().default('{}'),
     /** Van-e `{{#items}}` ciklusa, tehát bír-e tételsorokat. */
     supportsItems: integer('supports_items', { mode: 'boolean' }).notNull().default(false),
     createdAt: text('created_at').notNull().default(nowDefault),
     updatedAt: text('updated_at').notNull().default(nowDefault),
   },
   (t) => [index('document_templates_kind_idx').on(t.kind)]
+)
+
+// ---------------------------------------------------------------------------
+// document_template_versions — sablon-verziótörténet (45. döntés).
+// Minden tartalmi mentés ELŐTT ide kerül a régi állapot, a mentéssel egy
+// tranzakcióban. A template_id-n SZÁNDÉKOSAN nincs FK (lomtár-kompatibilitás).
+// ---------------------------------------------------------------------------
+export const documentTemplateVersions = sqliteTable(
+  'document_template_versions',
+  {
+    id: text('id').primaryKey(),
+    /** FK nélkül — ld. a tábla-kommentet. */
+    templateId: text('template_id').notNull(),
+    /** Sablononként 1-től növekvő. */
+    version: integer('version').notNull(),
+    name: text('name').notNull().default(''),
+    body: text('body').notNull().default(''),
+    styles: text('styles').notNull().default(''),
+    layout: text('layout').notNull().default('{}'),
+    translations: text('translations').notNull().default('{}'),
+    supportsItems: integer('supports_items', { mode: 'boolean' }).notNull().default(false),
+    /** Ki mentette azt a változatot, AMIT ez a sor eltett. */
+    savedBy: text('saved_by').notNull().default(''),
+    createdAt: text('created_at').notNull().default(nowDefault),
+  },
+  (t) => [
+    uniqueIndex('document_template_versions_unique_idx').on(t.templateId, t.version),
+    index('document_template_versions_template_idx').on(t.templateId),
+  ]
 )
 
 // ---------------------------------------------------------------------------
@@ -1087,6 +1118,7 @@ export const CONTRACT_NAMES = {
   machinePlanningLog: 'MachinePlanningLogEntry',
   documentTemplates: 'DocumentTemplate',
   templateBindings: 'TemplateBinding',
+  documentTemplateVersions: 'DocumentTemplateVersion',
   messages: 'Message',
   quotes: 'Quote',
   priceLists: 'PriceList',

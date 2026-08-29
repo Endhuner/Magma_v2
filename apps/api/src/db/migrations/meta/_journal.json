@@ -15,6 +15,13 @@
       "when": 1756425601000,
       "tag": "0001_torzsadat_termeles_sablonok",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1756425602000,
+      "tag": "0002_sablon_verziok",
+      "breakpoints": true
     }
   ]
 }

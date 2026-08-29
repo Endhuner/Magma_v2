@@ -151,6 +151,12 @@ export const templateBindingInsertSchema = createInsertSchema(schema.templateBin
 export type TemplateBinding = z.infer<typeof templateBindingSelectSchema>
 export type TemplateBindingInsert = z.infer<typeof templateBindingInsertSchema>
 
+/** `document_template_versions` — DocumentTemplateVersion */
+export const documentTemplateVersionSelectSchema = createSelectSchema(schema.documentTemplateVersions)
+export const documentTemplateVersionInsertSchema = createInsertSchema(schema.documentTemplateVersions)
+export type DocumentTemplateVersion = z.infer<typeof documentTemplateVersionSelectSchema>
+export type DocumentTemplateVersionInsert = z.infer<typeof documentTemplateVersionInsertSchema>
+
 /** `messages` — Message */
 export const messageSelectSchema = createSelectSchema(schema.messages)
 export const messageInsertSchema = createInsertSchema(schema.messages)

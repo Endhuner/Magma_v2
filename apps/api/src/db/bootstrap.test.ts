@@ -179,14 +179,18 @@ describe('bootstrap() — integráció (valódi mappa, valódi SQLite)', () => {
     }
   })
 
-  it('boldog út: friss adatmappán végigfut, migrál (mind a huszonkilenc tábla), pontosan egy admint seedel, az önteszt a valósággal egyezik', async () => {
+  it('boldog út: friss adatmappán végigfut, migrál (mind a harminc tábla), pontosan egy admint seedel, az önteszt a valósággal egyezik', async () => {
     const { bootstrap } = await import('./bootstrap.js')
     const { getSqlite } = await import('./connection.js')
 
     const result = await bootstrap({ log, hashPin: (pin) => `hash:${pin}` })
 
     expect(result.migrations.ok).toBe(true)
-    expect(result.migrations.applied).toEqual(['0000_vaz', '0001_torzsadat_termeles_sablonok'])
+    expect(result.migrations.applied).toEqual([
+      '0000_vaz',
+      '0001_torzsadat_termeles_sablonok',
+      '0002_sablon_verziok',
+    ])
     expect(result.degraded).toEqual([])
 
     const sqlite = getSqlite()
@@ -205,6 +209,7 @@ describe('bootstrap() — integráció (valódi mappa, valódi SQLite)', () => {
         'customers',
         'delivery_notes',
         'document_sequences',
+        'document_template_versions',
         'document_templates',
         'filled_forms',
         'inventory_items',
@@ -341,6 +346,7 @@ describe('bootstrap() — integráció (valódi mappa, valódi SQLite)', () => {
     expect(result.migrations.applied).toEqual([
       '0000_vaz',
       '0001_torzsadat_termeles_sablonok',
+      '0002_sablon_verziok',
       '0001_teszt_oszlop',
     ])
 

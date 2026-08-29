@@ -68,6 +68,7 @@ describe('CONTRACT_NAMES', () => {
       'machinePlanningLog',
       'documentTemplates',
       'templateBindings',
+      'documentTemplateVersions',
       'messages',
       'quotes',
       'priceLists',
