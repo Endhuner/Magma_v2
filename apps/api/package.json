@@ -1,0 +1,11 @@
+{
+  "name": "@produktivpro/api",
+  "private": true,
+  "type": "module",
+  "version": "4.0.0",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  }
+}
