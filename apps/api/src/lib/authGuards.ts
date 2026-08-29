@@ -78,5 +78,6 @@ export const tryAuth: preHandlerHookHandler = async (req, _reply) => {
     await req.jwtVerify()
   } catch {
     // ponytail: szándékos — a `req.user` marad undefined, a hívó ezt kezeli.
+    req.log.debug({ url: req.url }, 'auth: nincs érvényes munkamenet (tryAuth), névtelenül folytatva')
   }
 }

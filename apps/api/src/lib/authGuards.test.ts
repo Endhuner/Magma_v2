@@ -1,3 +1,4 @@
+import { Writable } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Fastify, { type FastifyInstance } from 'fastify'
 
@@ -111,5 +112,29 @@ describe('tryAuth', () => {
   it('sütivel beolvassa a felhasználót', async () => {
     const res = await app.inject({ method: 'GET', url: '/puha', cookies: sutivel('operator') })
     expect(res.json()).toEqual({ userId: 'u-1' })
+  })
+
+  it('érvénytelen tokennél debug-logot ír, nem marad néma catch', async () => {
+    const lines: string[] = []
+    const stream = new Writable({
+      write(chunk, _enc, cb) {
+        lines.push(String(chunk))
+        cb()
+      },
+    })
+    const debugApp = Fastify({ logger: { level: 'debug', stream } })
+    await registerAuthPlugins(debugApp)
+    debugApp.get('/puha', { preHandler: tryAuth }, async () => ({ ok: true }))
+    await debugApp.ready()
+
+    const res = await debugApp.inject({
+      method: 'GET',
+      url: '/puha',
+      cookies: { [COOKIE_NAME]: 'nem.egy.jwt' },
+    })
+    await debugApp.close()
+
+    expect(res.statusCode).toBe(200)
+    expect(lines.join('')).toContain('tryAuth')
   })
 })

@@ -18,7 +18,7 @@ import { verifyPin } from '../lib/passwords.js'
 import { COOKIE_NAME, sessionCookieOptions } from '../lib/authPlugin.js'
 import { requireAuth } from '../lib/authGuards.js'
 import { checkLockout, clearFailures, recordFailure } from '../lib/lockout.js'
-import { sendError, zodIssuesToFields } from '../lib/errors.js'
+import { sendError, withBusyRetry, zodIssuesToFields } from '../lib/errors.js'
 
 const loginBodySchema = z.object({
   userId: z.string().min(1, 'Válassz felhasználót'),
@@ -76,7 +76,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     clearFailures(userId, ip)
 
     const now = new Date().toISOString()
-    db.update(users).set({ lastLoginAt: now }).where(eq(users.id, user.id)).run()
+    withBusyRetry(() => db.update(users).set({ lastLoginAt: now }).where(eq(users.id, user.id)).run())
 
     // Az `expiresIn` a `registerAuthPlugins` regisztrációjából jön
     // (`sign: { expiresIn: config.sessionTtlSeconds }`) — itt nem írjuk felül,

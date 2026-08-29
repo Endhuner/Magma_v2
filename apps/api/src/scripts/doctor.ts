@@ -224,14 +224,22 @@ function main(): number {
     if (reportMigrations(sqlite, args.migrationsDir, isNew)) blocking = true
 
     if (!isNew && tableExists(sqlite, 'users')) {
+      // Ugyanaz a szűrés, mint a runSelfTest()-ben (bootstrap.ts) — ezt olvassa a
+      // /api/v1/ready is. Egy inaktivált admin ne mondjon mást a doctor és a ready.
       const admins = (
-        sqlite.prepare("select count(*) as count from users where role = 'admin'").get() as {
-          count: number
-        }
+        sqlite
+          .prepare("select count(*) as count from users where role = 'admin' and active = 1")
+          .get() as { count: number }
+      ).count
+      const adminsInactive = (
+        sqlite
+          .prepare("select count(*) as count from users where role = 'admin' and active = 0")
+          .get() as { count: number }
       ).count
       const total = (sqlite.prepare('select count(*) as count from users').get() as { count: number })
         .count
-      row('admin', `${admins} db (összes felhasználó: ${total})`)
+      const inactivNote = adminsInactive > 0 ? ` (${adminsInactive} inaktív)` : ''
+      row('admin', `${admins} db${inactivNote} (összes felhasználó: ${total})`)
       if (admins === 0) out('    ! nincs admin — az első indulás a SEED_ADMIN_* értékekkel hoz létre egyet')
     } else if (!isNew) {
       row('admin', 'nincs users tábla (a migráció még nem futott le)')

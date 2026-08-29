@@ -19,6 +19,7 @@ import path from 'node:path'
 import { sql } from 'drizzle-orm'
 import type { Logger } from 'pino'
 import { config } from '../config.js'
+import { withBusyRetry } from '../lib/errors.js'
 import { getDb, getSqlite, openDatabase, quickCheck, registerGracefulShutdown } from './connection.js'
 import { inspectMigrations, runMigrations, type MigrationStatus } from './migrate.js'
 import { users } from './schema.js'
@@ -94,13 +95,20 @@ export function seedAdmin(
   if (count > 0) return { created: false, count }
 
   const isProd = config.env === 'production'
-  const pin = config.seedAdminPin ?? (isProd ? null : '1234')
+  // A config.seedAdminPin már véglegesen feloldott (config.ts:675, `string | null`,
+  // sosem `undefined`) — a korábbi `?? (isProd ? null : '1234')` ugyanazt a tényt
+  // ismételte meg egy második helyen, itt egyszerűen átvesszük.
+  const pin = config.seedAdminPin
   if (!pin) {
     throw new StartupError(
       '[bootstrap] üres adatbázis és nincs SEED_ADMIN_PIN. ' +
         'Adj meg egy 4-8 jegyű PIN-t az első belépéshez.'
     )
   }
+  // ponytail: a valódi indulási úton (config.ts Zod-sémája) ez már kizárt eset —
+  // SZÁNDÉKOSAN megtartva védőhálónak, mert a seedAdmin() önmagában is exportált,
+  // hívható a config.js Zod-validációja NÉLKÜL (lásd bootstrap.test.ts, ami
+  // közvetlenül konfig-mockkal hívja) — ott ez az egyetlen dolog, ami elkapja.
   if (!/^[0-9]{4,8}$/.test(pin)) {
     throw new StartupError(
       `[bootstrap] a SEED_ADMIN_PIN érvénytelen (${pin.length} karakter) — 4-8 számjegy szükséges`
@@ -111,20 +119,23 @@ export function seedAdmin(
   }
 
   const now = new Date().toISOString()
-  db.insert(users)
-    .values({
-      id: randomUUID(),
-      name: config.seedAdminName,
-      email: '',
-      role: 'admin',
-      notes: 'Bootstrap admin — az első belépés után cseréld a PIN-t!',
-      pinHash: hashPin(pin),
-      active: true,
-      lastLoginAt: null,
-      createdAt: now,
-      updatedAt: now,
-    })
-    .run()
+  withBusyRetry(() =>
+    db
+      .insert(users)
+      .values({
+        id: randomUUID(),
+        name: config.seedAdminName,
+        email: '',
+        role: 'admin',
+        notes: 'Bootstrap admin — az első belépés után cseréld a PIN-t!',
+        pinHash: hashPin(pin),
+        active: true,
+        lastLoginAt: null,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run(),
+  )
 
   log.info(`[bootstrap] első admin létrehozva: ${config.seedAdminName}`)
   return { created: true, count: 1 }

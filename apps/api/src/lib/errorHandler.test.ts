@@ -59,6 +59,18 @@ describe('setErrorHandler', () => {
     expect(body.error.fields.amountPc).toBe('Kötelező mező')
   })
 
+  it('csonka JSON törzs → magyar üzenet, nem a nyers Fastify-szöveg', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/zod',
+      headers: { 'content-type': 'application/json' },
+      payload: '{"amountPc":',
+    })
+    expect(res.statusCode).toBe(400)
+    expect(res.json().error.message).toBe('Érvénytelen JSON a kérés törzsében.')
+    expect(res.payload).not.toContain('content-type')
+  })
+
   it('a requestId megegyezik az x-request-id fejléccel', async () => {
     const res = await app.inject({ method: 'GET', url: '/auth' })
     expect(res.statusCode).toBe(401)

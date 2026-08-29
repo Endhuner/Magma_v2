@@ -26,7 +26,7 @@ import Fastify, { type FastifyInstance } from 'fastify'
 import cors from '@fastify/cors'
 import pino from 'pino'
 import { pathToFileURL } from 'node:url'
-import { config } from './config.js'
+import { config, startDevAuthBypassWarnings } from './config.js'
 import { bootstrap } from './db/bootstrap.js'
 import { hashPin } from './lib/passwords.js'
 import { genReqId, registerRequestContext } from './lib/requestContext.js'
@@ -98,6 +98,10 @@ async function main(): Promise<void> {
   // JWT-titok fájlja, a hiányzó PDF-motor, DEV_AUTH_BYPASS) még a bootstrap
   // előtt megvannak — itt kerülnek ki a naplóba, ne csak a memóriában éljenek.
   for (const warning of config.warnings) bootLogger.warn(warning)
+
+  // A 30 másodpercenkénti DEV_AUTH_BYPASS-emlékeztető (config.ts, 42. rés) —
+  // az indulási WARN a fenti ciklusból már megvolt, ez az ISMÉTLŐ.
+  if (config.devAuthBypass) startDevAuthBypassWarnings(bootLogger.warn.bind(bootLogger))
 
   // A leállító teendő az `app`-ra hivatkozik, ami csak a bootstrap UTÁN jön
   // létre — a `let` + záró referencia oldja fel ezt a kört.
