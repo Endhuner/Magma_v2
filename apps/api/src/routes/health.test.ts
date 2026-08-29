@@ -32,6 +32,9 @@ vi.mock('../config.js', () => ({
     },
     // 3. döntés: nincs `pdfEngineReason` mező — az ok a `degraded.pdf`-ből jön.
     degraded: { pdf: 'Nem található Chromium' },
+    // A `backupHealth()` (36. döntés) a valódi backupService-ből jön, ennek
+    // az egyetlen configfüggése a mappa — ugyanaz, amit az önteszt is lát.
+    backupDir,
   },
 }))
 
@@ -39,6 +42,10 @@ vi.mock('../version.js', () => ({ APP_VERSION: '4.0.0-dev' }))
 
 vi.mock('../db/bootstrap.js', () => ({ runSelfTest: () => state.selfTest }))
 
+// 36. döntés: a `checks.backupDir` a `runSelfTest()` írhatósága ÉS a valódi
+// `backupHealth()` összefűzése — ez utóbbi NEM mock, mert pont az a tárgya,
+// hogy két egymást követő sikertelen ütemezett mentés után a route degradál.
+const { noteScheduledBackup, resetBackupHealth } = await import('../lib/backupService.js')
 const { healthRoutes } = await import('./health.js')
 
 async function buildTestApp() {
@@ -51,6 +58,7 @@ async function buildTestApp() {
 afterEach(() => {
   state.selfTest = healthySelfTest()
   state.pdfEngine = 'off'
+  resetBackupHealth()
 })
 
 describe('GET /api/v1/health', () => {
@@ -81,7 +89,12 @@ describe('GET /api/v1/ready', () => {
     expect(body.checks.migrations).toEqual({ ok: true, applied: 29, pending: [], orphanFiles: [], missingFiles: [] })
     expect(body.checks.admin).toEqual({ ok: true, count: 1 })
     expect(body.checks.dataDir).toEqual({ ok: true, path: dataDir, writable: true })
-    expect(body.checks.backupDir).toEqual({ ok: true, path: backupDir, writable: true })
+    expect(body.checks.backupDir).toEqual({
+      ok: true,
+      writable: true,
+      lastBackup: null,
+      consecutiveFailures: 0,
+    })
     expect(body.checks.pdf).toEqual({ ok: false, engine: 'off', reason: 'Nem található Chromium' })
     await app.close()
   })
@@ -148,5 +161,41 @@ describe('GET /api/v1/ready', () => {
     expect(res.statusCode).toBe(503)
     expect(res.json().checks.dataDir).toEqual({ ok: false, path: dataDir, writable: false })
     await app.close()
+  })
+
+  // 36. döntés: a `backupDir` blokk MÁSODIK forrása — a mentés-ütemező
+  // egészsége. A mappa írható marad, a degradálást KIMONDOTTAN a mentés-hiba
+  // okozza.
+  describe('backupDir — az önteszt írhatósága ÉS a mentés-egészség összefűzve', () => {
+    it('egy sikertelen ütemezett mentés után még ok, a számláló látszik', async () => {
+      state.pdfEngine = 'chromium'
+      noteScheduledBackup({ ok: false, error: 'lemez tele' })
+      const app = await buildTestApp()
+      const res = await app.inject({ method: 'GET', url: '/api/v1/ready' })
+      expect(res.statusCode).toBe(200)
+      expect(res.json().checks.backupDir).toEqual({
+        ok: true,
+        writable: true,
+        lastBackup: null,
+        consecutiveFailures: 1,
+      })
+      await app.close()
+    })
+
+    it('KÉT egymást követő sikertelen ütemezett mentés után 503 degraded', async () => {
+      state.pdfEngine = 'chromium'
+      noteScheduledBackup({ ok: false, error: 'lemez tele' })
+      noteScheduledBackup({ ok: false, error: 'lemez tele' })
+      const app = await buildTestApp()
+      const res = await app.inject({ method: 'GET', url: '/api/v1/ready' })
+      expect(res.statusCode).toBe(503)
+      const body = res.json()
+      expect(body.status).toBe('degraded')
+      expect(body.checks.backupDir.ok).toBe(false)
+      // A mappa írható — a degradálás oka KIMONDOTTAN a mentés-hiba.
+      expect(body.checks.backupDir.writable).toBe(true)
+      expect(body.checks.backupDir.consecutiveFailures).toBe(2)
+      await app.close()
+    })
   })
 })

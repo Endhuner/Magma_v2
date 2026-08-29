@@ -37,6 +37,14 @@ import { registerStaticSpa } from './lib/staticSpa.js'
 import { healthRoutes } from './routes/health.js'
 import { clientErrorRoutes } from './routes/clientError.js'
 import { authRoutes } from './routes/auth.js'
+import { eventsRoutes } from './routes/events.js'
+import { auditLogRoutes } from './routes/auditLog.js'
+import { trashRoutes } from './routes/trash.js'
+import { backupRoutes } from './routes/backup.js'
+import { pdfRoutes } from './routes/pdf.js'
+import { customersRoutes } from './routes/customers.js'
+import { productsRoutes } from './routes/products.js'
+import { ordersRoutes } from './routes/orders.js'
 
 /** `config.logLevel` + `config.logFormat` → Fastify/pino logger-opciók. */
 function buildLoggerOptions() {
@@ -61,9 +69,12 @@ export async function buildApp(): Promise<FastifyInstance> {
   // 1. Folyamat-őrök MINDEN más előtt.
   registerProcessGuards(app)
 
-  // 3. Az EGYETLEN hibakezelő — a route-ok ELŐTT.
+  // 3. Az EGYETLEN hibakezelő — a route-ok ELŐTT. A `setNotFoundHandler`-t
+  // Fastify-példányonként csak EGYSZER lehet hívni — ha van STATIC_DIR, a
+  // statikus SPA (6. lépés) állítja be a SAJÁT, a nem-API kérésekre eltérő
+  // változatát (ld. staticSpa.ts fejléce), ezért itt csak akkor, ha nincs.
   registerErrorHandler(app)
-  app.setNotFoundHandler(apiNotFoundHandler)
+  if (!config.staticDir) app.setNotFoundHandler(apiNotFoundHandler)
 
   // Kérés-kontextus: x-request-id fejléc + napló-gazdagítás userId-vel/szereppel.
   registerRequestContext(app)
@@ -80,6 +91,14 @@ export async function buildApp(): Promise<FastifyInstance> {
       await api.register(healthRoutes)
       await api.register(clientErrorRoutes)
       await api.register(authRoutes)
+      await api.register(eventsRoutes) // SSE
+      await api.register(auditLogRoutes)
+      await api.register(trashRoutes)
+      await api.register(backupRoutes)
+      await api.register(pdfRoutes)
+      await api.register(customersRoutes)
+      await api.register(productsRoutes)
+      await api.register(ordersRoutes)
     },
     { prefix: '/api/v1' },
   )

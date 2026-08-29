@@ -16,6 +16,12 @@
  *    „semmi nem maradhat csak a logban", három normatív hely mondja ezt a
  *    spec hibás minta-JSON-ja ellenében).
  *
+ *    A `checks.backupDir` KÉT forrás összefűzése (36. döntés): az önteszt
+ *    adja az írhatóságot, a `backupHealth()` (`lib/backupService.ts`) a
+ *    `lastBackup`-ot és a `consecutiveFailures`-t — a route egyiket sem
+ *    számolja újra. Két egymást követő sikertelen ÜTEMEZETT mentés után ez a
+ *    blokk is degradál, még ha a mappa írható is.
+ *
  * A v3.5.1 `/health`-je statikus objektum volt, ezért sérült adatbázis mellett
  * is „egészségesnek" mutatta magát.
  *
@@ -25,6 +31,7 @@ import type { FastifyInstance } from 'fastify'
 import { config } from '../config.js'
 import { APP_VERSION } from '../version.js'
 import { runSelfTest, type SelfTestChecks } from '../db/bootstrap.js'
+import { backupHealth } from '../lib/backupService.js'
 
 interface PdfCheck {
   ok: boolean
@@ -32,9 +39,17 @@ interface PdfCheck {
   reason: string | null
 }
 
+/** 36. döntés: az önteszt írhatósága + a mentés-egészség, egy blokkban. */
+interface BackupDirCheck {
+  ok: boolean
+  writable: boolean
+  lastBackup: string | null
+  consecutiveFailures: number
+}
+
 interface ReadyResponse {
   status: 'ok' | 'degraded'
-  checks: SelfTestChecks & { pdf: PdfCheck }
+  checks: Omit<SelfTestChecks, 'backupDir'> & { backupDir: BackupDirCheck; pdf: PdfCheck }
 }
 
 function checkPdf(): PdfCheck {
@@ -59,10 +74,20 @@ export async function healthRoutes(app: FastifyInstance): Promise<void> {
     return { status: 'ok', version: APP_VERSION, time: new Date().toISOString() }
   })
 
-  // Készenlét: az adat a `runSelfTest()`-ből jön, a route csak a `pdf`-et fűzi hozzá.
+  // Készenlét: az adat a `runSelfTest()`-ből jön, a route a `backupDir`-t a
+  // mentés-egészséggel fűzi össze (36. döntés), és a saját `pdf`-jét adja hozzá.
   app.get('/ready', async (req, reply) => {
-    const checks: SelfTestChecks & { pdf: PdfCheck } = {
-      ...runSelfTest(),
+    const onteszt = runSelfTest()
+    const mentes = backupHealth()
+
+    const checks: ReadyResponse['checks'] = {
+      ...onteszt,
+      backupDir: {
+        ok: onteszt.backupDir.writable && mentes.consecutiveFailures < 2,
+        writable: onteszt.backupDir.writable,
+        lastBackup: mentes.lastBackup,
+        consecutiveFailures: mentes.consecutiveFailures,
+      },
       pdf: checkPdf(),
     }
 
