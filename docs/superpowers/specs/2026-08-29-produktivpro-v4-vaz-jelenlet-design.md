@@ -43,14 +43,22 @@ Ez a dokumentum az **első szeletet** specifikálja:
 ### 2.1 Ami marad a v3.5.1-ből (bevált, nem nyúlunk hozzá)
 
 - **Stack:** React 19 + Vite 7 + TypeScript + Tailwind 4 · Fastify 5 + Drizzle ORM + better-sqlite3 · npm workspaces monorepo.
-- **Deploy:** all-in-one Docker (egyetlen Node-folyamat szolgálja az SPA-t, a `/api/v1` REST+SSE-t és a SQLite-ot), Unraid `magma_folyamat`, `br0`/192.168.1.5, port 80, `/data` bind-mount.
-- **`startup.sh` sorrend:** volume-ellenőrzés → JWT-titok a `/data/.jwt_secret`-ből → indítás előtti SQLite-backup (max 14) → migrációk (bukásnál `exit 1`) → cron → szerver.
-- **Auth:** 4–8 jegyű PIN → bcrypt · JWT httpOnly cookie (`pp_session`) · 8 órás session · IP-nkénti brute-force zárolás (5 próba / 60 mp) · konstans idejű login.
+- **Egy folyamat mindent kiszolgál:** a Fastify adja a `/api/v1` REST+SSE-t, a SQLite-ot, és — ha a `STATIC_DIR` be van állítva — a lebuildelt SPA-t is. Ez a v3.5.1 legjobb szerkezeti döntése, csak most nem konténerhez kötve.
+- **Indulási sorrend:** adatmappa-ellenőrzés → JWT-titok betöltése/generálása → mentés a migráció előtt → migrációk (bukásnál `exit 1`) → önteszt → szerver. Ez a `startup.sh` sorrendje, de **shell-szkript helyett a Node-folyamatban**, hogy dev-ben és éles kiszolgálón is ugyanaz fusson (ld. 2.2.0).
+- **Auth:** 4–8 jegyű PIN → bcrypt · JWT httpOnly cookie (`pp_session`) · 8 órás session · konstans idejű login. *(A brute-force zárolás kulcsa változik — ld. 5.4.)*
 - **Migrációk:** sorszámozott, idempotens, **kizárólag additív** SQL-fájlok; deployolt migrációt soha nem szerkesztünk.
-- **PDF:** `puppeteer-core` + rendszer-Chromium.
+- **PDF:** `puppeteer-core` — de a Chromium útvonala **detektált**, nem beégetett (ld. 2.2.0).
 - **Soft delete / Lomtár:** 30 napos visszaállítási ablak, teljes payload a `trash`-be.
 
 ### 2.2 Ami változik
+
+#### 2.2.0 Futtatási modell — lokális és független
+
+**SZABÁLY:** a v4 semmilyen ponton nem köt egy konkrét szerverhez. Nincs Unraid, `magma_folyamat`, `br0`, fix IP, GHCR-workflow és `update-magma.sh`. A fejlesztés és a próbálgatás lokálisan, két folyamattal megy (`API :5050` + `Vite :5173`), és a rendszer **nulla konfigurációval elindul** egy friss gépen.
+
+**SZABÁLY:** a shell-szkriptbe zárt indulási logika (volume-ellenőrzés, titok-kezelés, mentés, migráció) **a Node-folyamatba költözik**. A v3.5.1-ben ez a `deploy/unraid/startup.sh`-ban élt, ezért az `apps/api/src/index.ts` **nem futtat migrációt** — lokálisan a szerver elindul, de minden lekérdezés hiányzó táblára fut. Ez a rendszer legnagyobb lokális vakfoltja, és a v4-ben megszűnik.
+
+A teljes környezeti-változó készlet, a hiba-taxonómia és a lépésről lépésre lokális futtatás külön dokumentumban: **[futtatás, konfiguráció, hibakiszűrés](2026-08-29-produktivpro-v4-futtatas-es-hibakiszures.md)**.
 
 #### 2.2.1 Egyetlen séma-forrás
 
@@ -95,6 +103,27 @@ Megmarad az optimista konkurencia (`x-if-unmodified-since` fejléc → `409` →
 **Most:** ugyanaz az esemény három helyre írhat — backend `audit_log` tábla, frontend `appendAudit` → `useKV('audit-log')` localStorage (10 000 sor, 5 MB kvóta), és a Dexie `auditLogRepo`. Két különböző id-formátum, gépenként eltérő tartalom.
 
 **Új:** kizárólag a backend `recordAudit` ír. A frontend olvas (`GET /api/v1/audit-log`, lapozva). A `appendAudit`, `useKV('audit-log')`, `pruneAuditLog` és a Dexie-repo törölve. A magyar mező- és entitáscímkék (`FIELD_LABELS`, `entityLabelFor`, `actionLabelFor`) a szerverre költöznek, hogy a napló mindenhol ugyanaz legyen.
+
+#### 2.2.6b Megerősített élő hibák — ezek a v4-ben nem születhetnek újra
+
+A v3.5.1 kódját átvizsgáltuk. Az alábbiak **ellenőrzött tények**, nem gyanúk:
+
+| # | Hiba | Következmény |
+|---|---|---|
+| 1 | **A `<Toaster />` sehol nincs kirenderelve.** 298 `toast.*` hívás van a kódban, a `Toaster` komponens viszont a `src/components/ui/sonner.tsx`-en kívül egyetlen fájlban sem szerepel. | **A felhasználó egyetlen visszajelzést sem lát** — sem sikert, sem hibát, sem figyelmeztetést. A rendszer „némán" működik és némán hibázik. |
+| 2 | **Nincs `app.setErrorHandler`.** | Minden kezeletlen kivétel a Fastify alapértelmezett `{statusCode, error:'Internal Server Error', message}` alakjában jön vissza, a kliens `apiFetch` viszont a `body.error`-t olvassa üzenetnek → **a valódi hibaüzenet mindig elveszik.** |
+| 3 | **Nincs `unhandledRejection` / `uncaughtException` kezelő.** | A folyamat meghatározatlan állapotban futhat tovább. |
+| 4 | **A `/health` statikus objektum**, nem néz bele az adatbázisba. | Sérült DB mellett is „egészséges". |
+| 5 | **Az `index.ts` nem futtat migrációt** (csak a `startup.sh`). | Lokálisan a szerver elindul, de minden lekérdezés hiányzó táblára fut. |
+| 6 | **A `DATABASE_FILE`-nak két különböző alapértéke van** (`./data/...` a `config.ts`-ben, `/data/...` a `routes/backup.ts`-ben). | Dev-ben a mentés-letöltő végpont más fájlt keres, mint amit az app ír. |
+| 7 | **A PORT három helyen három érték** (`config.ts` 5050, Dockerfile/compose 80, Unraid-sablon 5050→8080). | |
+| 8 | **Nyolc env-változó megkerüli a `config.ts`-t** és közvetlenül `process.env`-ből olvas. | Ezért lehet egy fogalomnak két alapértéke (6.). |
+| 9 | **A `useServerCrud` nem-409 hibái némán reloadolnak**, a `removeMany` `catch`-e üres. | A szerkesztés nyom nélkül visszaáll, a törölt sor visszatér, üzenet nincs. |
+| 10 | **15 `console.*` hívás a szerverkódban** a strukturált pino-napló helyett. | Diagnosztikailag kritikus pontok kimaradnak a naplóból. |
+
+Az 1. tétel önmagában megmagyarázza, miért tűnik a rendszer „csendben elromlónak": a hibakezelés nagy része megvan, csak **sosem jut el a képernyőig**.
+
+**SZABÁLY:** a v4-ben egy smoke-teszt ellenőrzi, hogy a `<Toaster />` kirenderelődik-e. Egy hibaüzenet-út, amit nem véd teszt, elveszik.
 
 #### 2.2.7 Build
 
@@ -165,22 +194,41 @@ template_bindings
 - **Audit entitás-enum egységesítve** — a DB-hint, a TS-union és a shared-készlet ma három különböző halmaz.
 - **`TAB_TO_PATH` legacy fül→útvonal híd törölve**, a `?tab=` query-s Sablonok-fülek valódi útvonalakká válnak.
 - **PORT:** egyetlen alapérték (`80`), a `config.ts` 5050-es defaultja és a startup-log `${PORT:-5050}` szövege eltűnik.
-- **CMR ↔ szállítólevél:** a CMR által auto-létrehozott szállítólevél-rekord **kötelezően megkapja a `shippedQuantities`-t**. Enélkül a `shippedForOrder` (ami a CMR-jegyeket szándékosan kihagyja) minden rész-CMR-t teljes szállításnak számolna → hamis „Kiszállítva". *Ellenőrizendő az élő kódon a szállítás-szelet előtt.*
+- **CMR ↔ szállítólevél — nem hiba, de törékeny.** A korábbi gyanú, hogy a CMR által auto-létrehozott szállítólevél nem kapja meg a `shippedQuantities`-t, **megdőlt**: az `App.tsx:2234` átadja (`shippedQuantities: shipped ?? undefined`), a `pendingShippedRef` a validációs elágazás előtt áll be, és a `partialShipment.test.ts` teszttel is fedve van. A két mechanizmus (a delivery-jegy viszi a mennyiséget, a CMR-jegyet a `shippedForOrder` kihagyja) pontosan lefedi egymást.
+  **Ami viszont valódi kockázat:** ha valaki **kitörli az auto-létrehozott szállítólevelet** és meghagyja a CMR-t, a szállított mennyiség nyoma elveszik — a mennyiség nélküli CMR-jegyet a `shippedForOrder` kihagyja, így a hátralék visszaugrik a teljes rendeltre.
+  **SZABÁLY (v4):** a CMR-jegy és a hozzá auto-létrehozott szállítólevél **kölcsönösen hivatkozik egymásra** (`delivery_notes.linked_note_id`), és a párja nélkül egyik sem törölhető — a törlés vagy mindkettőt viszi, vagy elutasításra kerül. A `shippedQuantities` **mindkét rekordba** bekerül; a `shippedForOrder` továbbra is kihagyja a CMR-t a duplázás ellen, de a mennyiség így a CMR-jegyből is rekonstruálható.
 
 ---
 
 ## 4. Migráció (ETL)
 
-**Forrás:** az **élő** `/mnt/user/appdata/produktivpro/data/produktivpro.sqlite` (a lokális `~/Downloads/Magma Docker/data` másolat 2026-07-29-i és még nincs benne a `tools` tábla).
+**Forrás:** a v3.5.1 SQLite fájl **másolata** — sosem az élő fájl.
 **Eszköz:** `scripts/migrate-v1.ts` — egyszeri, újrafuttatható (a cél-DB-t nulláról építi).
+
+**SZABÁLY:** az ETL **soha nem nyúl éles adathoz.** A jelenlegi cél a lokális próbálgatás; a rendszer nem vált le semmit. Ha egyszer éles adatot érintene, az külön, kifejezett engedéllyel megy.
+
+*A rendelkezésre álló másolat (`~/Downloads/Magma Docker/data`, 2026-07-29) **három migrációval le van maradva**: hiányzik belőle a `tools` tábla (0026), a `tools.currency` (0027) és a `delivery_notes.shipped_quantities` oszlop (0028). Az ETL-nek ezt fel kell ismernie és jelentenie, nem feltételeznie.*
 
 ### 4.1 Lépések
 
 1. Forrás-DB megnyitása **csak olvasásra**; a cél v4 séma migrációi lefuttatva egy üres fájlra.
 2. **Vevők** először (ők adják az id-ket a névfeloldáshoz).
 3. **Névfeloldás:** `orders` / `products` / `inventory_items` `customer` mezője → `customer_id`. Ékezet- és kisbetű-érzéketlen, trimmelt egyezés. Ami nem párosul: `unmatched_customers` riport.
-4. **Termék-párosítás:** `orders.product_id`; üresnél a `customer_id` + `productName`/`designation` páros. Ami nem párosul: `unmatched_products` riport. Mivel a cél-oszlop `NOT NULL`, az ETL **hibával áll meg**, ha a lista nem üres — a párosítást a régi rendszerben kell rendezni, majd a szkriptet újrafuttatni.
-5. **Szám-konverzió** (3.3). Ami nem szám: `*_raw` + `unconvertible_numbers` riport.
+   *Felmért állapot:* mind a 32 `orders.customer` érték pontosan megtalálható a `customers.name` között — a párosítási kockázat gyakorlatilag nulla. **Egy kivétel:** a `customers`-ben duplikált a `"Systec Pos-Technology Gmbh"` név (2 rekord), ezt kézzel kell eldönteni, mielőtt a névfeloldás fut.
+4. **Termék-párosítás:** `orders.product_id`; üresnél a `customer_id` + `productName`/`designation` páros. Ami nem párosul: `unmatched_products` riport. Mivel a cél-oszlop `NOT NULL`, az ETL **hibával áll meg**, ha a lista nem üres.
+   *Felmért állapot:* mind a 32 rendelésnek van érvényes `product_id`-ja — a `NOT NULL` kikényszerítése biztonságos.
+5. **Szám-konverzió** (3.3). **SZABÁLY — kötött sorrend:** (1) egység-utótag levágása, (2) `,` → `.`, (3) parse. Fordított sorrendben a vesszős értékek elvesznének. Ami így sem szám: `*_raw` + `unconvertible_numbers` riport.
+
+   A júliusi másolaton felmért, **valódi** konverziós kockázatok:
+
+   | Oszlop | Mit talál | Naiv konverzió eredménye |
+   |---|---|---|
+   | `orders.gross_weight_kg` | 26/26 érték `" kg"` utótaggal | `Number()` → `NaN` |
+   | `orders.required_material_kg` | 26/26 érték `" kg"` utótaggal | `Number()` → `NaN` |
+   | `orders.planned_production_hours` | 23/23 érték `" óra"` utótaggal | `Number()` → `NaN` |
+   | `products.weight_per_piece` | 2 érték vesszős tizedessel (`"3,5"`, `"1,1"`) | SQLite `CAST` → **3.0 és 1.0 — némán ~30% súlyhiba** |
+
+   Az utolsó sor a legveszélyesebb: nem hibázik, csak rossz értéket ad. Ezért fail-fast az import, amíg minden nem-parse-olható érték nincs jelentve és eldöntve.
 6. **Sablonok:** `saved_templates` + `label_templates` → `document_templates`; a `customers.*TemplateId`, `products.labelTemplateId` és az `active-templates` kv → `template_bindings`.
 7. **Karbantartás:** `machine_maintenance` + a `machines.repairs` JSON-tételek → egyesített `machine_maintenance`.
 8. **Jelenlét:** `attendance_entries` (jelenleg 1 sor) → `attendance_punches` (soronként egy sáv). A TIR `jelenlet.json`-t **nem** hozzuk át.
@@ -270,7 +318,11 @@ Sorrend, az első illeszkedő nyer:
 **`/jelenlet` — Kioszk** (üzemi tablet, `Üzem` sűrűség alapból)
 Operátor-kártyák rácsban. Állapotok prioritási sorrendben: *Szabadságon* (jóváhagyott kérelem fedi a mai napot) → *Bent van* (van nyitott sáv) → *Végzett* (van lezárt sáv, nyitott nincs) → *Még nem érkezett*. A kártya mutatja a mai sávokat és az eddigi összeget. Egy gomb: nincs nyitott sáv → **Érkezés** (új sáv), van → **Távozás** (`out_at` beírása). Fejlécben „Bent: N fő" és a mai összóra.
 
-**SZABÁLY (PIN):** a kioszk **nem** rögzít PIN nélkül. A gomb megnyomása érintőbarát PIN-panelt nyit (a meglévő `TouchNumpad` mintájára), és a rögzítés csak a saját PIN helyes megadása után történik meg. A PIN-t a meglévő `users.pin_hash` bcrypt-hasheléssel ellenőrizzük.
+**SZABÁLY (PIN):** a kioszk **nem** rögzít PIN nélkül. A gomb megnyomása érintőbarát PIN-panelt nyit, és a rögzítés csak a saját PIN helyes megadása után történik meg. A PIN-t a meglévő `users.pin_hash` bcrypt-hasheléssel ellenőrizzük.
+
+**SZABÁLY (a `TouchNumpad` nem használható változtatás nélkül):** a meglévő komponens **maszkolatlanul** jeleníti meg a beírt értéket, és **levágja a vezető nullákat** — egy `0123` PIN-t `123`-má tenne. A PIN-panel maszkolt, karakter-pontos beviteli mező; a projektben már telepítve, de sehol nem használva ott a shadcn `InputOTP`, ez a kiindulás.
+
+*A jelenlegi kioszk a kódban SEMMILYEN azonosítást nem kér:* kilistázza az összes `operator` szerepű felhasználót, és egy kattintás bárkinek rögzíti az érkezését. Az egyetlen védelem az, hogy az app az `AuthGate` mögött van — vagyis a tableten bejelentkezik egy ember, és utána bárki bárki nevére üthet.
 
 **SZABÁLY (a kioszk nem nyit session-t):** a `POST /api/v1/attendance/punch` **egyszeri** művelet — `{ employeeId, pin }` bemenet, és **nem** állít be `pp_session` sütit. A kioszk-tablet így nem marad bejelentkezve senki nevében.
 
@@ -363,15 +415,38 @@ Rendelések, gyártás, készlet, szállítás/CMR, sablonszerkesztő, árajánl
 7. Havi összesítő: hiányos nap (nyitott sáv az előző hónapban) kimarad.
 8. `workdaysBetween` évhatáron vág.
 
+**Váz-szintű futtatható ellenőrzések** — mindegyik egy megerősített v3.5.1-hibát fed le (2.2.6b):
+
+| Teszt | Mit véd |
+|---|---|
+| `render(<App/>)` → a `Toaster` a DOM-ban van | a 298 toast-hívás tényleg lát képernyőt |
+| Hibás env-készlet → a config **minden** hibát összegyűjtve jelent, majd `exit 1` | nincs „az első hibánál dobunk", nincs csendes default-olás |
+| Migrációs drift háromirányú összevetése (fájl ↔ journal ↔ `__drizzle_migrations`) | árva és alkalmazatlan migráció nem maradhat észrevétlen |
+| `/api/v1/ready` sérült DB-vel `503`-at ad | a statikus `/health` hazugsága nem ismétlődik |
+| Kioszk-zárolás: 20 dolgozó, egy IP, vegyes jó/rossz PIN — a hatodik **helyes** PIN nem kaphat `429`-et | a közös tablet nem zárolható ki egy ember hibájából |
+| Szám-konverzió: `"12,5 kg"` → `12.5`, `"3,5"` → `3.5`, `"—"` → hiba (nem `0`) | a néma ~30%-os súlyhiba |
+| ESLint: üres `catch`, `console.*` a szerverkódban → **hiba** | a néma elnyelés meta-osztálya |
+
 **Migrációs kapu:** a `migration-report.md` darabszám-egyezése (4.2).
-**Smoke:** `GET /health` + belépés + egy be/ki rögzítés a felépített konténerben.
+**Smoke:** `npm run doctor` + `GET /api/v1/ready` + belépés + egy PIN-es be/ki rögzítés.
 
 ---
 
-## 9. Nyitott pontok
+## 9. Döntések és nyitott pontok
 
-1. **Éjszakai pótlék.** A jelenlegi szabály szerint a 22:00–06:00 műszak minden perce `afternoon` (×1,15). Külön éjszakai szorzó kellene? Ha igen, mennyi, és mikortól számít éjszakának?
-2. **Kioszk-azonosítás.** A kioszk ma PIN nélkül, névrácsból enged be/ki jelentkezni (bárki bárkinek). A TIR-es Fizetés PIN-t kér. Marad PIN nélkül?
-3. **Havi ív hozzáférés** (5.5) — jóváhagyást kér.
-4. **CMR rész-szállítás** (3.5 utolsó pont) — az élő kódon ellenőrizendő a szállítás-szelet előtt.
-5. **Élesítési dátum és párhuzamos üzem.** A v4 mikor váltja le a `magma_folyamat` konténert, és addig hol fut (külön IP / port)?
+### 9.1 Lezárva (2026-08-29)
+
+| # | Kérdés | Döntés |
+|---|---|---|
+| 1 | Éjszakai pótlék | **Igen.** Négy egymást kizáró sáv, 22:00–06:00 ×1,30, nem halmozódik (5.3) |
+| 2 | Kioszk-azonosítás | **PIN-es.** Session nélküli egyszeri művelet, dolgozónkénti zárolás (5.4) |
+| 3 | Havi ív hozzáférés | **Az operátor a sajátját láthatja**, `employeeId` a JWT-ből (5.5) |
+| 4 | CMR rész-szállítás | **Nem hiba** — ellenőrizve. A valódi kockázat a jegypár szétesése; kölcsönös hivatkozás + együttes törlés (3.5) |
+| 5 | Futtatási környezet | **Lokális és teljesen független.** Nem vált le semmit, nincs Unraid/GHCR-kötés (2.2.0) |
+
+### 9.2 Maradék kérdések
+
+1. **Élesítés.** A jelen terv lokális próbálgatásra szól, és semmit nem vált le. Ha a v4 egyszer éles környezetbe kerül, az külön döntés — addig sem az éles adatbázishoz, sem a `magma_folyamat` konténerhez nem nyúlunk.
+2. **Duplikált vevőnév.** A `customers`-ben két rekord viseli a `"Systec Pos-Technology Gmbh"` nevet. Az ETL névfeloldása előtt el kell dönteni, melyik marad — vagy össze kell vonni őket.
+3. **Halmozott pótlék.** A jelenlegi modell egy percre egy szorzót ad (hétvégi éjszakai = ×1,50, nem ×1,50×1,30). Ha a bérszámfejtés halmozott elszámolást vár, ez beállítássá tehető.
+4. **Import-hibás számok.** A `" kg"` / `" óra"` utótagú és vesszős tizedesű értékeknél az ETL megáll. Ha a lista hosszú lesz, kérdés, hogy javítjuk-e őket a régi rendszerben, vagy az ETL írja át automatikusan naplózva.
