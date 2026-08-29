@@ -20,7 +20,7 @@
 
 ### 1. feladat: A teljes séma és a migrációk
 
-A 6. döntés miatt a séma **két menetben** kerül be: a váz-szelet (`users … leave_requests`) már megvan az 1. tervből, most jön a többi 22 tábla. A 15. döntés miatt viszont a `db-sema-teljes` fájlja **felváltja** a váz-fájlt, nem kiegészíti — különben a `schema.ts`, a generált contracts és az `auditLabels` három külön életutat járna.
+A **37. döntés** miatt a séma **két menetben** kerül be: a váz-szelet (`users … leave_requests`) már megvan az 1. tervből, most jön a többi 22 tábla. A **31. döntés** miatt viszont a `db-sema-teljes` fájlja a mérvadó tartalmi forrás — a váz-szelet bizonyítottan bájtazonos a két vázlatban, tehát a hét meglévő tábla definíciójához nem kell hozzányúlni, csak kiegészíteni — különben a `schema.ts`, a generált contracts és az `auditLabels` három külön életutat járna.
 
 **Fájlok:**
 - Módosít: `apps/api/src/db/schema.ts` (a teljes, 29 táblás verzióra)
@@ -268,7 +268,7 @@ A tisztítási döntések, amiket a séma megvalósít (spec 3.1–3.5):
 | valódi `real`/`integer` + `*_raw` | a `" kg"` utótag és a vesszős tizedes nem tűnhet el némán |
 | `delivery_notes.linked_note_id` | a CMR és a párja együtt él vagy együtt törlődik |
 
-**8. és 44. döntés:** a `USER_ROLES` és a `PUNCH_SOURCES` EGYETLEN forrása ez a fájl. Az `authPlugin.ts` `export type UserRole = (typeof USER_ROLES)[number]`-ra vált, kézzel írt union nélkül.
+**39. döntés:** a `USER_ROLES` és a `PUNCH_SOURCES` EGYETLEN forrása ez a fájl. Az `authPlugin.ts` `export type UserRole = (typeof USER_ROLES)[number]`-ra vált, kézzel írt union nélkül.
 
 - [ ] **4. lépés: futtasd, és győződj meg róla, hogy átmegy**
 
