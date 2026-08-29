@@ -49,7 +49,7 @@
       "x": 0,
       "y": -190,
       "w": 560,
-      "text": "KIOSZK — sávos (punch) modell, a TIR 3.1-ből átvéve.\nNaponta több be/ki sáv, nyitott sáv = „még bent”. A régi napi-egy-sor modell nem tudta kezelni az ebédet, a megszakított műszakot és az éjszakai átfordulást.\nA gombok kattinthatók: rögzíts érkezést/távozást."
+      "text": "KIOSZK — sávos (punch) modell, a TIR 3.1-ből átvéve.\nNaponta több be/ki sáv, nyitott sáv = „még bent”. A régi napi-egy-sor modell nem tudta kezelni az ebédet, a megszakított műszakot és az éjszakai átfordulást.\n\nPIN-nel véd: nyomd meg az Érkezés/Távozás gombot, és jön a számpanel. Bármelyik 4+ jegyű kód működik — a 0000 mutatja a hibás-PIN állapotot.\nA kioszk NEM nyit munkamenetet: a rögzítés egyszeri művelet, a tablet nem marad senki nevében bejelentkezve. A zárolás dolgozónként számol, nem IP-nként — közös tableten az IP-alapú zárolás mindenkit kizárna."
     },
     {
       "id": "note-lista",
@@ -63,7 +63,7 @@
       "x": 2440,
       "y": 1060,
       "w": 380,
-      "text": "HAVI ÍV — álló A4, nyomtatásra.\nAz „Érkezés / Távozás” két oszlopa helyett egy „Munkaidő-sávok” oszlop, mert egy napra több sáv is eshet.\nPótlék: délutáni ×1,15 · hétvégi és ünnep ×1,5. Az ünnepnapok a magyar naptárból (mozgó ünnepekkel)."
+      "text": "HAVI ÍV — álló A4, nyomtatásra.\nAz „Érkezés / Távozás” két oszlopa helyett egy „Munkaidő-sávok” oszlop, mert egy napra több sáv is eshet.\n\nNégy egymást kizáró pótlék-sáv: délutáni (14–22) ×1,15 · éjszakai (22–06) ×1,30 · hétvégi és ünnep ×1,50 · egyébként normál. Nem halmozódnak.\nA sáv EGÉSZBEN a belépés napjához tartozik, de minden PERC a saját naptári napja szerint kap besorolást — ezért a 28-i péntek éjszakai műszak 2:00 éjszakai + 6:02 hétvégi (8:02 óra → 11:39 egyenérték)."
     },
     {
       "id": "note-rendszer",

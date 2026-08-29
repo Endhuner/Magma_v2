@@ -35,7 +35,9 @@
     }
     .app.uzem { --row:46px; --fs:15px; --btn:56px; --cardpad:20px; }
 
-    .app { display:flex; width:1440px; height:900px; background:var(--bg); color:var(--fg); font-size:var(--fs); overflow:hidden; }
+    .app { position:relative; display:flex; width:1440px; height:900px; background:var(--bg); color:var(--fg); font-size:var(--fs); overflow:hidden; }
+    .key { display:flex; align-items:center; justify-content:center; height:62px; border-radius:11px; border:1px solid var(--border-2); background:var(--surface); font-size:22px; font-weight:500; cursor:pointer; user-select:none; font-family:'JetBrains Mono', ui-monospace, monospace; }
+    .key:hover { background:var(--panel); }
     .mono { font-family:'JetBrains Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; }
     .serif { font-family:'Source Serif 4', Georgia, 'Times New Roman', serif; }
     .nav-i { display:flex; align-items:center; gap:10px; padding:7px 10px; border-radius:8px; color:var(--fg-2); cursor:default; }
@@ -179,7 +181,7 @@
             <div class="mono" style="font-size:12px; color:var(--fg-2); min-height:32px; line-height:1.6; white-space:pre-line;">{{p.bandsText}}</div>
 
             <sc-if value="{{p.showButton}}" hint-placeholder-val="{{ true }}">
-              <div onClick="{{p.punch}}" style="{{p.btnStyle}}">
+              <div onClick="{{p.openPin}}" style="{{p.btnStyle}}">
                 <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="{{p.btnIconA}}"></path><path d="{{p.btnIconB}}"></path><path d="{{p.btnIconC}}"></path></svg>
                 <span>{{p.btnText}}</span>
               </div>
@@ -190,6 +192,39 @@
 
     </main>
   </div>
+
+  <sc-if value="{{pinOpen}}" hint-placeholder-val="{{ true }}">
+    <div style="position:absolute; inset:0; background:rgba(26,24,21,0.5); display:flex; align-items:center; justify-content:center;">
+      <div class="card" style="width:392px; padding:26px; display:flex; flex-direction:column; gap:15px; box-shadow:0 18px 48px rgba(26,24,21,0.28);">
+
+        <div style="display:flex; flex-direction:column; gap:4px; text-align:center;">
+          <div class="serif" style="font-size:22px; font-weight:600; letter-spacing:-0.012em;">{{pinName}}</div>
+          <div style="font-size:13px; color:var(--fg-2);">{{pinPrompt}}</div>
+        </div>
+
+        <div style="display:flex; justify-content:center; align-items:center; gap:12px; height:24px;">
+          <sc-for list="{{pinDots}}" as="dot" hint-placeholder-count="6">
+            <div style="{{dot.style}}"></div>
+          </sc-for>
+        </div>
+
+        <div style="min-height:18px; text-align:center; font-size:12.5px; font-weight:500; color:var(--bad);">{{pinError}}</div>
+
+        <div style="display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:9px;">
+          <sc-for list="{{keys}}" as="k" hint-placeholder-count="12">
+            <div onClick="{{k.press}}" class="key" style="{{k.style}}">{{k.label}}</div>
+          </sc-for>
+        </div>
+
+        <div style="display:flex; gap:9px;">
+          <div onClick="{{closePin}}" style="flex:1; display:flex; align-items:center; justify-content:center; height:46px; border-radius:10px; border:1px solid var(--border-2); background:var(--surface); font-size:15px; font-weight:500; cursor:pointer; user-select:none;">Mégse</div>
+          <div onClick="{{confirmPin}}" style="{{confirmStyle}}">{{pinAction}}</div>
+        </div>
+
+      </div>
+    </div>
+  </sc-if>
+
 </div>
 </x-dc>
 
@@ -200,6 +235,9 @@ class Component extends DCLogic {
     // Sávos (punch) modell: naponta több be/ki sáv; out === null = "még bent".
     this.state = {
       now: '15:04',
+      pinFor: null,
+      pin: '',
+      pinError: '',
       people: [
         { id: 'a', name: 'Kovács Ádám',   leave: false, bands: [['06:58','11:30'], ['12:02', null]] },
         { id: 'b', name: 'Tóth Bence',    leave: false, bands: [['06:45','11:30'], ['12:00','15:02']] },
@@ -215,6 +253,23 @@ class Component extends DCLogic {
 
   mins(t) { const p = String(t).split(':'); return (+p[0]) * 60 + (+p[1]) }
   fmt(m) { return Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0') }
+
+  openPin(id) { this.setState({ pinFor: id, pin: '', pinError: '' }) }
+  closePin() { this.setState({ pinFor: null, pin: '', pinError: '' }) }
+  tapKey(d) {
+    if (this.state.pin.length >= 8) return
+    this.setState({ pin: this.state.pin + d, pinError: '' })
+  }
+  delKey() { this.setState({ pin: this.state.pin.slice(0, -1), pinError: '' }) }
+  confirmPin() {
+    const pin = this.state.pin
+    if (pin.length < 4) return
+    // Makett: a 0000 mutatja a hibás-PIN állapotot, minden más elfogadva.
+    if (pin === '0000') { this.setState({ pin: '', pinError: 'Hibás PIN — még 4 próbálkozás' }); return }
+    const id = this.state.pinFor
+    this.setState({ pinFor: null, pin: '', pinError: '' })
+    this.punch(id)
+  }
 
   punch(id) {
     const now = this.state.now
@@ -295,12 +350,42 @@ class Component extends DCLogic {
         btnIconA: icon[0],
         btnIconB: icon[1],
         btnIconC: icon[2],
-        punch: () => this.punch(p.id)
+        openPin: () => this.openPin(p.id)
       }
     })
 
+    const pinPerson = this.state.pinFor ? this.state.people.find((x) => x.id === this.state.pinFor) : null
+    const pinOpenBand = pinPerson && pinPerson.bands.length > 0 && pinPerson.bands[pinPerson.bands.length - 1][1] === null
+    const pinLen = this.state.pin.length
+    const dotBase = 'width:13px;height:13px;border-radius:999px;'
+    const keyDefs = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'Törlés', '0', '']
+    const okReady = pinLen >= 4
+    const confirmBase = 'flex:1;display:flex;align-items:center;justify-content:center;height:46px;border-radius:10px;font-size:15px;font-weight:600;user-select:none;'
+
     return {
       accent: accent,
+      pinOpen: !!pinPerson,
+      pinName: pinPerson ? pinPerson.name : '',
+      pinPrompt: pinOpenBand ? 'Távozás rögzítése — add meg a PIN-kódodat' : 'Érkezés rögzítése — add meg a PIN-kódodat',
+      pinAction: pinOpenBand ? 'Távozás' : 'Érkezés',
+      pinError: this.state.pinError,
+      pinDots: [0, 1, 2, 3, 4, 5].map((i) => ({
+        style: dotBase + (i < pinLen
+          ? 'background:' + accent + ';'
+          : 'background:transparent;border:1.5px solid var(--border-2);')
+      })),
+      keys: keyDefs.map((k) => ({
+        label: k,
+        style: k === ''
+          ? 'border-color:transparent;background:transparent;cursor:default;'
+          : (k === 'Törlés' ? 'font-size:14px;font-family:inherit;color:var(--fg-2);' : ''),
+        press: k === '' ? (() => {}) : (k === 'Törlés' ? (() => this.delKey()) : (() => this.tapKey(k)))
+      })),
+      confirmStyle: confirmBase + (okReady
+        ? 'background:' + accent + ';border:1px solid ' + accent + ';color:#FFFFFF;cursor:pointer;'
+        : 'background:var(--panel);border:1px solid var(--border);color:var(--fg-2);cursor:default;'),
+      closePin: () => this.closePin(),
+      confirmPin: () => this.confirmPin(),
       themeClass: dark ? 'dark' : '',
       densityClass: uzem ? 'uzem' : 'iroda',
       themeIcon: dark

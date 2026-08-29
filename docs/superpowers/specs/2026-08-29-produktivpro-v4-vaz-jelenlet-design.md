@@ -31,6 +31,10 @@ Ez a dokumentum az **első szeletet** specifikálja:
 | ProduktívPro éles adat | **Teljes migráció** az új sémára |
 | Első szelet | Váz + Jelenlét |
 | Üres modulok (árajánlat, üzenetek, adatlapok, karbantartás) | **Mind marad** — a karbantartás egyesítve |
+| Éjszakai pótlék | **Igen** — külön sáv és szorzó (22:00–06:00, ×1,30) |
+| Kioszk-azonosítás | **PIN-es** — be/kijelentkezés csak PIN-nel |
+| Havi ív az operátornak | **Igen** — a sajátját láthatja |
+| Futtatási környezet | **Lokális, teljesen független** — nincs Unraid, nincs `magma_folyamat`, nincs GHCR |
 
 ---
 
@@ -223,7 +227,9 @@ CREATE UNIQUE INDEX attendance_one_open_idx ON attendance_punches (employee_id) 
 ```
 
 **SZABÁLY:** dolgozónként **legfeljebb egy nyitott sáv** — adatbázis-szinten kikényszerítve (részleges unique index), nem alkalmazás-szinten. Ez zárja ki a TIR duplán-belépés hibáját.
-**SZABÁLY:** a `work_date` a **belépés** napja; az `out_at` átnyúlhat a következő napra. A napi összeg mindig a `work_date` sávjaiból számol — az éjszakai műszak nem hasad két napra.
+**SZABÁLY:** a `work_date` a **belépés** napja; az `out_at` átnyúlhat a következő napra. A sáv **egészben** a `work_date` napjához tartozik — az éjszakai műszak nem hasad két sorra a havi íven.
+
+**SZABÁLY (két külön kérdés, ne keverd):** *melyik naphoz tartozik a sáv* → a `work_date` dönti el (a belépés napja). *Melyik pótlék-sávba esik egy perc* → a **perc saját naptári napja és órája** dönti el (ld. 5.3). Egy péntek 22:00 → szombat 06:00 műszak tehát a **péntek** sorában jelenik meg, de a szombatra eső hat órája hétvégi pótlékkal számol.
 **SZABÁLY:** nyitott sáv **nem záródik automatikusan.** 16 óránál régebbi nyitott sáv figyelmeztetést kap a Napi listán (elfelejtett kijelentkezés), de az adatot csak ember javíthatja — automatikus lezárás adathamisítás lenne.
 
 A `leave_requests` tábla változatlan (`pending` / `approved` / `rejected`).
@@ -236,15 +242,26 @@ Tiszta függvények, React nélkül, unit-tesztelve:
 |---|---|
 | `openPunch(punches)` | a nyitott sáv, vagy `null` |
 | `dayMinutes(punches, now)` | a nap összes perce (nyitott sáv `now`-ig) |
-| `dayBreakdown(punches, isWorkday, settings)` | `{ normal, afternoon, weekend }` percben |
+| `dayBreakdown(punches, workdayFn, settings)` | `{ normal, afternoon, night, weekend }` percben |
 | `weightedMinutes(breakdown, settings)` | pótlékolt óraegyenérték |
 | `monthlySummary(punches, workdayFn, settings)` | `{ normal, afternoon, weekend, weighted, daysWorked }` |
 | `workdaysBetween(from, to, workdayFn)` | szabadság-munkanapszám |
 | `usedLeaveWorkdays(requests, year, workdayFn)` | felhasznált keret |
 
-**SZABÁLY (bontás):** nem-munkanapon (hétvége, ünnep) **minden perc `weekend`**. Munkanapon a délutáni határ (alapban 14:00) előtti rész `normal`, a határ utáni — az éjfélen átnyúló részt is beleértve — `afternoon`.
+**SZABÁLY (bontás — négy egymást kizáró sáv).** Minden perc pontosan egy sávba esik, és a besorolás a **perc saját naptári napja és órája** szerint történik (nem a `work_date` szerint). Ezért kap a `dayBreakdown` munkanap-függvényt és nem egy logikai értéket: egy péntek 22:00 → szombat 06:00 műszak első két órája éjszakai, a maradék hat órája hétvégi.
 
-`DEFAULT_ATTENDANCE_SETTINGS`: `afternoonStartHour: 14`, `afternoonMultiplier: 1.15`, `weekendMultiplier: 1.5`, `yearlyLeaveDays: 25`. Az `app_settings` `attendance-settings` kulcsán él, a Beállításokból szerkeszthető.
+Sorrend, az első illeszkedő nyer:
+
+| # | Feltétel | Sáv | Szorzó |
+|---|---|---|---|
+| 1 | a perc napja nem munkanap (hétvége vagy ünnep) | `weekend` | ×1,50 |
+| 2 | a perc a 22:00–06:00 ablakban van | `night` | ×1,30 |
+| 3 | a perc 14:00 után van | `afternoon` | ×1,15 |
+| 4 | egyébként | `normal` | ×1,00 |
+
+**SZABÁLY:** a szorzók **nem halmozódnak** — egy hétvégi éjszakai perc `weekend` (×1,50), nem `weekend × night`. Ha később halmozott elszámolás kell, az új `settings` mezővel kapcsolható be, a sávbontás nem változik.
+
+`DEFAULT_ATTENDANCE_SETTINGS`: `afternoonStartHour: 14`, `afternoonMultiplier: 1.15`, `nightStartHour: 22`, `nightEndHour: 6`, `nightMultiplier: 1.30`, `weekendMultiplier: 1.5`, `yearlyLeaveDays: 25`. Az `app_settings` `attendance-settings` kulcsán él, a Beállításokból szerkeszthető. A 22:00–06:00 ablak és a +30% a magyar gyakorlatot követi, de **minden érték beállítás**, nem beégetett konstans.
 
 **Munkanaptár** (`work-calendar` kulcs) változatlan a v3.5.1-ből: `workdays[]`, `observeHolidays`, `extraWorkdays[]`, `extraOffdays[]`; magyar ünnepek fix + mozgó (nagypéntek, húsvéthétfő, pünkösdhétfő) a Meeus–Jones–Butcher algoritmussal. Döntési sorrend: `extraOffdays` → `extraWorkdays` → hétnap → ünnep.
 
@@ -252,7 +269,14 @@ Tiszta függvények, React nélkül, unit-tesztelve:
 
 **`/jelenlet` — Kioszk** (üzemi tablet, `Üzem` sűrűség alapból)
 Operátor-kártyák rácsban. Állapotok prioritási sorrendben: *Szabadságon* (jóváhagyott kérelem fedi a mai napot) → *Bent van* (van nyitott sáv) → *Végzett* (van lezárt sáv, nyitott nincs) → *Még nem érkezett*. A kártya mutatja a mai sávokat és az eddigi összeget. Egy gomb: nincs nyitott sáv → **Érkezés** (új sáv), van → **Távozás** (`out_at` beírása). Fejlécben „Bent: N fő" és a mai összóra.
-**Offline:** a be/ki rögzítés helyi sorba kerül és visszajátszódik — ez az egyetlen offline út a rendszerben.
+
+**SZABÁLY (PIN):** a kioszk **nem** rögzít PIN nélkül. A gomb megnyomása érintőbarát PIN-panelt nyit (a meglévő `TouchNumpad` mintájára), és a rögzítés csak a saját PIN helyes megadása után történik meg. A PIN-t a meglévő `users.pin_hash` bcrypt-hasheléssel ellenőrizzük.
+
+**SZABÁLY (a kioszk nem nyit session-t):** a `POST /api/v1/attendance/punch` **egyszeri** művelet — `{ employeeId, pin }` bemenet, és **nem** állít be `pp_session` sütit. A kioszk-tablet így nem marad bejelentkezve senki nevében.
+
+**SZABÁLY (kioszk-zárolás):** a brute-force védelem a kioszkon **dolgozónként** számol, nem IP-nként. Egy közös tabletről sok ember jelentkezik ugyanarról az IP-ről; az IP-alapú zárolás ott mindenkit kizárna. Kulcs: `employeeId`, 5 hibás PIN → 60 mp zárolás **csak arra a dolgozóra**. A kioszk-végpont egyúttal külön, laza IP-limitet kap a teljes elárasztás ellen.
+
+**Offline:** a be/ki rögzítés helyi sorba kerül és visszajátszódik — ez az egyetlen offline út a rendszerben. Offline a PIN-t nem tudjuk ellenőrizni, ezért a sor a **beírt PIN-t nem tárolja**: offline módban a rögzítés `source: 'kiosk-offline'` jelöléssel megy be, és a Napi listán külön jelölést kap, hogy utólag ellenőrizhető legyen.
 
 **`/jelenlet/napi` — Napi lista** (ÚJ, a TIR 3.1 „Termelési jelenlét" táblája)
 Oszlopok: Név · Dátum · Belépés · Kilépés · Időtartam · Nap össz. · Forrás · Megjegyzés · Művelet.
@@ -260,12 +284,12 @@ Szűrők: `Minden / Bent / Lezárt`, névkeresés, dátumtól–ig; „Bent: N f
 **SZABÁLY:** a szerkesztés és törlés **`id` alapján** megy, nem lista-index alapján (a TIR `PUT /{index}` / `DELETE /{index}` a lista rendezésétől függ — versenyhelyzetes és törékeny). Ezt nem vesszük át.
 
 **`/jelenlet/havi-iv` — Havi ív** (nyomtatható álló A4)
-Egy dolgozó egy hónapja. Az „Érkezés / Távozás" két oszlopa helyett **egy „Munkaidő-sávok" oszlop** (a napra eső sávok, `(+1)` jelöléssel az átnyúlóra), mellette Óra, Egyenért. és Megjegyzés. Sorháttér: nem-munkanap halvány, jóváhagyott szabadság zöldes, függő kérelem borostyán. Lábléc: normál / délutáni / hétvégi bontás + összóra + súlyozott össz + szabadság- és ledolgozott napszám. Nyomtatásnál csak az ív látszik, aláírás-sorokkal.
+Egy dolgozó egy hónapja. Az „Érkezés / Távozás" két oszlopa helyett **egy „Munkaidő-sávok" oszlop** (a napra eső sávok, `(+1)` jelöléssel az átnyúlóra), mellette Óra, Egyenért. és Megjegyzés. Sorháttér: nem-munkanap halvány, jóváhagyott szabadság zöldes, függő kérelem borostyán. Lábléc: normál / délutáni / **éjszakai** / hétvégi bontás + összóra + súlyozott össz + szabadság- és ledolgozott napszám. Nyomtatásnál csak az ív látszik, aláírás-sorokkal.
 
 **`/jelenlet/szabadsagok` — Szabadságok**
 Kérelem-beadás (dolgozó, -tól, -ig, megjegyzés) élő munkanap-előnézettel és éves keret-sávval. **SZABÁLY:** a keret túllépése csak **figyelmeztet**, nem tilt. Lista `requestedAt` szerint csökkenően; jóváhagyás/elutasítás **adminjog**; operátor csak magának adhat be.
 
-### 5.5 Hozzáférés — VÁLTOZÁS, jóváhagyást igényel
+### 5.5 Hozzáférés
 
 | Útvonal | v3.5.1 | v4 | Miért |
 |---|---|---|---|
@@ -274,7 +298,7 @@ Kérelem-beadás (dolgozó, -tól, -ig, megjegyzés) élő munkanap-előnézette
 | `/jelenlet/havi-iv` Havi ív | admin | **admin: bárkié · operator: csak a sajátja** | a dolgozó lássa a saját ívét |
 | `/jelenlet/szabadsagok` | admin + operator | **változatlan** | |
 
-**Ez a Havi ív sor hozzáférés-lazítás** (operátor eddig egyáltalán nem látta). Szándékos, de a te jóváhagyásod kell hozzá.
+**A Havi ív sor hozzáférés-lazítás** (operátor eddig egyáltalán nem látta) — **jóváhagyva 2026-08-29-én.** A lazítás szigorúan önmagára korlátozódik: az operátornak az operátor-választó nem jelenik meg, és a backend a `employeeId`-t a JWT-ből veszi, nem a kérésből. Más dolgozó ívét operátorként nem lehet lekérni, még kézzel írt URL-lel sem.
 
 **SZABÁLY (kétrétegű védés) változatlan:** `RequireRole` a route-on ÉS `permissions` a backend CRUD-on; a NAV `roles` halmaza és a route-guard `allowed` halmaza egyeznie kell.
 
