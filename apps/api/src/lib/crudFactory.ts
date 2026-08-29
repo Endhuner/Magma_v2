@@ -1,0 +1,427 @@
+/**
+ * A mutáló adatréteg — a rendszer EGYETLEN CRUD-mintája.
+ *
+ *   GET    /api/v1/<resource>?q=&from=&to=&status=&sort=&limit=&offset=  → { items, total }
+ *   GET    /api/v1/<resource>/:id
+ *   POST   /api/v1/<resource>
+ *   PATCH  /api/v1/<resource>/:id      ← KÖTELEZŐ verzió-fejléc
+ *   PUT    /api/v1/<resource>/:id      ← KÖTELEZŐ verzió-fejléc
+ *   DELETE /api/v1/<resource>/:id      ← lomtárba, nem véglegesen
+ *
+ * Mit javít a v3.5.1-hez képest:
+ *
+ *  1. **Szerver-oldali lista** (terv 2.2.3). A v3-ban 22 hook húzta le indulásnál
+ *     az összes entitás TELJES listáját; itt szűrés/rendezés/lapozás a szerveren
+ *     megy, és a válasz `{ items, total }`.
+ *  2. **Az SSE-esemény típusa a resource neve**, nem az audit-entitásé
+ *     (v3: `broadcast({ type: auditEntity })` — ezért frissült a sablonlista
+ *     minden rendelés-mentésnél, és ezért NEM frissült a szállítólevél).
+ *  3. **Kötelező verzióellenőrzés** minden PATCH/PUT-on (`concurrency.ts`).
+ *  4. **Az audit-írás a mutációval EGY tranzakcióban** fut (`auditService.ts`
+ *     kemény invariánsa). A v3 `catch`-ben lenyelte az audit-hibát és 201-et
+ *     adott — nyom nélküli írás született.
+ *  5. **Minden mutáló ág `withBusyRetry`-ban** fut, nem csak a create.
+ *  6. **Nincs `console.*`** és nincs saját hibaalak: minden hiba dobással megy
+ *     a központi `setErrorHandler`-hez.
+ *
+ * SZABÁLY: az alapértelmezett védelem `requireAuth`. Szerep nélküli, „puha"
+ * auth (`tryAuth`) itt SOHA nem alapértelmezés — az RBAC kemény invariáns, egy
+ * elfelejtett `permissions` blokk nem tehet nyilvánossá egy resource-ot.
+ *
+ * SZABÁLY (38. döntés): a route-ok (itt: ez a gyár) `schema.parse(req.body)`-t
+ * hívnak, a dobott Zod-hibát a KÖZPONTI `setErrorHandler` fordítja borítékká —
+ * nincs `safeParse` + kézzel épített `fields`-térkép.
+ *
+ * SZABÁLY (39. döntés): a `broadcast` a tranzakción KÍVÜL, a sikeres commit
+ * UTÁN fut. Visszagörgetett tranzakcióról nem adunk ki eseményt.
+ */
+import { randomUUID } from 'node:crypto'
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  getTableColumns,
+  getTableName,
+  gte,
+  lte,
+  or,
+  sql,
+  type SQL,
+} from 'drizzle-orm'
+import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core'
+import type { FastifyInstance, FastifyRequest, preHandlerHookHandler } from 'fastify'
+import { z, type ZodTypeAny } from 'zod'
+import { getDb, getSqlite } from '../db/connection.js'
+import { requireAuth, requireRole } from './authGuards.js'
+import type { UserRole } from './authPlugin.js'
+import { auditActorFrom, diffChanges, recordAudit } from './auditService.js'
+import type { AuditEntityType } from './auditLabels.js'
+import { assertVersionMatches } from './concurrency.js'
+import { NotFoundError, ValidationError, withBusyRetry } from './errors.js'
+import { broadcast } from './sseBroadcaster.js'
+import { moveToTrash, registerTrashable } from './trashService.js'
+
+type Row = Record<string, unknown>
+
+/** Egy lista-oldal maximuma. Efölött a kliens lapozzon. */
+const MAX_LIMIT = 500
+const DEFAULT_LIMIT = 50
+
+/** Ha nincs `nameField`, ezekből az elsőt vesszük, ami tényleg oszlop. */
+const NAME_FIELD_CANDIDATES = ['name', 'orderNumber', 'productName', 'title', 'code'] as const
+
+export interface CrudOptions<TInsert extends ZodTypeAny, TUpdate extends ZodTypeAny> {
+  /**
+   * Az URL-szegmens — EGYBEN az SSE-esemény típusa és a kliens query-kulcsa.
+   * Kisbetűs, kötőjeles alak (`orders`, `delivery-notes`).
+   */
+  resource: string
+  /** A Drizzle-tábla. `id` és `updatedAt` oszlop kötelező. */
+  table: SQLiteTable
+  /** POST-törzs sémája. */
+  insertSchema: TInsert
+  /** PATCH/PUT-törzs sémája (általában az insert `.partial()`-ja). */
+  updateSchema: TUpdate
+  /** Az audit- és lomtár-bejegyzés entitástípusa (a `schema.ts` készletéből). */
+  auditEntity: AuditEntityType
+  /** JSON-ként tárolt oszlopok — be/kifelé (de)szerializáljuk. */
+  jsonFields?: readonly string[]
+  /** Melyik mező adja a rekord olvasható nevét az auditban és a lomtárban. */
+  nameField?: string
+  /** A `?q=` ezekben a szöveges oszlopokban keres (kisbetűsítve, részlet-egyezéssel). */
+  searchFields?: readonly string[]
+  /** A `?from=` / `?to=` ezt a dátum-oszlopot szűri. */
+  dateField?: string
+  /** A `?status=` ezt az oszlopot szűri (több érték vesszővel). */
+  statusField?: string
+  /** A `?sort=` megengedett oszlopai. Ami nincs benne, az 400. */
+  sortable?: readonly string[]
+  /** Alapértelmezett rendezés (`mezo` vagy `-mezo`). */
+  defaultSort?: string
+  /** Szerep-mátrix. Ami nincs megadva, ahhoz bejelentkezés kell (`requireAuth`). */
+  permissions?: {
+    read?: readonly UserRole[]
+    create?: readonly UserRole[]
+    update?: readonly UserRole[]
+    delete?: readonly UserRole[]
+  }
+  /** Kimenő szűrés (pl. a `pinHash` eltávolítása). Listánál soronként fut. */
+  redactOutput?: (row: Row) => Row
+}
+
+/* ------------------------------------------------------------------ *
+ * Lekérdezés-paraméterek
+ * ------------------------------------------------------------------ */
+
+const listQuerySchema = z.object({
+  q: z.string().trim().min(1).max(200).optional(),
+  from: z.string().trim().min(1).max(40).optional(),
+  to: z.string().trim().min(1).max(40).optional(),
+  status: z.string().trim().min(1).max(200).optional(),
+  sort: z.string().trim().min(1).max(60).optional(),
+  limit: z.coerce.number().int().min(1).max(MAX_LIMIT).optional(),
+  offset: z.coerce.number().int().min(0).optional(),
+})
+
+const idParamsSchema = z.object({ id: z.string().min(1).max(64) })
+
+/* ------------------------------------------------------------------ *
+ * JSON-mezők
+ * ------------------------------------------------------------------ */
+
+function serializeJsonFields(row: Row, jsonFields: readonly string[]): Row {
+  if (jsonFields.length === 0) return row
+  const out: Row = { ...row }
+  for (const field of jsonFields) {
+    const value = out[field]
+    if (value !== undefined && value !== null && typeof value !== 'string') {
+      out[field] = JSON.stringify(value)
+    }
+  }
+  return out
+}
+
+function deserializeJsonFields(row: Row, jsonFields: readonly string[], req: FastifyRequest): Row {
+  if (jsonFields.length === 0) return row
+  const out: Row = { ...row }
+  for (const field of jsonFields) {
+    const value = out[field]
+    if (typeof value !== 'string' || value === '') continue
+    try {
+      out[field] = JSON.parse(value)
+    } catch {
+      // Sérült JSON a DB-ben. Egy teljes listanézetet nem dobunk el miatta, de
+      // NEM is nyeljük el: a naplóban a rekord azonosítójával megtalálható.
+      req.log.warn(
+        { field, id: out.id, sample: value.slice(0, 120) },
+        'crud: sérült JSON az adatbázisban',
+      )
+      out[field] = value.trimStart().startsWith('{') ? {} : []
+    }
+  }
+  return out
+}
+
+/* ------------------------------------------------------------------ *
+ * Segédek
+ * ------------------------------------------------------------------ */
+
+function nowIso(): string {
+  return new Date().toISOString()
+}
+
+/** LIKE-mintába kerülő szöveg: a `%`, `_` és `\` jelentését elvesszük. */
+function likeNeedle(q: string): string {
+  return `%${q.toLowerCase().replace(/[\\%_]/g, (c) => `\\${c}`)}%`
+}
+
+/* ------------------------------------------------------------------ *
+ * A gyár
+ * ------------------------------------------------------------------ */
+
+export function registerCrudRoutes<TInsert extends ZodTypeAny, TUpdate extends ZodTypeAny>(
+  app: FastifyInstance,
+  opts: CrudOptions<TInsert, TUpdate>,
+): void {
+  const {
+    resource,
+    table,
+    insertSchema,
+    updateSchema,
+    auditEntity,
+    jsonFields = [],
+    nameField,
+    searchFields = [],
+    dateField,
+    statusField,
+    sortable = [],
+    defaultSort,
+    permissions,
+    redactOutput = (row) => row,
+  } = opts
+
+  const base = `/${resource}`
+  const columns = getTableColumns(table) as unknown as Record<string, SQLiteColumn>
+  const idColumn = columns.id
+  if (!idColumn) throw new TypeError(`A(z) '${resource}' táblának nincs 'id' oszlopa.`)
+  if (!columns.updatedAt) {
+    throw new TypeError(
+      `A(z) '${resource}' táblának nincs 'updatedAt' oszlopa — verzióellenőrzés nélkül nem regisztrálható CRUD.`,
+    )
+  }
+
+  /** A rekord olvasható nevét adó mező (TS-oldali kulcs). */
+  const nameKey =
+    nameField ?? NAME_FIELD_CANDIDATES.find((candidate) => columns[candidate] !== undefined) ?? 'id'
+
+  // A lomtár-regisztráció ITT történik, a tábla- és oszlopneveket a Drizzle-
+  // sémából olvasva. Így nem lehet elfelejteni, és nem lehet elgépelni egy
+  // második helyen karbantartott tábla-nevet.
+  registerTrashable(auditEntity, {
+    table: getTableName(table),
+    nameColumn: (columns[nameKey] as SQLiteColumn).name,
+  })
+
+  const nameOf = (row: Row): string => {
+    const value = row[nameKey]
+    return typeof value === 'string' && value !== '' ? value : String(row.id ?? '')
+  }
+
+  /** Csak szerep-lista esetén szűkítünk; alapból bejelentkezés kell. */
+  const guardFor = (op: 'read' | 'create' | 'update' | 'delete'): preHandlerHookHandler => {
+    const allowed = permissions?.[op]
+    return allowed && allowed.length > 0 ? requireRole(...allowed) : requireAuth
+  }
+
+  const toClient = (row: Row, req: FastifyRequest): Row =>
+    redactOutput(deserializeJsonFields(row, jsonFields, req))
+
+  /** Egy rekord kiolvasása nyers (nem deszerializált) alakban, vagy 404. */
+  const loadOr404 = (id: string): Row => {
+    const rows = getDb().select().from(table).where(eq(idColumn, id)).all() as Row[]
+    const row = rows[0]
+    if (!row) throw new NotFoundError('A keresett elem nem található.')
+    return row
+  }
+
+  // ---------- LISTA ----------
+  app.get(base, { preHandler: guardFor('read') }, async (req) => {
+    const query = listQuerySchema.parse(req.query)
+    const conditions: SQL[] = []
+
+    if (query.q !== undefined && searchFields.length > 0) {
+      const needle = likeNeedle(query.q)
+      const parts = searchFields
+        .map((field) => columns[field])
+        .filter((column): column is SQLiteColumn => column !== undefined)
+        .map((column) => sql`lower(${column}) LIKE ${needle} ESCAPE '\\'`)
+      if (parts.length > 0) conditions.push(or(...parts) as SQL)
+    }
+
+    if (dateField && columns[dateField]) {
+      if (query.from !== undefined) conditions.push(gte(columns[dateField], query.from))
+      if (query.to !== undefined) conditions.push(lte(columns[dateField], query.to))
+    }
+
+    if (statusField && columns[statusField] && query.status !== undefined) {
+      const values = query.status
+        .split(',')
+        .map((v) => v.trim())
+        .filter((v) => v !== '')
+      if (values.length > 0) {
+        conditions.push(or(...values.map((v) => eq(columns[statusField] as SQLiteColumn, v))) as SQL)
+      }
+    }
+
+    const where = conditions.length > 0 ? and(...conditions) : undefined
+
+    const sortSpec = query.sort ?? defaultSort
+    let orderBy: SQL | undefined
+    if (sortSpec !== undefined) {
+      const descending = sortSpec.startsWith('-')
+      const field = descending ? sortSpec.slice(1) : sortSpec
+      const column = columns[field]
+      if (!column || !sortable.includes(field)) {
+        // A rendezés a séma része: kézzel írt oszlopnév nem kerülhet az SQL-be.
+        throw new ValidationError(`Nem rendezhető mező: '${field}'.`, {
+          fields: { sort: `Megengedett mezők: ${sortable.join(', ') || '—'}` },
+        })
+      }
+      orderBy = (descending ? desc(column) : asc(column)) as SQL
+    }
+
+    const limit = query.limit ?? DEFAULT_LIMIT
+    const offset = query.offset ?? 0
+
+    const db = getDb()
+    const totalRow = db
+      .select({ total: sql<number>`count(*)` })
+      .from(table)
+      .where(where)
+      .get() as { total: number } | undefined
+
+    let selection = db.select().from(table).where(where).$dynamic()
+    if (orderBy !== undefined) selection = selection.orderBy(orderBy)
+    const rows = selection.limit(limit).offset(offset).all() as Row[]
+
+    return { items: rows.map((row) => toClient(row, req)), total: totalRow?.total ?? 0 }
+  })
+
+  // ---------- EGY REKORD ----------
+  app.get(`${base}/:id`, { preHandler: guardFor('read') }, async (req) => {
+    const { id } = idParamsSchema.parse(req.params)
+    return toClient(loadOr404(id), req)
+  })
+
+  // ---------- LÉTREHOZÁS ----------
+  app.post(base, { preHandler: guardFor('create') }, async (req, reply) => {
+    const input = insertSchema.parse(req.body) as Row
+    const now = nowIso()
+    const row = serializeJsonFields(
+      {
+        ...input,
+        id: typeof input.id === 'string' && input.id !== '' ? input.id : randomUUID(),
+        createdAt: typeof input.createdAt === 'string' ? input.createdAt : now,
+        updatedAt: now,
+      },
+      jsonFields,
+    )
+
+    const db = getDb()
+    const actor = auditActorFrom(req)
+    // A rekord és az audit-bejegyzés EGY tranzakcióban: ha az audit elszáll, a
+    // rekord sem születik meg. A `getSqlite()` ugyanaz a kapcsolat, amin a
+    // Drizzle-tranzakció fut — a better-sqlite3 szinkron, tehát az írás valóban
+    // ugyanabba a tranzakcióba esik.
+    withBusyRetry(() =>
+      db.transaction((tx) => {
+        tx.insert(table)
+          .values(row as never)
+          .run()
+        recordAudit(
+          {
+            entityType: auditEntity,
+            entityId: row.id as string,
+            entityName: nameOf(row),
+            action: 'create',
+            actor,
+          },
+          getSqlite(),
+        )
+      }),
+    )
+
+    // Kiadás CSAK a sikeres commit után — visszagörgetett írásról nem szólunk.
+    broadcast(resource, 'create', row.id as string)
+
+    void reply.code(201)
+    return toClient(row, req)
+  })
+
+  // ---------- MÓDOSÍTÁS (PATCH és PUT) ----------
+  const handleUpdate = async (req: FastifyRequest): Promise<Row> => {
+    const { id } = idParamsSchema.parse(req.params)
+    const patch = updateSchema.parse(req.body) as Row
+
+    const beforeRaw = loadOr404(id)
+
+    // KÖTELEZŐ verzióellenőrzés. Hiányzó fejléc → 428, ütközés → 409 + a
+    // szerver aktuális (redaktált) verziója a boríték `current` mezőjében.
+    assertVersionMatches(req, beforeRaw, toClient(beforeRaw, req))
+
+    const update = serializeJsonFields({ ...patch, updatedAt: nowIso() }, jsonFields)
+    // Az azonosítót és a létrehozás idejét soha nem írjuk felül.
+    delete update.id
+    delete update.createdAt
+
+    const db = getDb()
+    const actor = auditActorFrom(req)
+    const afterRaw = withBusyRetry(() =>
+      db.transaction((tx) => {
+        tx.update(table)
+          .set(update as never)
+          .where(eq(idColumn, id))
+          .run()
+        const rows = tx.select().from(table).where(eq(idColumn, id)).all() as Row[]
+        const updated = rows[0]
+        if (!updated) throw new NotFoundError('A keresett elem nem található.')
+        recordAudit(
+          {
+            entityType: auditEntity,
+            entityId: id,
+            entityName: nameOf(updated),
+            action: 'update',
+            // Üres változás-lista esetén a `recordAudit` szándékosan nem ír
+            // sort — a v3 minden mentés-gombra naplózott, akkor is, ha semmi
+            // nem változott.
+            changes: diffChanges(auditEntity, beforeRaw, updated),
+            actor,
+          },
+          getSqlite(),
+        )
+        return updated
+      }),
+    )
+
+    broadcast(resource, 'update', id)
+    return toClient(afterRaw, req)
+  }
+
+  app.patch(`${base}/:id`, { preHandler: guardFor('update') }, handleUpdate)
+  app.put(`${base}/:id`, { preHandler: guardFor('update') }, handleUpdate)
+
+  // ---------- TÖRLÉS ----------
+  app.delete(`${base}/:id`, { preHandler: guardFor('delete') }, async (req, reply) => {
+    const { id } = idParamsSchema.parse(req.params)
+
+    // Puha törlés: a `moveToTrash` egyetlen tranzakcióban másolja a lomtárba,
+    // törli az eredetit és írja az audit-sort — 404-et is ő ad, ha nincs ilyen.
+    withBusyRetry(() =>
+      moveToTrash({ entityType: auditEntity, entityId: id, actor: auditActorFrom(req) }),
+    )
+
+    broadcast(resource, 'delete', id)
+    return reply.code(204).send()
+  })
+}
