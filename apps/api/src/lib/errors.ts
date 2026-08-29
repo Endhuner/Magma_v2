@@ -77,7 +77,12 @@ export interface AppErrorOptions {
   current?: unknown
   /** CSAK a naplóba kerül — a borítékba soha (pl. nyers SQLite-üzenet). */
   context?: Record<string, unknown>
-  /** Eltérő HTTP státusz (pl. 413 túl nagy törzs, VALIDATION kóddal). */
+  // ponytail: a 00-dontesek.md 1. döntése szerint a státusz a STATUS_BY_CODE
+  // táblából jön, nem egy külön opcióból — jelenleg mégis kell EGY hívónak:
+  // az errorHandler.ts a túl nagy kérés-törzsre (413) VALIDATION kóddal akar
+  // válaszolni, és a 11 hibakód egyike sem fedi a 413-at. Ha egy második hívó
+  // is felbukkanna, ne szaporítsd az override-ot — inkább vegyél fel egy
+  // valódi kódot a táblába.
   statusCode?: number
   /** Eredeti hiba, a lánc megőrzéséhez. */
   cause?: unknown
