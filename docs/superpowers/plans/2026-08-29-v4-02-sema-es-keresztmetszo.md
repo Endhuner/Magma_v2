@@ -1392,7 +1392,7 @@ Elvárt: BUKÁS — a modul még nem létezik.
 
 Vedd alapul: [`pdfEngine.ts`](blocks/pdf-mentes/apps/api/src/lib/pdfEngine.ts) és [`routes/pdf.ts`](blocks/pdf-mentes/apps/api/src/routes/pdf.ts).
 
-**44. döntés — a bemenet változik.** A blokk `{ html, filename }`-t vár, vagyis a sablon-kitöltés a kliensen maradna. A spec 11. rése viszont szerveroldali kitöltést ír elő. Ezért a végpont bemenete **`{ kind, entityId }`** (opcionálisan `overrides`), a HTML a szerveren áll össze a feloldott sablonból (`template_bindings`: `customer` > `product` > `default`), és a szükséges sorszám **ugyanabban a tranzakcióban** foglalódik az `allocateSequence`-szel.
+**43. döntés — a bemenet változik.** A blokk `{ html, filename }`-t vár, vagyis a sablon-kitöltés a kliensen maradna. A spec 11. rése viszont szerveroldali kitöltést ír elő. Ezért a végpont bemenete **`{ kind, entityId }`** (opcionálisan `overrides`), a HTML a szerveren áll össze a feloldott sablonból (`template_bindings`: `customer` > `product` > `default`), és a szükséges sorszám **ugyanabban a tranzakcióban** foglalódik az `allocateSequence`-szel.
 
 Ez oldja meg egyszerre a v3.5.1 három baját: a gépenként eltérő sablont, a kliensoldali `max+1` sorszámot, és azt, hogy a készültség-pipa attól függött, kinyílt-e egy böngészőablak.
 
