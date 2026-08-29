@@ -952,7 +952,7 @@ Másold be: [`blocks/konkurencia-sse/apps/api/src/lib/concurrency.ts`](blocks/ko
 
 **2. döntés:** hiányzó vagy érvénytelen `x-if-unmodified-since` → **`428`** (`PRECONDITION_REQUIRED`), tényleges ütközés → **`409`**. A `PRECONDITION → 412` marad az üzleti előfeltételekre.
 
-**9. és 17. döntés — egy pontosan behatárolt bővítés:** a 409 válaszának vinnie kell a szerver aktuális rekordját, különben a két verzió különbségét mutató dialógus nem tud mit mutatni. Ezért:
+**25. döntés — egy pontosan behatárolt bővítés:** a 409 válaszának vinnie kell a szerver aktuális rekordját, különben a két verzió különbségét mutató dialógus nem tud mit mutatni. Ezért:
 1. `errors.ts` — `AppErrorOptions.current?: unknown`, és a `toEnvelope` kiírja.
 2. `apiFetch.ts` (3. terv) — az `ApiError` kiolvassa ugyanezt.
 

@@ -10,6 +10,20 @@ Négy ellentmondás a **tervdokumentumokban** volt, nem a kódban — azokat má
 
 ---
 
+## Hogyan hivatkozz egy döntésre
+
+A számozás **folyamatos, 1-től 44-ig**, körökre bontva:
+
+| Kör | Globális számok | Miről szól |
+|---|---|---|
+| 1. kör | **1–16** | a váz technikai magjai (config, hibák, séma, DB, auth) |
+| 2. kör | **17–31** | keresztmetsző szolgáltatások és frontend |
+| 3. kör | **32–44** | jelenlét és a teljes séma |
+
+**Figyelem:** a tervekben néhol az adott kör SAJÁT sorszámával hivatkozom egy döntésre (pl. „a 2. kör 9. döntése"), ami itt a **25.** Ha egy hivatkozott szám nem stimmel a tartalommal, **a címre keress rá** — a döntés szövege a mérvadó, nem a szám.
+
+---
+
 ## Összefoglaló
 
 

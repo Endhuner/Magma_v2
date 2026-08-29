@@ -13,6 +13,8 @@
 
 **[`blocks/`](blocks/README.md)** — 132 referencia-implementáció (~1,2 MB). Ezek **vázlatok**: tizennégy szerző írta őket egymástól függetlenül, és a 44 döntés oldja fel a köztük lévő ellentmondásokat. A tervek minden lépésnél megmondják, melyik döntést kell alkalmazni.
 
+> **A döntés-hivatkozásokról.** A tervek számmal hivatkoznak a döntésekre (pl. „11. döntés"). A számozás folyamatos 1–44, körökre bontva (1–16 / 17–31 / 32–44). Néhány hivatkozás a kör saját sorszámát használja — ha egy szám nem stimmel a tartalommal, **a döntés címére keress rá**: a szöveg a mérvadó, nem a szám.
+
 ## Forrásdokumentumok
 
 - [Váz + jelenlét terv](../specs/2026-08-29-produktivpro-v4-vaz-jelenlet-design.md) — mit építünk és miért
