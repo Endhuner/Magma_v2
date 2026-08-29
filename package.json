@@ -14,7 +14,7 @@
     "build": "npm run build -w @produktivpro/api && vite build",
     "start": "node apps/api/dist/index.js",
     "test": "vitest run",
-    "typecheck": "tsc -b --noEmit",
+    "typecheck": "tsc -b --noEmit && tsc -p scripts/tsconfig.json",
     "lint": "eslint .",
     "doctor": "tsx apps/api/src/scripts/doctor.ts",
     "contracts": "tsx scripts/generate-contracts.ts",
