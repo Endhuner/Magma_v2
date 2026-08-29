@@ -19,6 +19,7 @@ A számozás **folyamatos, 1-től 44-ig**, körökre bontva:
 | 1. kör | **1–16** | a váz technikai magjai (config, hibák, séma, DB, auth) |
 | 2. kör | **17–31** | keresztmetsző szolgáltatások és frontend |
 | 3. kör | **32–44** | jelenlét és a teljes séma |
+| 4. kör | **45–50** | sablonrendszer (tervezési kör, nem illesztési vizsgálat) |
 
 **Figyelem:** a tervekben néhol az adott kör SAJÁT sorszámával hivatkozom egy döntésre (pl. „a 2. kör 9. döntése"), ami itt a **25.** Ha egy hivatkozott szám nem stimmel a tartalommal, **a címre keress rá** — a döntés szövege a mérvadó, nem a szám.
 
@@ -85,6 +86,19 @@ A számozás **folyamatos, 1-től 44-ig**, körökre bontva:
 | 42 | audit-lomtar-sorszam (routes/auditLog.ts POST /audit-log/prune) ↔ futtatás-spec kemény invariánsa + rés-lista 3. | A spec nyer: a végpont törlendő |
 | 43 | pdf-mentes (routes/pdf.ts) ↔ rés-lista 11. tétel ↔ db-sema-teljes (documentTemplates, templateBindings) + audit-lomtar-sorszam (sequenceService) | A spec nyer: a végpont bemenete `{ kind, entityId }` (esetleg `overrides`), a HTML a szerveren áll össze a feloldott sablonból, a  |
 | 44 | jelenlet-backend (attendance.ts, leave.ts, appSettings.ts) ↔ konkurencia-sse (crudFactory.ts, sseBroadcaster.ts) | A crudFactory konvenciója nyer: minden mutáló ág a commit UTÁN kiad egy eseményt, a resource nevével (`attendance`, `leave`, `sett |
+
+---
+
+### 4. kör — sablonrendszer — 6 döntés
+
+| # | Miről | Döntés |
+|---|---|---|
+| 45 | Sablon-verziózás | Valódi verziótörténet: `document_template_versions`, tartalmi mentés előtt eltesz, a visszaállítás is verziót képez |
+| 46 | Nyelvkezelés | Sablon-szintű szótár: `translations` JSON + `{{t.kulcs}}`; a nyelv a vevő `language` mezője, fallback `hu` |
+| 47 | Nyelvtan + validálás | Mezőkatalógus a contracts-ban; mentéskor ismeretlen helyőrző → 400; zárt nyelvtan: `{{mező}}`, egy `{{#items}}`-szint, `{{index}}`, `{{t.kulcs}}`; a `supports_items`-et a szerver számolja |
+| 48 | Szerkesztő alakja | Űrlap-fülek (lap, margó, rács → `layout` JSON → generált CSS) + „Haladó" fül nyers HTML/CSS-hez |
+| 49 | Sablon-átvétel köre | A használatban lévő **7** sablon jön át (4 aktív + 3 kötött), a 2 ténylegesen leváltott kimarad; a v3 kötések → `template_bindings` |
+| 50 | Sorszám-szemantika | A szám az entitásé, nem a nyomtatásé: foglalás + pecsételés egy tranzakcióban, render utána; újranyomtatás nem foglal újat |
 
 ---
 
@@ -452,6 +466,22 @@ A számozás **folyamatos, 1-től 44-ig**, körökre bontva:
 **Döntés.** A crudFactory konvenciója nyer: minden mutáló ág a commit UTÁN kiad egy eseményt, a resource nevével (`attendance`, `leave`, `settings`). Három-négy sor a három modulban. A `broadcast` szándékosan a tranzakción KÍVÜL hívandó (visszagörgetett írásról nem szólunk) — ezt a crudFactory már így csinálja, a jelenlét-modulok másolják.
 
 ---
+
+## 4. kör — sablonrendszer
+
+Ez a kör nem illesztési vizsgálatból, hanem **tervezési körből** született (2026-08-29): a 2. terv lezárásakor három kész magnak (`template_bindings`, a `customer > product > default` feloldás, `allocateSequence`) nem volt hívója. A döntések a v3.5.1 **élő adatainak** felméréséből indultak: 9 mentett sablon, 4 renderelő, 4 különböző helyőrző-szótár, és semmi nem ellenőrizte az egyezésüket.
+
+**45. Valódi verziótörténet.** A v3-ban a verziózás másolással megy (`_v2`, `_v3(másolat)`, dátumozott nevek) — a felmérés szerint a másolatok pont a hibás helyőrzőjű sablonok után születtek, mert se történet, se validálás nem volt. Az új `document_template_versions` tábla minden tartalmi mentés (body/styles/layout/translations változás) előtt elteszi a régi állapotot, a mentéssel **egy tranzakcióban** (a `crudFactory` új `beforeUpdate` horgán át). A **visszaállítás nem külön végpont**: a kliens a verzió tartalmát PATCH-eli vissza — így ingyen kapja a 428/409-et, az auditot és az automatikus verzió-mentést. Darablimit nincs (pár KB-os sorok). A `template_id` oszlopon **szándékosan nincs idegen kulcs**: a lomtárba helyezés törli az eredeti sort, és egy FK vagy a történetet törölné (CASCADE), vagy a törlést blokkolná (sima FK). Az árván maradt verziósorok pár KB-nyi, láthatatlan szemetet érnek — elfogadott ár.
+
+**46. Sablon-szintű szótár.** A magyar és az „angol" szállítólevél-sablon **bájtra azonos szerkezetű és CSS-ű** — csak 6 felirat tér el (és az „angol" valójában kétnyelvű: „Qty (pcs) / Mennyiség (db)"). `translations` JSON-oszlop (`{kulcs: {hu, en, de}}`), a body `{{t.kulcs}}`-csal hivatkozik; a renderelés nyelve a vevő `language` mezője, fallback `hu`. Az átvett sablonok **nem** konvertálódnak erőből — a kétnyelvű feliratok maradnak, a szótár akkor kerül használatba, amikor a szerkesztőben szétszeded őket.
+
+**47. Mezőkatalógus + zárt nyelvtan.** A v3 négy renderelője négy különböző szótárral dolgozik (szállítólevél 26, CMR 37, doboz-címke 9, raklap-címke 13 mező), és a mentés semmit nem ellenőriz — a leváltott sablonok között kettő ma is nem-helyettesített helyőrzőt tartalmaz (üres foltként nyomtatna). A katalógus a `packages/contracts`-ban él (kézzel írt modul, fajtánként: mező + magyar címke + mintaérték, külön az `items`-almezők), a mentés a katalógus ellen validál: **ismeretlen helyőrző → 400**, mezőnkénti hibaüzenettel. A nyelvtan zárt, és pontosan az, amit a v3 sablonjai ténylegesen használnak: `{{mező}}`, legfeljebb **egy** `{{#items}}…{{/items}}` szint, `{{index}}` csak a cikluson belül, `{{t.kulcs}}` a szótárhoz. Feltétel, formázás, beágyazás **nincs** — a 9 létező sablon egyike sem igényelte. A `supports_items` oszlopot a **szerver számolja** a body-ból (van-e `{{#items}}`), nem kézi kapcsoló — egy kézzel állítható jelző előbb-utóbb hazudna.
+
+**48. Szerkesztő: űrlap + haladó fül.** Fülek: *Elrendezés* (lapméret, margók, címkerács mezőkként → `layout` JSON → generált CSS), *Tartalom* (helyőrző-beszúró gombok a katalógusból), *Szótár*, *Haladó* (nyers HTML/CSS). Élő előnézet a katalógus mintaértékeivel. Mentés = verzió. A napi munka nem igényel HTML-t; a különleges eset mégis megoldható.
+
+**49. Átvétel: a használatban lévő 7, nem a „4 aktív".** Az eredeti válasz a kérdésre „csak a 4 aktív" volt — de a felmérés kimutatta, hogy a leváltottnak hitt sablonok közül **három élő kötésben van**: a Sapiroll Kft. vevő-szinten a magyar szállítólevélre (`Szállítólevél Sablon (alapértelmezett)`) és az alap CMR-re (`CMR Sablon (alapértelmezett)`) van kötve, 14 Systec-termék pedig az `Etiket_Systec` címkére. A szó szerinti „4 aktív" a Sapirollt kétnyelvű sablonra váltaná és a Systec-címkét elveszítené. Ezért a döntés **szellemét** követjük: minden **használatban lévő** sablon átjön (4 aktív + 3 kötött = 7), és pont a 2 ténylegesen leváltott — épp a hibás helyőrzőjű — marad ki (`CMR Fuvarlevél Sablon` v1, `Etiket_v2 - 2026.05.20 09:59`). Az árva `label_templates`-sor (`Hagyományom`, semmi nem hivatkozik rá) szintén kimarad. A kötések leképezése: `active-templates` kv → 4 `default` hatókörű binding; `customers.delivery_template_id`/`cmr_template_id` → `customer` hatókör; `products.label_template_id` → `product` hatókör. *(A felhasználó a döntés-módosításról értesült.)*
+
+**50. Sorszám-szemantika: a szám az entitásé, nem a nyomtatásé.** Első generáláskor `allocateSequence` + a szám a `delivery_notes.sequence_number` mezőre pecsételve, **egy tranzakcióban**; a PDF-render **utána** fut, a tranzakción kívül. Újranyomtatás a már pecsételt számot használja, nem foglal újat — azonos néven felülírja az archív példányt (ugyanannak a papírnak az új változata). Render-hiba nem adja vissza a számot: a dokumentumnak már van száma, csak a PDF nem készült el — a következő próbálkozás ugyanazzal a számmal megy. Címkéknek (doboz, raklap) nincs sorszáma; az árajánlat saját `number` mezőt visel, a sorszám-szolgáltatás készlete (`delivery`, `cmr`) nem bővül.
 
 ## Ami továbbra sincs lefedve
 

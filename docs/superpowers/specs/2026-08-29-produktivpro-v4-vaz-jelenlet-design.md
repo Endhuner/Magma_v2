@@ -175,8 +175,15 @@ Ugyanígy: `orders.product_id` **kötelezővé** válik (`NOT NULL`). A háromsz
 document_templates
   id, kind ('delivery'|'cmr'|'box-label'|'pallet-label'|'quote'),
   name, body (sablonszöveg), styles (css), layout (JSON: lapméret, margó, rács),
-  supports_items (boolean — van-e {{#items}} ciklusa),
+  translations (JSON: {kulcs: {hu, en, de}} — a {{t.kulcs}} szótára),
+  supports_items (boolean — a SZERVER számolja a body-ból, nem kézi kapcsoló),
   created_at, updated_at
+
+document_template_versions
+  id, template_id (SZÁNDÉKOSAN FK nélkül — a lomtár-kompatibilitás miatt, ld. 45. döntés),
+  version (fajtánként növekvő), name, body, styles, layout, translations,
+  supports_items, saved_by, created_at
+  UNIQUE (template_id, version)
 
 template_bindings
   id, kind, scope ('default'|'customer'|'product'), scope_id (NULL a default-nál),
@@ -187,6 +194,13 @@ template_bindings
 **SZABÁLY (feloldás):** `customer` > `product` > `default`. Determinisztikus, egyetlen lekérdezés. Nincs „első egyező a tömbben", nincs átrendezés, nincs localStorage-fallback.
 **SZABÁLY (validáció):** a sablon mentése validál a mezőkatalógus ellen — ismeretlen helyőrző **hiba**, nem néma üres string. A `supports_items` váltja ki a „recipient" kivételt.
 **SZABÁLY (renderelés):** a sablon kitöltése és a PDF is a **backenden** fut. Minden gép ugyanazt kapja, és a készültség-pipa (`labelDoneAt`) a szerver válaszából jön, nem abból, hogy kinyílt-e egy böngészőablak.
+**SZABÁLY (nyelvtan — 47. döntés):** a sablonnyelv zárt: `{{mező}}`, legfeljebb **egy** `{{#items}}…{{/items}}` szint, `{{index}}` csak a cikluson belül, `{{t.kulcs}}` a szótárhoz. Feltétel, formázás, beágyazás nincs. A mezőkatalógus a `packages/contracts`-ban él, fajtánként; a validálás a mentéskor fut.
+**SZABÁLY (verziótörténet — 45. döntés):** minden tartalmi mentés előbb elteszi a régi állapotot a `document_template_versions`-be, a mentéssel egy tranzakcióban. A visszaállítás nem külön végpont: a kliens a verzió tartalmát PATCH-eli vissza (428/409, audit és automatikus verzió-mentés ingyen).
+**SZABÁLY (nyelv — 46. döntés):** a renderelés nyelve a vevő `language` mezője, fallback `hu`. Nyelvenként külön sablon helyett `{{t.kulcs}}` + `translations`.
+**SZABÁLY (sorszám — 50. döntés):** a sorszám az **entitásé**, nem a nyomtatásé. Első generáláskor foglalás + pecsételés a `delivery_notes.sequence_number`-re egy tranzakcióban, a render utána; újranyomtatás nem foglal újat; render-hiba nem adja vissza a számot.
+**SZABÁLY (átvétel — 49. döntés):** az ETL a **használatban lévő** 7 sablont hozza át (4 aktív + 3 kötött), helyes `kind`-dal; a v3 három kötési mechanizmusa (`active-templates` kv, `customers.*_template_id`, `products.label_template_id`) egységesen `template_bindings`-sorokká válik. A 2 leváltott (hibás helyőrzőjű) sablon és az árva `label_templates`-sor kimarad.
+
+**Szerkesztő (48. döntés):** űrlap-fülek — *Elrendezés* (lapméret, margók, címkerács → `layout` JSON → generált CSS), *Tartalom* (helyőrző-beszúrók a katalógusból), *Szótár*, *Haladó* (nyers HTML/CSS) — élő előnézettel, a katalógus mintaértékeiből.
 
 ### 3.5 Egyéb rögzített hibák
 
