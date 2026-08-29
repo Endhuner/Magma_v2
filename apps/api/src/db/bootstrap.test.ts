@@ -1,11 +1,16 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import Database from 'better-sqlite3'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import pino from 'pino'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const log = pino({ level: 'silent' })
 let root: string
+
+/** A valódi migrációs mappa — az integrációs tesztek EZT futtatják, nem fabrikáltat. */
+const REAL_MIGRATIONS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'migrations')
 
 /**
  * A config-mag által exportált objektum — a bootstrap CSAK ezeket olvassa.
@@ -14,12 +19,16 @@ let root: string
  *  - a mezőnév `env`, nem `nodeEnv` (00-dontesek.md 3. döntés)
  *  - nincs `jwtSecret` mező, és nincs `ensureJwtSecret` teszt-blokk sem
  *    (00-dontesek.md 4. döntés: a JWT-titkot a config oldja fel, nem a bootstrap)
+ *
+ * A `migrationsDir` mezőt az integrációs blokk tölti ki (a `seedAdmin`-teszteknek
+ * nincs rá szükségük, azok saját kézzel írt `users` táblát használnak).
  */
 const configMock = {
   env: 'test' as 'development' | 'test' | 'production',
   dataDir: '',
   databaseFile: '',
   backupDir: '',
+  migrationsDir: '',
   migrateOnStart: true,
   startupSelftest: true,
   seedAdminName: 'Admin',
@@ -103,6 +112,202 @@ describe('seedAdmin', () => {
     const { seedAdmin } = await import('./bootstrap.js')
 
     expect(() => seedAdmin(log, () => 'hash')).toThrow(/SEED_ADMIN_PIN/)
+  })
+})
+
+/**
+ * A `bootstrap()` teljes hétlépéses sorrendét vizsgálja, VALÓDI ideiglenes
+ * mappával és VALÓDI SQLite-tal — egyetlen lépés sincs mockolva, csak a
+ * `config.js` modul (a fenti `configMock`-on keresztül, ugyanúgy, mint a
+ * `seedAdmin`-teszteknél). A migráció a repó VALÓDI `migrations/` mappáját
+ * futtatja, hogy a hét tábla ténylegesen létrejöjjön.
+ */
+describe('bootstrap() — integráció (valódi mappa, valódi SQLite)', () => {
+  const sigCountBefore: Partial<Record<'SIGTERM' | 'SIGINT', number>> = {}
+
+  beforeEach(() => {
+    configMock.migrationsDir = REAL_MIGRATIONS_DIR
+    configMock.seedAdminPin = '1234'
+    // Sikeres bootstrap() a végén regisztrál egy SIGTERM/SIGINT kezelőt
+    // (registerGracefulShutdown) — ezt a bootstrap() szándékosan nem adja
+    // vissza (production-ben a folyamat életének végéig kell élnie, ezt a
+    // teszt-kényelemért nem éri meg kitenni a nyilvános felületre). Itt
+    // ezért közvetlenül a process-en számoljuk/takarítjuk, nehogy a
+    // listenerek felhalmozódjanak a vizsgálatok között.
+    sigCountBefore.SIGTERM = process.listenerCount('SIGTERM')
+    sigCountBefore.SIGINT = process.listenerCount('SIGINT')
+  })
+
+  afterEach(() => {
+    for (const sig of ['SIGTERM', 'SIGINT'] as const) {
+      const before = sigCountBefore[sig] ?? 0
+      for (const listener of process.listeners(sig).slice(before)) {
+        process.removeListener(sig, listener as NodeJS.SignalsListener)
+      }
+    }
+  })
+
+  it('boldog út: friss adatmappán végigfut, migrál (mind a hét tábla), pontosan egy admint seedel, az önteszt a valósággal egyezik', async () => {
+    const { bootstrap } = await import('./bootstrap.js')
+    const { getSqlite } = await import('./connection.js')
+
+    const result = await bootstrap({ log, hashPin: (pin) => `hash:${pin}` })
+
+    expect(result.migrations.ok).toBe(true)
+    expect(result.migrations.applied).toEqual(['0000_vaz'])
+    expect(result.degraded).toEqual([])
+
+    const sqlite = getSqlite()
+    const tables = sqlite
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name != '__drizzle_migrations'"
+      )
+      .all()
+      .map((r) => (r as { name: string }).name)
+      .sort()
+    expect(tables).toEqual(
+      [
+        'app_settings',
+        'attendance_punches',
+        'audit_log',
+        'document_sequences',
+        'leave_requests',
+        'trash',
+        'users',
+      ].sort()
+    )
+
+    // Az önteszt PONTOSAN azt mondja, amit az adatbázis ténylegesen mutat.
+    expect(result.checks.db.ok).toBe(true)
+    expect(result.checks.migrations.ok).toBe(true)
+    expect(result.checks.admin.ok).toBe(true)
+    expect(result.checks.admin.count).toBe(1)
+
+    const admin = sqlite.prepare('SELECT role, pin_hash FROM users').get() as {
+      role: string
+      pin_hash: string
+    }
+    expect(admin.role).toBe('admin')
+    expect(admin.pin_hash).toBe('hash:1234')
+
+    // Friss, most létrejött adatbázisnál nincs mit menteni — még nem készült mentés.
+    expect(readdirSync(configMock.backupDir).filter((f) => f.endsWith('.sqlite'))).toEqual([])
+  })
+
+  it('kétszer futtatva idempotens: a második hívás nem hoz létre második admint, és nem bukik el', async () => {
+    const { bootstrap } = await import('./bootstrap.js')
+    const { getSqlite } = await import('./connection.js')
+
+    const first = await bootstrap({ log, hashPin: (pin) => `hash:${pin}` })
+    const second = await bootstrap({ log, hashPin: (pin) => `hash:${pin}` })
+
+    expect(first.checks.admin.count).toBe(1)
+    expect(second.checks.admin.count).toBe(1)
+    expect(second.migrations.pending).toEqual([])
+
+    const count = getSqlite().prepare('SELECT count(*) AS n FROM users').get() as { n: number }
+    expect(count.n).toBe(1)
+  })
+
+  it('nem írható adatmappa → beszédes StartupError, a bootstrap nem fut tovább', async () => {
+    // A dataDir szülője egy LÉTEZŐ FÁJL, nem mappa — az mkdirSync ilyenkor
+    // mindig elbukik, jogosultság-modelltől (pl. root alatt futó CI) függetlenül.
+    const blocker = path.join(root, 'blokkolo-fajl')
+    writeFileSync(blocker, 'nem mappa')
+    configMock.dataDir = path.join(blocker, 'adatok')
+
+    const { bootstrap, StartupError } = await import('./bootstrap.js')
+
+    let caught: unknown
+    try {
+      await bootstrap({ log, hashPin: () => 'hash' })
+    } catch (err) {
+      caught = err
+    }
+    expect(caught).toBeInstanceOf(StartupError)
+    expect((caught as Error).message).toMatch(/DATA_DIR/)
+  })
+
+  it('production-ben üres users tábla + hiányzó SEED_ADMIN_PIN → fail-fast a TELJES bootstrap()-on keresztül', async () => {
+    configMock.env = 'production'
+    configMock.seedAdminPin = null
+
+    const { bootstrap, StartupError } = await import('./bootstrap.js')
+    const { getSqlite } = await import('./connection.js')
+
+    let caught: unknown
+    try {
+      await bootstrap({ log, hashPin: () => 'hash' })
+    } catch (err) {
+      caught = err
+    }
+    expect(caught).toBeInstanceOf(StartupError)
+    expect((caught as Error).message).toMatch(/SEED_ADMIN_PIN/)
+
+    // A migráció eddig lefutott (a sorrendben a seedAdmin csak utána bukik) —
+    // ez pont a v3.5.1 hibája: a rendszer elindulna migrálva, de senki nem
+    // tudna belépni. Itt a bootstrap() a teljes indulást megállítja.
+    const count = getSqlite().prepare('SELECT count(*) AS n FROM users').get() as { n: number }
+    expect(count.n).toBe(0)
+  })
+
+  it('a mentés a migráció ELŐTTI állapotot őrzi — a bizonyíték a mentés TARTALMÁBÓL jön, nem a hívási sorrendből', async () => {
+    const { bootstrap } = await import('./bootstrap.js')
+    const { getSqlite } = await import('./connection.js')
+
+    // 1. "Élesben már fut" állapot: az EGYETLEN valódi migrációval egyszer
+    // lefuttatjuk a bootstrapet — ez hozza létre a hét táblát és az admint.
+    await bootstrap({ log, hashPin: (pin) => `hash:${pin}` })
+
+    // 2. "Új verzió érkezik": egy MÁSODIK migrációs mappa, ami az elsőt
+    // (a valódi 0000_vaz-t) változatlanul tartalmazza, plusz egy új, még
+    // alkalmazatlan migrációt (oszlop hozzáadása a users táblához).
+    const upgradeDir = path.join(root, 'migrations-v2')
+    mkdirSync(path.join(upgradeDir, 'meta'), { recursive: true })
+    writeFileSync(
+      path.join(upgradeDir, '0000_vaz.sql'),
+      readFileSync(path.join(REAL_MIGRATIONS_DIR, '0000_vaz.sql'), 'utf-8')
+    )
+    writeFileSync(path.join(upgradeDir, '0001_teszt_oszlop.sql'), 'ALTER TABLE `users` ADD `proba` text;')
+    writeFileSync(
+      path.join(upgradeDir, 'meta', '_journal.json'),
+      JSON.stringify({
+        version: '7',
+        dialect: 'sqlite',
+        entries: [
+          { idx: 0, version: '6', when: 1_700_000_000_000, tag: '0000_vaz', breakpoints: true },
+          { idx: 1, version: '6', when: 1_700_000_000_001, tag: '0001_teszt_oszlop', breakpoints: true },
+        ],
+      })
+    )
+    configMock.migrationsDir = upgradeDir
+
+    const result = await bootstrap({ log, hashPin: (pin) => `hash:${pin}` })
+
+    expect(result.migrations.applied).toEqual(['0000_vaz', '0001_teszt_oszlop'])
+
+    // Pontosan egy mentés készült — a MÁSODIK bootstrap-hívás pending
+    // migrációja előtt (az elsőnél még nem volt mit menteni).
+    const backups = readdirSync(configMock.backupDir).filter((f) => f.endsWith('.sqlite'))
+    expect(backups).toHaveLength(1)
+
+    const backupFile = path.join(configMock.backupDir, backups[0]!)
+    const backupDb = new Database(backupFile, { readonly: true })
+    try {
+      const backupColumns = backupDb.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>
+      expect(backupColumns.map((c) => c.name)).not.toContain('proba')
+
+      const backupAdmin = backupDb.prepare("SELECT count(*) AS n FROM users WHERE role = 'admin'").get() as {
+        n: number
+      }
+      expect(backupAdmin.n).toBe(1)
+    } finally {
+      backupDb.close()
+    }
+
+    // Az ÉLŐ adatbázis viszont MÁR a migráció UTÁNI állapotot mutatja.
+    const liveColumns = getSqlite().prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>
+    expect(liveColumns.map((c) => c.name)).toContain('proba')
   })
 })
 
