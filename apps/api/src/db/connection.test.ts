@@ -2,8 +2,14 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import pino, { type Logger } from 'pino'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { DatabaseFileError, closeDatabase, getSqlite, openDatabase } from './connection.js'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  DatabaseFileError,
+  closeDatabase,
+  getSqlite,
+  openDatabase,
+  registerGracefulShutdown,
+} from './connection.js'
 
 let root: string
 const lines: string[] = []
@@ -71,5 +77,39 @@ describe('openDatabase', () => {
     expect(() => openDatabase(path.join(root, 'ketto.sqlite'), captureLogger())).toThrow(
       DatabaseFileError
     )
+  })
+})
+
+describe('registerGracefulShutdown', () => {
+  it('SIGTERM-re lezárja az adatbázist, lefuttatja az onShutdown-t, majd exit(0)', async () => {
+    openDatabase(path.join(root, 'shutdown.sqlite'), captureLogger())
+    const onShutdown = vi.fn()
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined as never)
+    const unregister = registerGracefulShutdown(captureLogger(), onShutdown)
+
+    process.emit('SIGTERM')
+    // A kezelő egy Promise-láncban zár le — egy mikrotaszk-kör kell, hogy lefusson.
+    await new Promise((resolve) => setImmediate(resolve))
+    await new Promise((resolve) => setImmediate(resolve))
+
+    expect(onShutdown).toHaveBeenCalledTimes(1)
+    expect(exitSpy).toHaveBeenCalledWith(0)
+    expect(() => getSqlite()).toThrow(/nincs megnyitva/)
+
+    unregister()
+    exitSpy.mockRestore()
+  })
+
+  it('a leiratkozás után a jel már nem indít leállást', async () => {
+    openDatabase(path.join(root, 'shutdown2.sqlite'), captureLogger())
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined as never)
+    const unregister = registerGracefulShutdown(captureLogger())
+    unregister()
+
+    process.emit('SIGTERM')
+    await new Promise((resolve) => setImmediate(resolve))
+
+    expect(exitSpy).not.toHaveBeenCalled()
+    exitSpy.mockRestore()
   })
 })

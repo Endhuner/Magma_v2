@@ -196,3 +196,56 @@ export function closeDatabase(log?: Logger): void {
   dbRef = null
   log?.info('[db] adatbázis-kapcsolat lezárva')
 }
+
+/** Ennyit várunk a szabályos leállásra, mielőtt mindenképp kilépünk. */
+const GRACEFUL_SHUTDOWN_TIMEOUT_MS = 5000
+
+/**
+ * SIGTERM/SIGINT kezelő regisztrálása.
+ *
+ * A v3.5.1-ben nem volt ilyen kezelő (0 találat `SIGTERM`/`SIGINT`-re) —
+ * egy konténer-leállítás (`docker stop`) így a WAL-checkpoint nélkül,
+ * kapkodva zárta le a folyamatot, és `-wal`/`-shm` szemetet hagyott az
+ * adatfájl mellett. Itt a `closeDatabase` fut le a jel érkezésekor, ami a
+ * checkpointot is elvégzi.
+ *
+ * A `bootstrap()` egyszer, indításkor hívja; a visszaadott leiratkozó
+ * függvény kizárólag teszteknek kell, hogy ne maradjon process-listener a
+ * vizsgálatok között.
+ */
+export function registerGracefulShutdown(
+  log: Logger,
+  onShutdown?: () => void | Promise<void>
+): () => void {
+  let shuttingDown = false
+
+  const handler = (signal: NodeJS.Signals): void => {
+    if (shuttingDown) return
+    shuttingDown = true
+
+    log.info(`[shutdown] ${signal} — kapcsolat lezárása és kilépés`)
+
+    // Vészfék: ha a leállás beragad, akkor is kilépünk.
+    const timer = setTimeout(() => process.exit(0), GRACEFUL_SHUTDOWN_TIMEOUT_MS)
+    timer.unref()
+
+    void Promise.resolve()
+      .then(() => onShutdown?.())
+      .catch((err: unknown) => {
+        log.error({ err }, '[shutdown] a leállás közbeni teendő hibára futott')
+      })
+      .finally(() => {
+        closeDatabase(log)
+        clearTimeout(timer)
+        process.exit(0)
+      })
+  }
+
+  process.on('SIGTERM', handler)
+  process.on('SIGINT', handler)
+
+  return () => {
+    process.off('SIGTERM', handler)
+    process.off('SIGINT', handler)
+  }
+}
