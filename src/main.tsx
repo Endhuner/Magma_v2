@@ -16,6 +16,9 @@ import { applyStoredDensity } from './lib/density'
 import { installErrorReporting } from './lib/errorReporting'
 import { installSessionWatch } from './lib/sessionWatch'
 import { flatNav } from './lib/navigation'
+import { LomtarPage } from './pages/beallitasok/LomtarPage'
+import { MentettPage } from './pages/beallitasok/MentettPage'
+import { ValtozasnaploPage } from './pages/beallitasok/ValtozasnaploPage'
 import './main.css'
 
 /**
@@ -25,6 +28,17 @@ import './main.css'
  */
 function UresOldal({ title }: { title: string }): ReactElement {
   return <p className="text-fg-2">{title} — hamarosan.</p>
+}
+
+/**
+ * Útvonal → valódi oldal, a kész backendekhez (3. terv 5. feladata). Amíg
+ * egy útvonalhoz nincs itt bejegyzés, az `UresOldal` marad — ez a lista NEM
+ * a `NAV` duplikátuma, csak a már megvalósult lapok kivétele alóla.
+ */
+const OLDAL_PATH: Partial<Record<string, () => ReactElement>> = {
+  '/beallitasok/lomtar': LomtarPage,
+  '/beallitasok/mentett': MentettPage,
+  '/beallitasok/riportok': ValtozasnaploPage,
 }
 
 // A mentett sűrűség még az ELSŐ RENDER ELŐTT felkerül a <html>-re, hogy ne
@@ -45,17 +59,20 @@ createRoot(host).render(
   <AppRoot>
     <Routes>
       <Route element={<AppShell />}>
-        {flatNav().map((item) => (
-          <Route
-            key={item.path}
-            path={item.path}
-            element={
-              <RequireRole allowed={item.roles}>
-                <UresOldal title={item.label} />
-              </RequireRole>
-            }
-          />
-        ))}
+        {flatNav().map((item) => {
+          const Oldal = OLDAL_PATH[item.path]
+          return (
+            <Route
+              key={item.path}
+              path={item.path}
+              element={
+                <RequireRole allowed={item.roles}>
+                  {Oldal ? <Oldal /> : <UresOldal title={item.label} />}
+                </RequireRole>
+              }
+            />
+          )
+        })}
       </Route>
     </Routes>
   </AppRoot>,
