@@ -3,7 +3,8 @@
  * A kliens EGYETLEN pontja, ahol build-időben beégetett `VITE_*` értéket
  * olvasunk. A `process.env` a `vite.config.ts`-é és az
  * `apps/api/src/config.ts`-é; a böngészőben csak ez a fájl nyúl az
- * `import.meta.env`-hez.
+ * `import.meta.env`-hez (kivétel: a `version.ts`, ami a saját, validált
+ * verzió-olvasását már az 1. feladatban megkapta).
  *
  * A v3.5.1-ben a `VITE_API_BASE_URL` NYOLC copy-paste helyen volt beolvasva,
  * mindegyik saját alapértékkel — ezért a „miért nem megy át a süti" kérdésre

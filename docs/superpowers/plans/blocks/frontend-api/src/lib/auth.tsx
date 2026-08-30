@@ -1,20 +1,24 @@
 /**
  * A bejelentkezett felhasználó állapota — a felület EGYETLEN auth-forrása.
  *
- * A `dizajn-shell` (AppRoot, AppSidebar, RequireRole) és a `navigation.ts` már
- * erre a modulra hivatkozik (`@/lib/auth`), de eddig senki nem írta meg. Ez a
- * fájl az a hiányzó kapocs, ami nélkül a hiba-út (401 → belépőképernyő) nem
- * tud a képernyőig érni.
+ * A `dizajn-shell` (AppSidebar, RequireRole) és a `navigation.ts` erre a
+ * modulra hivatkozik (`@/lib/auth`). Ez a fájl a hiányzó kapocs, ami nélkül
+ * a hiba-út (401 → belépőképernyő) nem tud a képernyőig érni.
  *
  * SZABÁLY (kétrétegű védés): ez a modul CSAK a felületet állítja. A tényleges
  * jogosultság a szerveren dől el; a `RequireRole` és a menü szűrése kényelem,
  * nem védelem.
  *
- * A szerep-típus a `@produktivpro/contracts` generált sémájából származik
- * (`User['role']`), NEM új deklaráció — így a DB enumja és a felület nem tud
- * szétcsúszni.
+ * A szerep-típus a `@produktivpro/contracts` generált sémájából származik,
+ * NEM kézzel írt union — így a DB enumja és a felület nem tud szétcsúszni.
+ * FIGYELEM: nem a kézenfekvő `User['role']`-t vesszük, hanem a mező saját
+ * Zod-enumjának `.options`-át — a `moduleResolution: "Bundler"` alatt
+ * (`tsconfig.web.json`) a `User['role']` (és a `z.infer` a teljes sémán)
+ * minden mezőt `unknown`-ra bont (a drizzle-zod kettős `.d.ts`/`.d.mts`
+ * kiadása + a mély generikus lánc ütközik ezzel a feloldási móddal). Az
+ * egyetlen mező enumjának `.options` tuple-jén ez a probléma nem jön elő.
  */
-import type { User } from '@produktivpro/contracts'
+import { userSelectSchema } from '@produktivpro/contracts'
 import {
   createContext,
   useCallback,
@@ -32,7 +36,7 @@ import { DEV_AUTH_BYPASS } from '@/lib/config'
 import { errorToToast } from '@/lib/errorToToast'
 import { onSessionExpired } from '@/lib/sessionWatch'
 
-export type UserRole = User['role']
+export type UserRole = (typeof userSelectSchema.shape.role.options)[number]
 
 /** Amit a kliens a felhasználóról tud. PIN és e-mail SOHA nem jön ki a szerverről. */
 export interface AuthUser {

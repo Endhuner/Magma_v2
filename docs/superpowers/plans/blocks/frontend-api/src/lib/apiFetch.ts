@@ -4,9 +4,9 @@
  * Amit megold (mind a négy a v3.5.1 megerősített hibája volt):
  *   1. `credentials: 'include'` — enélkül a `pp_session` süti nem megy el,
  *      és minden hívás 401-et kap, ok nélkül.
- *   2. A `{ error: { code, message, fields?, requestId } }` boríték kicsomagolása.
- *      A v3 a `body.error`-t olvasta ÜZENETNEK, ami objektum volt → a képernyőn
- *      `[object Object]` vagy semmi látszott.
+ *   2. A `{ error: { code, message, fields?, requestId, retryAfterSec?, current? } }`
+ *      boríték kicsomagolása. A v3 a `body.error`-t olvasta ÜZENETNEK, ami
+ *      objektum volt → a képernyőn `[object Object]` vagy semmi látszott.
  *   3. Tipizált `ApiError`, amiből a toast és az űrlap egyaránt tud dolgozni.
  *   4. A hálózati hiba is `ApiError` — a hívónak nem kell kétféle hibát kezelnie.
  *
@@ -36,6 +36,11 @@ export class ApiError extends Error {
   readonly fields?: Record<string, string>
   /** 429 / 503 esetén: hány másodperc múlva érdemes újrapróbálni. */
   readonly retryAfterSec?: number
+  /**
+   * 409-nél a szerveren MOST álló rekord (25. és 32. döntés) — az
+   * ütközés-dialógus ebből mutatja meg a két verzió különbségét.
+   */
+  readonly current?: unknown
   /** A szerver-napló hivatkozási azonosítója. Üres, ha a szerver nem adott. */
   readonly requestId: string
 
@@ -47,6 +52,7 @@ export class ApiError extends Error {
       requestId?: string
       fields?: Record<string, string>
       retryAfterSec?: number
+      current?: unknown
       cause?: unknown
     },
   ) {
@@ -57,6 +63,7 @@ export class ApiError extends Error {
     this.requestId = init.requestId ?? ''
     if (init.fields && Object.keys(init.fields).length > 0) this.fields = init.fields
     if (typeof init.retryAfterSec === 'number') this.retryAfterSec = init.retryAfterSec
+    if (init.current !== undefined) this.current = init.current
   }
 }
 
@@ -73,16 +80,17 @@ export interface ApiFetchOptions extends Omit<RequestInit, 'body'> {
 }
 
 /** A boríték alakjának felismerése — duck-typing, séma-import nélkül. */
-function borotekbolHiba(test: unknown, status: number, fallbackRequestId: string): ApiError | null {
+function boritekbolHiba(test: unknown, status: number, fallbackRequestId: string): ApiError | null {
   const e = (test as { error?: unknown } | null)?.error
   if (e === null || typeof e !== 'object') return null
-  const { code, message, fields, requestId, retryAfterSec } = e as Record<string, unknown>
+  const { code, message, fields, requestId, retryAfterSec, current } = e as Record<string, unknown>
   if (typeof code !== 'string' || typeof message !== 'string') return null
   return new ApiError(code, message, {
     status,
     requestId: typeof requestId === 'string' ? requestId : fallbackRequestId,
     fields: fields && typeof fields === 'object' ? (fields as Record<string, string>) : undefined,
     retryAfterSec: typeof retryAfterSec === 'number' ? retryAfterSec : undefined,
+    current,
   })
 }
 
@@ -139,9 +147,10 @@ export async function apiFetch<T = unknown>(path: string, opts: ApiFetchOptions 
   let res: Response
   try {
     res = await fetch(apiUrl(path), {
-      // A süti-alapú munkamenet enélkül nem működik. Ez a sor a fájl létoka.
-      credentials: 'include',
       ...rest,
+      // A süti-alapú munkamenet enélkül nem működik. Ez a sor a fájl létoka —
+      // ezért a spread UTÁN áll: hívó nem írhatja felül.
+      credentials: 'include',
       headers: fejlecek,
       body: torzs,
     })
@@ -156,12 +165,22 @@ export async function apiFetch<T = unknown>(path: string, opts: ApiFetchOptions 
 
   if (!res.ok) {
     const test = await testetOlvas(res)
-    const hiba = borotekbolHiba(test, res.status, requestId)
+    const hiba = boritekbolHiba(test, res.status, requestId)
     if (hiba) throw hiba
     // Nem a mi borítékunk: a nyers tartalom SOHA nem megy a felhasználó elé.
     throw new ApiError('INTERNAL', statuszUzenet(res.status), { status: res.status, requestId })
   }
 
   if (res.status === 204) return undefined as T
-  return (await testetOlvas(res)) as T
+  const test = await testetOlvas(res)
+  // 2xx, de nem JSON (SPA-fallback index.html, proxy-hibalap): ez NEM adat.
+  // A v3-ban ez sikerként ment át, ezért a health-ping egy HTML-lappal
+  // beszélgetve is ONLINE-t jelentett.
+  if (typeof test === 'object' && test !== null && '__nemJson' in test) {
+    throw new ApiError('INTERNAL', 'A szerver nem várt formátumú választ adott.', {
+      status: res.status,
+      requestId,
+    })
+  }
+  return test as T
 }

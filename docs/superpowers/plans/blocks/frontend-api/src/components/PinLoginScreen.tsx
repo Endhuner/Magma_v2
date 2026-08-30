@@ -4,17 +4,20 @@
  * A rács a `GET /api/v1/auth/users-public` listájából épül (id + név + szerep;
  * PIN és e-mail soha nem jön ki). Név választása után a PIN-panel jön.
  *
- * ponytail: a PIN-panel a MEGLÉVŐ `KioszkPinPad` — maszkolt, érintőbarát, a
- * vezető nullát megtartja, és a visszaszámlálás is benne van. Egy második
- * PIN-mező írása itt pontosan az a fajta duplikáció lenne, amiből a v3.5.1-ben
- * négy adatréteg lett.
+ * ponytail: a PIN-panel itt egy minimális, maszkolt mező + numpad — a
+ * frontend-api vázlat a `KioszkPinPad`-ra épített, de az az auth-pin mag
+ * shadcn-függő (input-otp, ui/button) komponense, ami a 4. terv (jelenlét)
+ * részeként érkezik. Amikor megjön, ez a panel arra cserélendő; a props-alak
+ * (pending/errorMessage/onSubmit/onCancel) szándékosan egyezik — egy eltérés:
+ * a zárolás itt `lockedFor: { sec }` objektum, mert az új objektum-identitás
+ * indítja újra a visszaszámlálót akkor is, ha a szerver ugyanannyi
+ * másodpercet ad kétszer egymás után.
  *
- * A 429 kezelése: a `retryAfterSec` a panel `lockedForSec` propján megy be, és
- * a panel másodpercenként visszaszámol. A zárolás kulcsa a szerveren
- * `userId + IP`, tehát a rácsban másik névre váltva lehet belépni.
+ * A 429 kezelése: a `retryAfterSec` alapján a panel másodpercenként
+ * visszaszámol. A zárolás kulcsa a szerveren `userId + IP`, tehát a rácsban
+ * másik névre váltva lehet belépni.
  */
-import { useCallback, useEffect, useState } from 'react'
-import { KioszkPinPad } from '@/components/KioszkPinPad'
+import { useCallback, useEffect, useState, type ReactElement } from 'react'
 import { ApiError, apiFetch } from '@/lib/apiFetch'
 import { useAuth, type AuthUser } from '@/lib/auth'
 import { errorToToast } from '@/lib/errorToToast'
@@ -24,6 +27,9 @@ type ListaAllapot =
   | { fazis: 'toltes' }
   | { fazis: 'kesz'; users: AuthUser[] }
   | { fazis: 'hiba'; uzenet: string }
+
+const PIN_MIN = 4
+const PIN_MAX = 8
 
 /** A név kezdőbetűi az avatar-körbe. */
 function kezdobetuk(nev: string): string {
@@ -35,13 +41,118 @@ function kezdobetuk(nev: string): string {
     .join('')
 }
 
-export function PinLoginScreen() {
+interface PinPanelProps {
+  employeeName: string
+  pending: boolean
+  errorMessage: string | null
+  /** Zárolás 429-nél. Objektum, hogy az AZONOS másodperc-érték is újraindítson. */
+  lockedFor: { sec: number } | null
+  onSubmit: (pin: string) => void
+  onCancel: () => void
+}
+
+/** Maszkolt PIN-panel: string marad (a vezető nulla megőrződik), pöttyök látszanak. */
+function PinPanel({
+  employeeName,
+  pending,
+  errorMessage,
+  lockedFor,
+  onSubmit,
+  onCancel,
+}: PinPanelProps): ReactElement {
+  const [pin, setPin] = useState('')
+  const [hatralevo, setHatralevo] = useState(0)
+
+  // Új zárolás érkezett a szervertől → innen számolunk vissza, másodpercenként.
+  // A dep az OBJEKTUM: minden 429 új példányt ad, így két azonos
+  // `retryAfterSec` között is újraindul a számláló.
+  useEffect(() => {
+    setHatralevo(lockedFor?.sec ?? 0)
+  }, [lockedFor])
+
+  useEffect(() => {
+    if (hatralevo <= 0) return
+    const id = window.setInterval(() => {
+      setHatralevo((s) => (s <= 1 ? 0 : s - 1))
+    }, 1000)
+    return () => window.clearInterval(id)
+  }, [hatralevo])
+
+  const zarolva = hatralevo > 0
+  const tiltva = pending || zarolva
+  const kuldheto = pin.length >= PIN_MIN && !tiltva
+
+  const kuldes = (): void => {
+    if (!kuldheto) return
+    onSubmit(pin)
+    // A PIN azonnal törlődik a képernyőről, akkor is, ha a válasz még nem jött meg.
+    setPin('')
+  }
+
+  return (
+    <form
+      className="w-full max-w-[360px] rounded-[12px] border border-border bg-surface p-5 shadow-[var(--shadow)]"
+      onSubmit={(e) => {
+        e.preventDefault()
+        kuldes()
+      }}
+    >
+      <p className="text-center text-[13px] text-fg-2">Belépés — PIN megadása</p>
+      <p className="mt-1 text-center text-[17px] font-semibold">{employeeName}</p>
+
+      <input
+        // A `password` típus maszkol; a numerikus billentyűzetet az inputMode kéri.
+        type="password"
+        inputMode="numeric"
+        autoComplete="off"
+        autoFocus
+        aria-label="PIN kód"
+        disabled={tiltva}
+        value={pin}
+        onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, PIN_MAX))}
+        className="num mt-4 h-[var(--btn)] w-full rounded-[10px] border border-border-2 bg-panel px-4 text-center text-[20px] tracking-[0.4em]"
+      />
+      <p className="num mt-2 text-center text-[12px] text-fg-2" aria-live="polite">
+        {pin.length} / {PIN_MIN}–{PIN_MAX} számjegy
+      </p>
+
+      <div aria-live="polite" className="mt-2 min-h-5 text-center text-[13px]">
+        {zarolva ? (
+          <span className="num text-bad">
+            Túl sok hibás PIN — próbáld újra {hatralevo} másodperc múlva
+          </span>
+        ) : errorMessage ? (
+          <span className="text-bad">{errorMessage}</span>
+        ) : null}
+      </div>
+
+      <div className="mt-4 flex gap-2">
+        <button
+          type="button"
+          onClick={onCancel}
+          className="h-[var(--btn)] flex-1 rounded-[10px] border border-border bg-surface font-medium"
+        >
+          Mégse
+        </button>
+        <button
+          type="submit"
+          disabled={!kuldheto}
+          className="h-[var(--btn)] flex-1 rounded-[10px] border border-brand bg-brand font-medium text-brand-fg disabled:opacity-50"
+        >
+          {pending ? 'Belépés…' : 'Belépés'}
+        </button>
+      </div>
+    </form>
+  )
+}
+
+export function PinLoginScreen(): ReactElement {
   const { login } = useAuth()
   const [lista, setLista] = useState<ListaAllapot>({ fazis: 'toltes' })
   const [valasztott, setValasztott] = useState<AuthUser | null>(null)
   const [kuldes, setKuldes] = useState(false)
   const [hiba, setHiba] = useState<string | null>(null)
-  const [zarolasSec, setZarolasSec] = useState<number | null>(null)
+  const [zarolas, setZarolas] = useState<{ sec: number } | null>(null)
 
   const listaTolt = useCallback(() => {
     setLista({ fazis: 'toltes' })
@@ -54,9 +165,7 @@ export function PinLoginScreen() {
         setLista({
           fazis: 'hiba',
           uzenet:
-            err instanceof ApiError
-              ? err.message
-              : 'Nem sikerült betölteni a felhasználókat.',
+            err instanceof ApiError ? err.message : 'Nem sikerült betölteni a felhasználókat.',
         })
       })
   }, [])
@@ -74,10 +183,10 @@ export function PinLoginScreen() {
           // és a fókusz is) — külön toast csak zajt adna ugyanarról.
           if (err instanceof ApiError) {
             setHiba(err.message)
-            setZarolasSec(err.status === 429 ? (err.retryAfterSec ?? 60) : null)
+            setZarolas(err.status === 429 ? { sec: err.retryAfterSec ?? 60 } : null)
           } else {
             setHiba('Váratlan hiba a belépés közben.')
-            setZarolasSec(null)
+            setZarolas(null)
           }
         })
         .finally(() => setKuldes(false))
@@ -100,17 +209,16 @@ export function PinLoginScreen() {
 
         {valasztott ? (
           <div className="flex flex-col items-center gap-3">
-            <KioszkPinPad
+            <PinPanel
               employeeName={valasztott.name}
-              actionLabel="Belépés"
               pending={kuldes}
               errorMessage={hiba}
-              lockedForSec={zarolasSec}
+              lockedFor={zarolas}
               onSubmit={belep}
               onCancel={() => {
                 setValasztott(null)
                 setHiba(null)
-                setZarolasSec(null)
+                setZarolas(null)
               }}
             />
           </div>
@@ -151,7 +259,7 @@ export function PinLoginScreen() {
                       onClick={() => {
                         setValasztott(u)
                         setHiba(null)
-                        setZarolasSec(null)
+                        setZarolas(null)
                       }}
                       className="flex h-full w-full flex-col items-center gap-2 rounded-[10px] border border-border bg-panel px-3 py-4 text-center transition-colors hover:bg-panel-2"
                     >
