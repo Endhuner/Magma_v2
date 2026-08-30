@@ -6,9 +6,14 @@
  * Amit a vázlathoz képest KIHAGYTUNK, mert a hozzá tartozó modul még nem
  * létezik (a hozzá tartozó feladat sorszáma zárójelben):
  *   - `AuthProvider` / `AuthGate` (@/lib/auth, @/components/AuthGate) — 3. feladat
+ *     (a `@/lib/auth` itt IS létezik már, de csak egy ideiglenes, statikus
+ *     admin-felhasználót adó csonk — ld. a fájl saját fejlécét)
  *   - `QueryClientProvider` (@/lib/queryClient) — csak a 3. feladattól kezdve
  *     van bármi, amit lekérdezni kellene
- *   - `BrowserRouter` — a 2. feladat hozza a navigációt és az útvonalakat
+ *
+ * Ami ÚJ ebben a feladatban: a `BrowserRouter` — a route-fát (`AppShell` mint
+ * elrendezés-route + a NAV útvonalai, `RequireRole`-lal védve) a `main.tsx`
+ * adja, itt csak a keret.
  *
  * Ami MARADT, mert önmagában is helyes és a hiba-út (spec 2.2.6b) korai
  * bizonyítéka: az `ErrorBoundary` + `HibaKepernyo`, a `ThemeProvider`
@@ -21,6 +26,7 @@
 import { ThemeProvider, useTheme } from 'next-themes'
 import type { ReactElement, ReactNode } from 'react'
 import { ErrorBoundary, type FallbackProps } from 'react-error-boundary'
+import { BrowserRouter } from 'react-router-dom'
 import { Toaster } from 'sonner'
 
 /**
@@ -72,7 +78,7 @@ export function AppRoot({ children }: { children: ReactNode }): ReactElement {
   return (
     <ErrorBoundary FallbackComponent={HibaKepernyo}>
       <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
-        {children}
+        <BrowserRouter>{children}</BrowserRouter>
         <AppToaster />
       </ThemeProvider>
     </ErrorBoundary>

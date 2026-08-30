@@ -5,6 +5,11 @@
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "rewriteRelativeImportExtensions": false,
+    // A `@produktivpro/contracts` (workspace-csomag) a saját forrását nyers
+    // `.ts`-ként exportálja (ld. packages/contracts/src/index.ts fejléce) —
+    // Bundler-feloldásnál enélkül TS5097-tel bukik minden ilyen import,
+    // FÜGGETLENÜL attól, hogy a mi kódunk melyik kiterjesztést használja.
+    "allowImportingTsExtensions": true,
     "jsx": "react-jsx",
     "noEmit": true,
     "types": ["vite/client"],
