@@ -77,6 +77,7 @@ import { getAttendanceSettings, saveAttendanceSettings } from '../lib/appSetting
 import { registerErrorHandler } from '../lib/errorHandler.js'
 import { VERSION_HEADER } from '../lib/concurrency.js'
 import { attendanceRoutes } from './attendance.js'
+import { attendanceExportRoutes } from './attendanceExport.js'
 import { leaveRoutes } from './leave.js'
 
 /**
@@ -198,6 +199,7 @@ beforeEach(async () => {
   app = Fastify({ logger: false })
   registerErrorHandler(app)
   await app.register(attendanceRoutes, { prefix: '/api/v1' })
+  await app.register(attendanceExportRoutes, { prefix: '/api/v1' })
   await app.register(leaveRoutes, { prefix: '/api/v1' })
   await app.ready()
 })
@@ -614,5 +616,127 @@ describe('app_settings betöltése (rés-lista 15.)', () => {
       headers: asUser(ADMIN),
     })
     expect(res.statusCode).toBe(200)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Minőségi kör: a kioszk-rács, az offline-punch és az export felület-tesztjei
+// ---------------------------------------------------------------------------
+
+/** A mai nap HELYI `YYYY-MM-DD` alakban — a kioszk `date` mezője is ez. */
+function maHelyi(offsetNap = 0): string {
+  const d = new Date(Date.now() + offsetNap * 24 * 60 * 60 * 1000)
+  const p = (n: number): string => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+
+describe('kioszk-rács (GET /attendance/kiosk)', () => {
+  it('munkamenet nélkül válaszol, és CSAK aktív dolgozót ad', async () => {
+    sqlite
+      .prepare("INSERT INTO users (id, name, role, active) VALUES ('inaktiv', 'Volt Kolléga', 'operator', 0)")
+      .run()
+    // Szándékosan SEMMILYEN fejléc: a tablet a PIN-es rögzítés előtt is látja a rácsot.
+    const res = await app.inject({ method: 'GET', url: '/api/v1/attendance/kiosk' })
+    expect(res.statusCode).toBe(200)
+    const body = res.json() as { date: string; employees: Array<{ name: string }> }
+    expect(body.date).toBe(maHelyi())
+    const nevek = body.employees.map((e) => e.name)
+    expect(nevek).toContain(OP_A.name)
+    expect(nevek).not.toContain('Volt Kolléga')
+  })
+
+  it('csak a MAI sávokat és csak a JÓVÁHAGYOTT szabadságot jelzi', async () => {
+    const ma = maHelyi()
+    const tegnap = maHelyi(-1)
+    // Tegnapi (lezárt) sáv — nem szivároghat a mai rácsba.
+    insertPunch({
+      id: 'tegnapi',
+      employeeId: OP_A.id,
+      workDate: tegnap,
+      inAt: `${tegnap}T06:00:00.000Z`,
+      outAt: `${tegnap}T14:00:00.000Z`,
+    })
+    // Mai nyitott sáv — ennek látszania kell.
+    const inAt = new Date(Date.now() - 60 * 60 * 1000).toISOString()
+    insertPunch({ id: 'mai', employeeId: OP_A.id, workDate: ma, inAt })
+    // Jóváhagyott szabadság ma: OP_B; függő szabadság ma: OP_A — csak az előbbi jelez.
+    sqlite
+      .prepare(
+        `INSERT INTO leave_requests (id, employee_id, from_date, to_date, status, requested_at)
+         VALUES ('jova', ?, ?, ?, 'approved', ''), ('fuggo', ?, ?, ?, 'pending', '')`,
+      )
+      .run(OP_B.id, tegnap, ma, OP_A.id, tegnap, ma)
+
+    const res = await app.inject({ method: 'GET', url: '/api/v1/attendance/kiosk' })
+    const body = res.json() as {
+      employees: Array<{ id: string; onLeave: boolean; punches: Array<{ id: string }> }>
+    }
+    const opA = body.employees.find((e) => e.id === OP_A.id)
+    const opB = body.employees.find((e) => e.id === OP_B.id)
+    expect(opA?.punches.map((p) => p.id)).toEqual(['mai'])
+    expect(opA?.onLeave).toBe(false)
+    expect(opB?.onLeave).toBe(true)
+  })
+})
+
+describe('offline sor visszajátszása (POST /attendance/offline-punch)', () => {
+  it('érkezés-távozás kör: 201 majd 200, kiosk-offline forrással, auditáltan', async () => {
+    const inAt = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString()
+    const be = await app.inject({
+      method: 'POST',
+      url: '/api/v1/attendance/offline-punch',
+      headers: asUser(ADMIN),
+      payload: { employeeId: OP_A.id, tipus: 'in', at: inAt },
+    })
+    expect(be.statusCode).toBe(201)
+    const punchId = (be.json() as { id: string }).id
+
+    const ki = await app.inject({
+      method: 'POST',
+      url: '/api/v1/attendance/offline-punch',
+      headers: asUser(ADMIN),
+      payload: { employeeId: OP_A.id, tipus: 'out', at: new Date().toISOString() },
+    })
+    expect(ki.statusCode).toBe(200)
+
+    const row = sqlite
+      .prepare('SELECT out_at, source FROM attendance_punches WHERE id = ?')
+      .get(punchId) as { out_at: string | null; source: string }
+    expect(row.out_at).not.toBeNull()
+    expect(row.source).toBe('kiosk-offline')
+    expect(auditRows().map((a) => a.action)).toEqual(['punchIn', 'punchOut'])
+  })
+
+  it('munkamenet nélkül 401 — nyilvános végpontként bárki bárkinek írhatna', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/attendance/offline-punch',
+      payload: { employeeId: OP_A.id, tipus: 'in', at: new Date().toISOString() },
+    })
+    expect(res.statusCode).toBe(401)
+    expect(sqlite.prepare('SELECT COUNT(*) AS n FROM attendance_punches').get()).toEqual({ n: 0 })
+  })
+
+  it('viewer szereppel 403 — a szerep-mátrix szerint a viewer csak olvas', async () => {
+    const viewer = { id: '44444444-4444-4444-8444-444444444444', name: 'Néző Nóra', role: 'viewer' }
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/attendance/offline-punch',
+      headers: asUser(viewer),
+      payload: { employeeId: OP_A.id, tipus: 'in', at: new Date().toISOString() },
+    })
+    expect(res.statusCode).toBe(403)
+    expect(sqlite.prepare('SELECT COUNT(*) AS n FROM attendance_punches').get()).toEqual({ n: 0 })
+  })
+})
+
+describe('Excel-export (GET /attendance/export.xlsx)', () => {
+  it('operátornak 403 — mások munkaideje HR-adat', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/v1/attendance/export.xlsx',
+      headers: asUser(OP_A),
+    })
+    expect(res.statusCode).toBe(403)
   })
 })

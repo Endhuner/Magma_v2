@@ -44,8 +44,8 @@ import {
   inArray,
   isNotNull,
   isNull,
-  like,
   lte,
+  sql,
   type SQL,
 } from 'drizzle-orm'
 import { z } from 'zod'
@@ -67,6 +67,7 @@ import { getAttendanceSettings, getWorkdayFn } from '../lib/appSettings.js'
 import { auditActorFrom, diffChanges, recordAudit } from '../lib/auditService.js'
 import { requireAuth, requireRole } from '../lib/authGuards.js'
 import { assertVersionMatches } from '../lib/concurrency.js'
+import { likeNeedle } from '../lib/crudFactory.js'
 import { broadcast } from '../lib/sseBroadcaster.js'
 import { moveToTrash, registerTrashable } from '../lib/trashService.js'
 import {
@@ -189,10 +190,12 @@ export function toListItem(
 function listFilters(query: AttendanceListQuery): SQL | undefined {
   const parts: SQL[] = []
   if (query.q) {
-    // ponytail: LIKE — az SQLite alapból csak ASCII-ra kis/nagybetű-független.
-    // Ha az ékezetes névkeresés kevés lesz, a felső korlát az ICU-bővítmény
-    // vagy egy normalizált `name_search` oszlop; addig ez a legkevesebb kód.
-    parts.push(like(users.name, `%${query.q}%`))
+    // A minta-escape a crudFactory `likeNeedle`-je — a `%`/`_`/`\` a keresett
+    // szöveg része marad, nem helyettesítő. ponytail: a `lower()`+LIKE az
+    // SQLite-ban csak ASCII-ra kis/nagybetű-független; ha az ékezetes
+    // névkeresés kevés lesz, a felső korlát az ICU-bővítmény vagy egy
+    // normalizált `name_search` oszlop.
+    parts.push(sql`lower(${users.name}) LIKE ${likeNeedle(query.q)} ESCAPE '\\'`)
   }
   if (query.from) parts.push(gte(attendancePunches.workDate, query.from))
   if (query.to) parts.push(lte(attendancePunches.workDate, query.to))
@@ -278,7 +281,9 @@ export function fetchAttendanceList(
 // ── Havi ív ────────────────────────────────────────────────────────────────
 
 const monthQuerySchema = z.object({
-  employeeId: z.string().uuid('Érvénytelen dolgozó-azonosító').optional(),
+  // `min(1)`, nem `uuid()` — az azonosító-tér a `users.id`, aminek a
+  // fejlesztői bypass-sora (`dev-admin`) nem UUID (ld. attendancePunch.ts).
+  employeeId: z.string().min(1, 'Érvénytelen dolgozó-azonosító').optional(),
   month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'A hónap alakja ÉÉÉÉ-HH'),
 })
 
@@ -479,7 +484,8 @@ const patchBodySchema = z
 
 /** Az offline sor egy művelete — az alak a 37. rés döntésében rögzített. */
 const offlinePunchBodySchema = z.object({
-  employeeId: z.string().uuid('Érvénytelen dolgozó-azonosító'),
+  // `min(1)`, nem `uuid()` — ld. a monthQuerySchema megjegyzését.
+  employeeId: z.string().min(1, 'Érvénytelen dolgozó-azonosító'),
   tipus: z.enum(['in', 'out']),
   at: isoInstantField,
 })
@@ -685,13 +691,16 @@ export async function attendanceRoutes(app: FastifyInstance): Promise<void> {
   })
 
   /**
-   * Az offline sor visszajátszása (37. rés). `requireAuth` mögött — PIN-t nem
-   * kér (az a rögzítéskor elveszett, ld. KioszkPage), de nyilvános végpontként
-   * bárki bárkinek írhatna sávot. A szerver a rögzítés VALÓDI idejét (`at`)
-   * fogadja el, nem a beérkezését, és `kiosk-offline` forrást ír — a Napi
-   * listán látszik, hogy a sáv utólag, ellenőrizetlen PIN-nel érkezett.
+   * Az offline sor visszajátszása (37. rés). PIN-t nem kér (az a rögzítéskor
+   * elveszett, ld. KioszkPage), de nyilvános végpontként bárki bárkinek
+   * írhatna sávot. A 37. rés szövege `requireAuth`-ot mondott — ezt
+   * spec-elnézésként szűkítjük `admin|operator`-ra: a szerep-mátrix szerint a
+   * `viewer` csak olvas, jelenléti sávot írni nem. A szerver a rögzítés
+   * VALÓDI idejét (`at`) fogadja el, nem a beérkezését, és `kiosk-offline`
+   * forrást ír — a Napi listán látszik, hogy a sáv utólag, ellenőrizetlen
+   * PIN-nel érkezett.
    */
-  app.post('/attendance/offline-punch', { preHandler: requireAuth }, async (req, reply) => {
+  app.post('/attendance/offline-punch', { preHandler: requireRole('admin', 'operator') }, async (req, reply) => {
     const body = offlinePunchBodySchema.parse(req.body)
     const db = getDb()
     const sqlite = getSqlite()

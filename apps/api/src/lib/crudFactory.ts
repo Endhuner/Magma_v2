@@ -191,8 +191,12 @@ function nowIso(): string {
   return new Date().toISOString()
 }
 
-/** LIKE-mintába kerülő szöveg: a `%`, `_` és `\` jelentését elvesszük. */
-function likeNeedle(q: string): string {
+/**
+ * LIKE-mintába kerülő szöveg: a `%`, `_` és `\` jelentését elvesszük.
+ * Exportált: a jelenlét napi listájának `q` szűrője is ezt használja —
+ * a minta-escape egyetlen helyen él (`... LIKE ? ESCAPE '\'` párban).
+ */
+export function likeNeedle(q: string): string {
   return `%${q.toLowerCase().replace(/[\\%_]/g, (c) => `\\${c}`)}%`
 }
 

@@ -43,14 +43,16 @@ import {
 const isoDateField = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Dátum kell, ÉÉÉÉ-HH-NN alakban')
 
 const createBodySchema = z.object({
-  employeeId: z.string().uuid('Érvénytelen dolgozó-azonosító').optional(),
+  // `min(1)`, nem `uuid()` — az azonosító-tér a `users.id`, aminek a
+  // fejlesztői bypass-sora (`dev-admin`) nem UUID (ld. attendancePunch.ts).
+  employeeId: z.string().min(1, 'Érvénytelen dolgozó-azonosító').optional(),
   fromDate: isoDateField,
   toDate: isoDateField,
   note: z.string().max(500).default(''),
 })
 
 const listQuerySchema = z.object({
-  employeeId: z.string().uuid('Érvénytelen dolgozó-azonosító').optional(),
+  employeeId: z.string().min(1, 'Érvénytelen dolgozó-azonosító').optional(),
   status: z.enum(['pending', 'approved', 'rejected']).optional(),
   /** Év szűkítés (`YYYY`) — a keret-sáv mindig egy évre értendő. */
   year: z.coerce.number().int().min(2000).max(2100).optional(),
