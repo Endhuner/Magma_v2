@@ -245,6 +245,9 @@ const SCOPE_LABELS: Record<Exclude<KotesScope, 'default'>, string> = {
 function KotesekPanel(): ReactElement {
   const sablonok = useList<SablonRow>('document-templates', { limit: 500 })
   const kotesek = useList<KotesRow>('template-bindings', { limit: 500 })
+  // ponytail: a picker az első 500 vevőt/terméket mutatja (a MAX_LIMIT), és
+  // e fölött NÉMÁN csonkol — kereshető combobox (q= szűrős useList), ha a
+  // törzsadat valaha túlnövi ezt.
   const vevok = useList<NevesSor>('customers', { limit: 500 })
   const termekek = useList<NevesSor>('products', { limit: 500 })
 

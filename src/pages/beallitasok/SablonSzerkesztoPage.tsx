@@ -92,6 +92,15 @@ export function SablonSzerkesztoPage(): ReactElement {
 
   // A piszkozat. Az `alap` a betöltéskori rekord — a verzió-fejléc forrása
   // (ld. a fájl fejlécét). Render-közbeni state-igazítás: új id → új piszkozat.
+  //
+  // A 409-dialógus két kimenete és a fagyasztott draft köre:
+  //  - „Az én verzióm nyer": az újraküldés a hook belsejében fut, a mi
+  //    per-hívásos onSuccess-ünk nélkül — az alap-ot a lenti render-igazítás
+  //    szinkronizálja a `mentes.data`-ból (az CSAK a saját sikeres
+  //    mutációnkra változik, SSE/mások soha nem írják).
+  //  - „A szerveré nyer": a query frissül, de a draft szándékosan fagyott
+  //    marad — a képernyő ilyenkor a „Szerver-állapot betöltése" gombot
+  //    kínálja (akkor látszik, ha a szerver a mi alapunknál előrébb jár).
   const [alap, setAlap] = useState<SablonRow | null>(null)
   const [nev, setNev] = useState('')
   const [body, setBody] = useState('')
@@ -101,16 +110,33 @@ export function SablonSzerkesztoPage(): ReactElement {
   const [szerverHibak, setSzerverHibak] = useState<Record<string, string>>({})
   const [valasztottVerzio, setValasztottVerzio] = useState<number | null>(null)
 
-  if (data && data.id !== alap?.id) {
-    setAlap(data)
-    setNev(data.name)
-    setBody(data.body)
-    setStyles(data.styles)
-    setElr(elrendezesBol(data.layout))
-    setSorok(szotarSorok(data.translations))
+  /** A teljes draft újratöltése egy rekordból — init, visszaállítás és a
+   * „Szerver-állapot betöltése" közös útja. */
+  function draftBetolt(sor: SablonRow): void {
+    setAlap(sor)
+    setNev(sor.name)
+    setBody(sor.body)
+    setStyles(sor.styles)
+    setElr(elrendezesBol(sor.layout))
+    setSorok(szotarSorok(sor.translations))
     setSzerverHibak({})
     setValasztottVerzio(null)
   }
+
+  if (data && data.id !== alap?.id) draftBetolt(data)
+
+  // A 409-dialógus „újraküldés" ága után a friss rekord csak a `mentes.data`-n
+  // érkezik — enélkül az alap.updatedAt elavult maradna, és minden további
+  // mentés feleslegesen 409-ezne. CSAK ELŐRE szinkronizál (`>` és nem `!==`):
+  // a „Szerver-állapot betöltése" után az alap újabb lehet a legutóbbi saját
+  // mutáció-válasznál, és a `!==` ilyenkor visszahúzná az elavultra.
+  if (mentes.data && mentes.data.id === alap?.id && mentes.data.updatedAt > alap.updatedAt) {
+    setAlap(mentes.data)
+  }
+
+  // Az ISO-időbélyeg lexikografikusan is időrendi: a gomb csak akkor látszik,
+  // ha a szerver TÉNYLEG előrébb jár (mentés közbeni átmeneti eltérésre nem).
+  const szerverElorebbJar = data !== undefined && alap !== null && data.updatedAt > alap.updatedAt
 
   const verziok = useQuery({
     queryKey: ['document-templates', 'verziok', id],
@@ -228,18 +254,7 @@ export function SablonSzerkesztoPage(): ReactElement {
           translations: v.translations,
         },
       },
-      {
-        onSuccess: (friss) => {
-          setAlap(friss)
-          setNev(friss.name)
-          setBody(friss.body)
-          setStyles(friss.styles)
-          setElr(elrendezesBol(friss.layout))
-          setSorok(szotarSorok(friss.translations))
-          setSzerverHibak({})
-          setValasztottVerzio(null)
-        },
-      },
+      { onSuccess: draftBetolt },
     )
   }
 
@@ -281,6 +296,19 @@ export function SablonSzerkesztoPage(): ReactElement {
           <span className="text-[13px] font-medium text-bad">
             {eloHibak.length} helyőrző-hiba
           </span>
+        )}
+        {szerverElorebbJar && (
+          <button
+            type="button"
+            title="A sablont időközben más módosította — a piszkozat elvetése és a szerver-állapot betöltése"
+            onClick={() => {
+              if (data) draftBetolt(data)
+            }}
+            className="inline-flex h-[var(--btn)] items-center gap-[6px] rounded-[9px] border border-border-2 bg-surface px-[13px] text-[13px]"
+          >
+            <ArrowCounterClockwise size={15} />
+            Szerver-állapot betöltése
+          </button>
         )}
         <button
           type="button"
