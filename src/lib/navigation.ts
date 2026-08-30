@@ -144,26 +144,13 @@ export const NAV: NavGroup[] = [
   },
 ]
 
-/** Minden menüpont laposan — a csoport nélküli elemek is elemként. */
-function flatItems(): NavItem[] {
-  return NAV.flatMap((g) => g.items ?? [{ path: g.path!, label: g.label, roles: g.roles }])
-}
-
 /**
- * Szabad-e a szerepkörnek ez az útvonal.
- * `null` szerep = bypass mód (nincs backend) → mindent szabad.
- * Nem-nav útvonalra `true`, azt a `*` route kezeli.
+ * Minden menüpont laposan — a csoport nélküli elemek is elemként. Ez az
+ * EGYETLEN hely, ahol a NAV lapítása történik — a `main.tsx` route-építése
+ * és a fejléc-cím/morzsa is ezt hívja, nem másolja.
  */
-export function canAccess(role: UserRole | null, pathname: string): boolean {
-  if (role === null) return true
-  const item = flatItems().find((i) => i.path === pathname)
-  if (!item) return true
-  return item.roles.includes(role)
-}
-
-/** Létezik-e ez az útvonal a NAV-ban (menüből elérhető oldal). */
-export function isKnownPath(pathname: string): boolean {
-  return flatItems().some((i) => i.path === pathname)
+export function flatNav(): NavItem[] {
+  return NAV.flatMap((g) => g.items ?? [{ path: g.path!, label: g.label, roles: g.roles }])
 }
 
 /**
@@ -187,7 +174,7 @@ export function visibleNav(role: UserRole | null): NavGroup[] {
 
 /** A fejléc oldalcíme. */
 export function titleForPath(pathname: string): string {
-  return flatItems().find((i) => i.path === pathname)?.label ?? ''
+  return flatNav().find((i) => i.path === pathname)?.label ?? ''
 }
 
 /** A fejléc morzsája: melyik csoportban vagyunk (almenü nélküli elemnél üres). */

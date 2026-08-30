@@ -40,7 +40,7 @@ export interface AuthContextValue {
   logout: () => void
 }
 
-const BYPASS_USER: AuthUser = { name: 'Fejlesztő', role: 'admin' as UserRole }
+const BYPASS_USER: AuthUser = { name: 'Fejlesztő', role: 'admin' }
 
 export function useAuth(): AuthContextValue {
   return { status: 'bypass', user: BYPASS_USER, logout: () => {} }

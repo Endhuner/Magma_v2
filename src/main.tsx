@@ -20,7 +20,7 @@ import { AppRoot } from './AppRoot'
 import { AppShell } from './components/layout/AppShell'
 import { RequireRole } from './components/layout/RequireRole'
 import { applyStoredDensity } from './lib/density'
-import { NAV, type NavItem } from './lib/navigation'
+import { flatNav } from './lib/navigation'
 import './main.css'
 
 /**
@@ -30,11 +30,6 @@ import './main.css'
  */
 function UresOldal({ title }: { title: string }): ReactElement {
   return <p className="text-fg-2">{title} — hamarosan.</p>
-}
-
-/** A NAV összes útvonala laposan — ugyanaz a lapítás, mint a `navigation.ts`-ben. */
-function navRoutes(): NavItem[] {
-  return NAV.flatMap((g) => g.items ?? [{ path: g.path!, label: g.label, roles: g.roles }])
 }
 
 // A mentett sűrűség még az ELSŐ RENDER ELŐTT felkerül a <html>-re, hogy ne
@@ -50,7 +45,7 @@ createRoot(host).render(
   <AppRoot>
     <Routes>
       <Route element={<AppShell />}>
-        {navRoutes().map((item) => (
+        {flatNav().map((item) => (
           <Route
             key={item.path}
             path={item.path}

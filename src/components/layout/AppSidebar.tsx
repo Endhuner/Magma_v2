@@ -1,5 +1,5 @@
 import { CaretDown, Factory, SignOut } from '@phosphor-icons/react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
 import { useAuth } from '@/lib/auth'
 import { useDensity } from '@/lib/density'
@@ -47,6 +47,13 @@ function TopLevelLink({ path, label, icon: IconCmp }: { path: string; label: str
 
 function Group({ group, activeInside }: { group: NavGroup & { items: NonNullable<NavGroup['items']> }; activeInside: boolean }) {
   const [open, setOpen] = useState(activeInside)
+
+  // Programozott navigáció (pl. link-kattintás egy másik csoportból) is
+  // nyissa ki a célcsoportot — a kézi becsukás közben marad, mert ez csak
+  // az `activeInside: true` irányban avatkozik be.
+  useEffect(() => {
+    if (activeInside) setOpen(true)
+  }, [activeInside])
 
   return (
     <div className="flex flex-col gap-px">
@@ -137,7 +144,7 @@ export function AppSidebar() {
             {roleLabel(auth.user?.role)} · {density === 'uzem' ? 'Üzem' : 'Iroda'}
           </span>
         </div>
-        {auth.user && (
+        {auth.user && auth.status !== 'bypass' && (
           <button
             type="button"
             onClick={() => void auth.logout()}
