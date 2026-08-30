@@ -7,11 +7,13 @@ export default [
   {
     ignores: ['docs/**', 'design/**'],
   },
-  // TS-fájlok szintaxisához parser kell, hogy a lenti szabályok egyáltalán
+  // TS/TSX-fájlok szintaxisához parser kell, hogy a lenti szabályok egyáltalán
   // lefussanak rajtuk (plugin/típusellenőrzés nélkül, csak a beépített
-  // ESLint-szabályokhoz).
+  // ESLint-szabályokhoz). `.tsx` nélkül a frontend forrás egyáltalán nem is
+  // futna át az ESLint-en — ez a felület-tervek első feladatáig ki sem derült,
+  // mert addig nem volt `.tsx` fájl a repóban.
   {
-    files: ['**/*.ts'],
+    files: ['**/*.ts', '**/*.tsx'],
     languageOptions: {
       parser: tseslint.parser,
     },

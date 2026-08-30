@@ -1,0 +1,171 @@
+/**
+ * ProduktívPro v4 — az EGYETLEN token-réteg.
+ *
+ * Ami ebből KIKERÜLT a v3.5.1-hez képest:
+ *   - `styles/theme.css` és a 30 Radix-színcsalád (`@radix-ui/colors` import),
+ *   - a `#spark-app` scope (GitHub Spark-örökség),
+ *   - a négy skin (`skins.css`, `SkinSelect`, `users.skin`),
+ *   - a halott `darkMode: [data-appearance="dark"]` beállítás.
+ *
+ * Egy fogalom = egy token = egy hely. Ha egy színnek itt nincs neve,
+ * akkor a kódban sincs joga megjelenni beégetett hexként.
+ *
+ * A sötét téma KÜLÖN HANGOLT, nem invertálás. A kapcsoló a `.dark` osztály
+ * a <html>-en (next-themes, `attribute="class"`).
+ */
+
+:root {
+  color-scheme: light;
+
+  /* --- Felületek ------------------------------------------------------- */
+  --bg: #faf9f5;        /* Alap — az ablak háttere */
+  --surface: #ffffff;   /* Felület — kártya, tábla, dialógus */
+  --panel: #f3f1ea;     /* Panel — oldalsáv, táblafejléc, csíkozás */
+  --panel-2: #eae7dc;   /* Panel+ — avatar, halk kiemelés, hover */
+
+  /* --- Szöveg ---------------------------------------------------------- */
+  --fg: #1f1e1b;
+  --fg-2: #6e6a60;      /* Halvány szöveg — másodlagos információ */
+
+  /* --- Keretek --------------------------------------------------------- */
+  --border: #e4e0d4;    /* Elválasztó vonal */
+  --border-2: #d5d0c0;  /* Vezérlő-keret (gomb, beviteli mező) */
+
+  /* --- Kiemelés (agyag) ------------------------------------------------ */
+  --accent: #c15f3c;      /* Kitöltés — elsődleges gomb */
+  --accent-ink: #c15f3c;  /* Szöveg/ikon agyag színben */
+  --accent-soft: #f7ebe5; /* Halk agyag háttér — aktív menüpont, fókusz-gyűrű */
+  --accent-fg: #ffffff;   /* Az agyag kitöltésen olvasható szöveg */
+
+  /* --- Státusz --------------------------------------------------------- */
+  --ok: #4f6f52;
+  --ok-soft: #eaf0e9;
+  --warn: #b0722f;
+  --warn-soft: #f8f0e3;
+  --bad: #a63d2f;
+  --bad-soft: #f8eae7;
+
+  /* --- Forma ----------------------------------------------------------- */
+  --radius-sm: 8px;
+  --radius: 10px;
+  --radius-lg: 12px;
+  --radius-pill: 999px;
+  --shadow: 0 1px 2px rgb(31 30 27 / 6%);
+  --shadow-lg: 0 18px 48px rgb(26 24 21 / 18%);
+  --focus-ring: 0 0 0 3px var(--accent-soft);
+
+  /* --- Betűk ----------------------------------------------------------- */
+  --font-sans: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-serif: 'Source Serif 4', Georgia, 'Times New Roman', serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* --- Váz-méretek (a canvas elrendezése) ------------------------------ */
+  --sidebar-w: 248px;
+  --topbar-h: 58px;
+
+  /* --- shadcn-híd ------------------------------------------------------
+   * A shadcn-primitívek ezekre a nevekre épülnek. NEM külön paletta:
+   * mindegyik a fenti tokenek egyikére mutat.
+   * FIGYELEM: a shadcn `--accent` a HALK HOVER-FELÜLET, nem a márkaszín —
+   * ezért a márkaszín a `--primary`, és a shadcn accent a Tailwind
+   * `--color-accent` leképzésén keresztül a `--panel-2`-re megy (main.css).
+   */
+  --background: var(--bg);
+  --foreground: var(--fg);
+  --card: var(--surface);
+  --card-foreground: var(--fg);
+  --popover: var(--surface);
+  --popover-foreground: var(--fg);
+  --primary: var(--accent);
+  --primary-foreground: var(--accent-fg);
+  --secondary: var(--panel);
+  --secondary-foreground: var(--fg);
+  --muted: var(--panel);
+  --muted-foreground: var(--fg-2);
+  --destructive: var(--bad);
+  --destructive-foreground: #ffffff;
+  --input: var(--border-2);
+  --ring: var(--accent);
+  --radius-shadcn: var(--radius);
+}
+
+.dark {
+  color-scheme: dark;
+
+  --bg: #1a1815;
+  --surface: #232019;
+  --panel: #201d17;
+  --panel-2: #2c2820;
+
+  --fg: #f1ede3;
+  --fg-2: #a69f91;
+
+  --border: #332f26;
+  --border-2: #413c30;
+
+  --accent: #e0876a;
+  --accent-ink: #e0876a;
+  --accent-soft: #3a251c;
+  /* Világosított agyagon a sötét tinta olvasható, a fehér nem. */
+  --accent-fg: #1f1710;
+
+  --ok: #8aae8e;
+  --ok-soft: #232c22;
+  --warn: #d2954f;
+  --warn-soft: #332818;
+  --bad: #d2735f;
+  --bad-soft: #33201c;
+
+  --shadow: 0 1px 2px rgb(0 0 0 / 30%);
+  --shadow-lg: 0 18px 48px rgb(0 0 0 / 45%);
+
+  --destructive-foreground: #1f1710;
+}
+
+/* -------------------------------------------------------------------------
+ * Számok — MINDEN szám monospace + tabular-nums, hogy a táblázatoszlopok
+ * szám-szinten igazodjanak (spec 6.1).
+ * ---------------------------------------------------------------------- */
+.num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* -------------------------------------------------------------------------
+ * Rendelés-státuszok — tíz státusz EGY harmonikus, meleg skálán (spec 6.2).
+ *
+ * Egyetlen recept: a chip a saját tintájából keveri a hátterét, így a sötét
+ * témában sem kell tíz újabb hex. A `data-status` értéke a DB-ben tárolt
+ * magyar státusznév — nincs slug-térkép, nincs mit szinkronban tartani.
+ * ---------------------------------------------------------------------- */
+.pp-status {
+  --ink: var(--fg-2);
+
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 13%, var(--surface));
+}
+
+.pp-status[data-status='Felvéve'] { --ink: #6e6a60; }
+.pp-status[data-status='Előkészítve'] { --ink: #8a6d1f; }
+.pp-status[data-status='Folyamatban'] { --ink: #c15f3c; }
+.pp-status[data-status='Csomagolás alatt'] { --ink: #a9762f; }
+.pp-status[data-status='Elkészült'] { --ink: #4f6f52; }
+.pp-status[data-status='Részben szállítva'] { --ink: #3f6b60; }
+.pp-status[data-status='Kiszállítva'] { --ink: #4a5c72; }
+.pp-status[data-status='Kiszállítva/Számlázva'] { --ink: #3a4a5e; }
+.pp-status[data-status='Szünetel'] { --ink: #7a7060; }
+.pp-status[data-status='Javítás alatt'] { --ink: #a63d2f; }
+
+.dark .pp-status {
+  color: color-mix(in srgb, var(--ink) 62%, #ffffff);
+  background: color-mix(in srgb, var(--ink) 26%, var(--surface));
+}
