@@ -56,6 +56,7 @@ import { productsRoutes } from './routes/products.js'
 import { ordersRoutes } from './routes/orders.js'
 import { templatesRoutes } from './routes/templates.js'
 import { attendanceRoutes } from './routes/attendance.js'
+import { attendancePunchRoutes } from './routes/attendancePunch.js'
 import { attendanceExportRoutes } from './routes/attendanceExport.js'
 import { leaveRoutes } from './routes/leave.js'
 import { settingsRoutes } from './routes/settings.js'
@@ -116,6 +117,7 @@ export async function buildApp(): Promise<FastifyInstance> {
       await api.register(ordersRoutes)
       await api.register(templatesRoutes)
       await api.register(attendanceRoutes)
+      await api.register(attendancePunchRoutes)
       await api.register(attendanceExportRoutes)
       await api.register(leaveRoutes)
       await api.register(settingsRoutes)
