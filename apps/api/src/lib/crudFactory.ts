@@ -197,6 +197,38 @@ function likeNeedle(q: string): string {
 }
 
 /* ------------------------------------------------------------------ *
+ * Adatintegritás — `*_raw` oszlopok (spec 3.3 + 3.5, 3. terv 6. feladat)
+ * ------------------------------------------------------------------ */
+
+/**
+ * A séma minden `<mező>Raw` oszlopa az ETL nem konvertálható eredeti
+ * értékét tárolja (a `<mező>` maga ilyenkor `null`). Ez a lista TÁBLÁNKÉNT
+ * egyszer, regisztrációkor épül fel — nincs entitásonként kézzel karbantartott
+ * mezőnév-lista, tehát új `*_raw` oszlop a sémában automatikusan bekapcsol.
+ */
+function findRawFields(columns: Record<string, SQLiteColumn>): string[] {
+  return Object.keys(columns).filter(
+    (key) => key.length > 3 && key.endsWith('Raw') && columns[key.slice(0, -3)] !== undefined,
+  )
+}
+
+/**
+ * Ha a sorban van kitöltött `*_raw` oszlop, egy magyar üzenet-tömböt ad —
+ * ez kerül a válasz `_integrity` mezőjébe. A rekordot ez NEM nyeli el
+ * (degradálás, nem elnyelés): a hívó a sort a hibás mezővel EGYÜTT adja vissza.
+ */
+function collectIntegrityIssues(row: Row, rawFields: readonly string[]): string[] {
+  const issues: string[] = []
+  for (const rawKey of rawFields) {
+    const value = row[rawKey]
+    if (typeof value === 'string' && value !== '') {
+      issues.push(`${rawKey.slice(0, -3)}: nem szám ("${value}")`)
+    }
+  }
+  return issues
+}
+
+/* ------------------------------------------------------------------ *
  * A gyár
  * ------------------------------------------------------------------ */
 
@@ -227,6 +259,7 @@ export function registerCrudRoutes<TInsert extends ZodTypeAny, TUpdate extends Z
   const columns = getTableColumns(table) as unknown as Record<string, SQLiteColumn>
   const idColumn = columns.id
   if (!idColumn) throw new TypeError(`A(z) '${resource}' táblának nincs 'id' oszlopa.`)
+  const rawFields = findRawFields(columns)
   if (!columns.updatedAt) {
     throw new TypeError(
       `A(z) '${resource}' táblának nincs 'updatedAt' oszlopa — verzióellenőrzés nélkül nem regisztrálható CRUD.`,
@@ -256,8 +289,11 @@ export function registerCrudRoutes<TInsert extends ZodTypeAny, TUpdate extends Z
     return allowed && allowed.length > 0 ? requireRole(...allowed) : requireAuth
   }
 
-  const toClient = (row: Row, req: FastifyRequest): Row =>
-    redactOutput(deserializeJsonFields(row, jsonFields, req))
+  const toClient = (row: Row, req: FastifyRequest): Row => {
+    const out = redactOutput(deserializeJsonFields(row, jsonFields, req))
+    const issues = collectIntegrityIssues(row, rawFields)
+    return issues.length > 0 ? { ...out, _integrity: issues } : out
+  }
 
   /** Egy rekord kiolvasása nyers (nem deszerializált) alakban, vagy 404. */
   const loadOr404 = (id: string): Row => {
