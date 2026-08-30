@@ -23,12 +23,18 @@
  * `PinLoginScreen.tsx` mintája) — a globális `mutationCache.onError` ezért
  * `meta: { csendes: true }`-val ki van kapcsolva erre a mutációra: a toast
  * dupla üzenet lenne a panelen már látszó visszaszámláló mellett.
+ *
+ * FONTOS (bundle): az import KÖZVETLENÜL az attendanceCalc.ts-re mutat, NEM a
+ * `@produktivpro/contracts` barrelre — a barrel `export *`-ja a generált
+ * séma-modult is átjáratja (l. `sablonSeged.ts` fejléce, azonos mérés: a
+ * barrelen át a szerver drizzle-zod gráfja is bekerül a kliens-bundle-be,
+ * benne DB-oszlopnevekkel).
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { SignIn, SignOut } from '@phosphor-icons/react'
 import { useEffect, useMemo, useState, type ReactElement } from 'react'
 import { toast } from 'sonner'
-import { dayMinutes, formatMinutes, openPunch, type PunchTimes } from '@produktivpro/contracts'
+import { dayMinutes, formatMinutes, openPunch, type PunchTimes } from '../../../packages/contracts/src/attendanceCalc.ts'
 import { KioszkPinPad } from '@/components/KioszkPinPad'
 import { ApiError, apiFetch } from '@/lib/apiFetch'
 import { keys } from '@/lib/queries'

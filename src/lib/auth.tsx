@@ -18,7 +18,7 @@
  * kiadása + a mély generikus lánc ütközik ezzel a feloldási móddal). Az
  * egyetlen mező enumjának `.options` tuple-jén ez a probléma nem jön elő.
  */
-import { userSelectSchema } from '@produktivpro/contracts'
+import type { userSelectSchema } from '@produktivpro/contracts'
 import {
   createContext,
   useCallback,

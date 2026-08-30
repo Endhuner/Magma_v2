@@ -19,7 +19,7 @@
  * konfigurációból jön), az `inAt` / `outAt` viszont ISO-string.
  */
 
-import { attendancePunchSelectSchema } from './generated/schema.ts'
+import type { attendancePunchSelectSchema } from './generated/schema.ts'
 import { isoDate, type WorkdayFn } from './workCalendar.ts'
 
 /**
