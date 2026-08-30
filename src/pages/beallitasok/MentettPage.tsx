@@ -16,9 +16,11 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
 import { DownloadSimple, FloppyDisk, Warning } from '@phosphor-icons/react'
 import { toast } from 'sonner'
+import { TablaAllapotSor } from '@/components/TablaAllapotSor'
 import { apiFetch } from '@/lib/apiFetch'
 import { apiUrl } from '@/lib/config'
 import { formatHuDateTime } from '@/lib/formatDate'
+import { keys } from '@/lib/queries'
 import { queryClient } from '@/lib/queryClient'
 
 type BackupLabel = 'auto' | 'kezi' | 'migracio-elott'
@@ -66,13 +68,13 @@ async function fetchReady(): Promise<ReadyResponse> {
   return (await res.json()) as ReadyResponse
 }
 
-const BACKUP_LIST_KEY = ['backup', 'list'] as const
+const BACKUP_LIST_KEY = keys.list('backup')
 const TH = 'h-[38px] px-[14px] text-left text-[12px] font-medium uppercase tracking-[0.05em] text-fg-2'
 const TD = 'h-[var(--row)] border-t border-border px-[14px] text-[var(--fs-sm)]'
 
 export function MentettPage(): ReactElement {
   const { data: ready } = useQuery({ queryKey: ['ready'], queryFn: fetchReady })
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: BACKUP_LIST_KEY,
     queryFn: () => apiFetch<BackupListResponse>('/backup/list'),
   })
@@ -85,7 +87,12 @@ export function MentettPage(): ReactElement {
     },
   })
 
-  const failures = ready?.checks.backupDir.consecutiveFailures ?? 0
+  // Fail-open: alak-eltérésnél (pl. a `/ready` hálózati hibát ad, vagy a
+  // teszt-környezet más törzset küld) a `?.`-lánc degradál `undefined`-re, a
+  // sáv egyszerűen eltűnik — nem render-crash. Ez rendben van: a VALÓS
+  // kapcsolatvesztést a `ConnectionBanner` már lefedi, ez a sáv csak az
+  // ÜTEMEZETT mentés egészségét jelzi.
+  const failures = ready?.checks?.backupDir?.consecutiveFailures ?? 0
   const items = data?.items ?? []
 
   return (
@@ -97,7 +104,7 @@ export function MentettPage(): ReactElement {
         >
           <Warning size={17} />
           {failures} egymást követő ütemezett mentés sikertelen volt. Utolsó sikeres mentés:{' '}
-          {formatHuDateTime(ready?.checks.backupDir.lastBackup)}.
+          {formatHuDateTime(ready?.checks?.backupDir?.lastBackup)}.
         </div>
       )}
 
@@ -129,39 +136,35 @@ export function MentettPage(): ReactElement {
             </tr>
           </thead>
           <tbody>
-            {isLoading && (
-              <tr>
-                <td colSpan={5} className={`${TD} text-fg-2`}>
-                  Betöltés…
-                </td>
-              </tr>
+            {isLoading || error || items.length === 0 ? (
+              <TablaAllapotSor
+                colSpan={5}
+                isLoading={isLoading}
+                error={error}
+                uresSzoveg="Még nincs mentés."
+                refetch={refetch}
+              />
+            ) : (
+              items.map((item, i) => (
+                <tr key={item.filename} className={i % 2 === 1 ? 'bg-panel' : undefined}>
+                  <td className={`${TD} num`}>{item.filename}</td>
+                  <td className={`${TD} text-fg-2`}>{LABEL_TEXT[item.label]}</td>
+                  <td className={`${TD} num text-right`}>{formatMeret(item.sizeBytes)}</td>
+                  <td className={`${TD} num text-fg-2`}>{formatHuDateTime(item.createdAt)}</td>
+                  <td className={`${TD} text-right`}>
+                    <a
+                      href={apiUrl(`/backup/download/${encodeURIComponent(item.filename)}`)}
+                      download={item.filename}
+                      title="Letöltés"
+                      aria-label={`${item.filename} letöltése`}
+                      className="inline-flex text-fg-2 transition-colors hover:text-fg"
+                    >
+                      <DownloadSimple size={17} />
+                    </a>
+                  </td>
+                </tr>
+              ))
             )}
-            {!isLoading && items.length === 0 && (
-              <tr>
-                <td colSpan={5} className={`${TD} text-fg-2`}>
-                  Még nincs mentés.
-                </td>
-              </tr>
-            )}
-            {items.map((item, i) => (
-              <tr key={item.filename} className={i % 2 === 1 ? 'bg-panel' : undefined}>
-                <td className={`${TD} num`}>{item.filename}</td>
-                <td className={`${TD} text-fg-2`}>{LABEL_TEXT[item.label]}</td>
-                <td className={`${TD} num text-right`}>{formatMeret(item.sizeBytes)}</td>
-                <td className={`${TD} num text-fg-2`}>{formatHuDateTime(item.createdAt)}</td>
-                <td className={`${TD} text-right`}>
-                  <a
-                    href={apiUrl(`/backup/download/${encodeURIComponent(item.filename)}`)}
-                    download={item.filename}
-                    title="Letöltés"
-                    aria-label={`${item.filename} letöltése`}
-                    className="inline-flex text-fg-2 transition-colors hover:text-fg"
-                  >
-                    <DownloadSimple size={17} />
-                  </a>
-                </td>
-              </tr>
-            ))}
           </tbody>
         </table>
       </div>

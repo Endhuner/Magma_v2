@@ -20,8 +20,9 @@
  * importköltség nélkül.
  */
 import { useQuery } from '@tanstack/react-query'
-import { useState, type ReactElement } from 'react'
+import { useMemo, useState, type ReactElement } from 'react'
 import { CaretLeft, CaretRight } from '@phosphor-icons/react'
+import { TablaAllapotSor } from '@/components/TablaAllapotSor'
 import { apiFetch } from '@/lib/apiFetch'
 import { formatHuDateTime } from '@/lib/formatDate'
 
@@ -175,12 +176,18 @@ export function ValtozasnaploPage(): ReactElement {
   const [period, setPeriod] = useState('')
   const [offset, setOffset] = useState(0)
 
-  const since =
-    period === '' ? undefined : new Date(Date.now() - Number(period) * 86_400_000).toISOString()
+  // KRITIKUS: `since` a queryKey RÉSZE — ha minden renderen újraszámolódna,
+  // egy új Date-objektum minden renderen új kulcsot adna, és a lista soha
+  // nem állna meg lekérdezni (63 fetch / 500 ms mérve élesben). A `useMemo`
+  // csak a `period` VÁLTOZÁSÁRA számol újat.
+  const since = useMemo(
+    () => (period === '' ? undefined : new Date(Date.now() - Number(period) * 86_400_000).toISOString()),
+    [period],
+  )
 
   const query = buildQuery({ entityType, action, since, limit: PAGE_SIZE, offset })
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['audit-log', 'list', { entityType, action, since, offset }],
     queryFn: () => apiFetch<AuditLogListResponse>(`/audit-log${query}`),
   })
@@ -247,42 +254,38 @@ export function ValtozasnaploPage(): ReactElement {
             </tr>
           </thead>
           <tbody>
-            {isLoading && (
-              <tr>
-                <td colSpan={6} className={`${TD} text-fg-2`}>
-                  Betöltés…
-                </td>
-              </tr>
+            {isLoading || error || items.length === 0 ? (
+              <TablaAllapotSor
+                colSpan={6}
+                isLoading={isLoading}
+                error={error}
+                uresSzoveg="Nincs a szűrésnek megfelelő bejegyzés."
+                refetch={refetch}
+              />
+            ) : (
+              items.map((item, i) => (
+                <tr key={item.id} className={i % 2 === 1 ? 'bg-panel' : undefined}>
+                  <td className={`${TD} num whitespace-nowrap text-fg-2`}>
+                    {formatHuDateTime(item.createdAt)}
+                  </td>
+                  <td className={TD}>{item.entityLabel}</td>
+                  <td className={`${TD} font-medium`}>{item.entityName || '—'}</td>
+                  <td className={TD}>{item.actionLabel}</td>
+                  <td className={`${TD} text-fg-2`}>{item.userName || '—'}</td>
+                  <td className={`${TD} text-[12.5px]`}>
+                    {item.changes.length === 0 ? (
+                      <span className="text-fg-2">—</span>
+                    ) : (
+                      <div className="flex flex-col gap-[2px]">
+                        {item.changes.map((change) => (
+                          <ValtozasSor key={change.field} change={change} />
+                        ))}
+                      </div>
+                    )}
+                  </td>
+                </tr>
+              ))
             )}
-            {!isLoading && items.length === 0 && (
-              <tr>
-                <td colSpan={6} className={`${TD} text-fg-2`}>
-                  Nincs a szűrésnek megfelelő bejegyzés.
-                </td>
-              </tr>
-            )}
-            {items.map((item, i) => (
-              <tr key={item.id} className={i % 2 === 1 ? 'bg-panel' : undefined}>
-                <td className={`${TD} num whitespace-nowrap text-fg-2`}>
-                  {formatHuDateTime(item.createdAt)}
-                </td>
-                <td className={TD}>{item.entityLabel}</td>
-                <td className={`${TD} font-medium`}>{item.entityName || '—'}</td>
-                <td className={TD}>{item.actionLabel}</td>
-                <td className={`${TD} text-fg-2`}>{item.userName || '—'}</td>
-                <td className={`${TD} text-[12.5px]`}>
-                  {item.changes.length === 0 ? (
-                    <span className="text-fg-2">—</span>
-                  ) : (
-                    <div className="flex flex-col gap-[2px]">
-                      {item.changes.map((change) => (
-                        <ValtozasSor key={change.field} change={change} />
-                      ))}
-                    </div>
-                  )}
-                </td>
-              </tr>
-            ))}
           </tbody>
         </table>
       </div>

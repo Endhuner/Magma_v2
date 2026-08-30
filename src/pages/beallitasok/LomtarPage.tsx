@@ -16,6 +16,7 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
 import { ArrowCounterClockwise, Trash } from '@phosphor-icons/react'
 import { toast } from 'sonner'
+import { TablaAllapotSor } from '@/components/TablaAllapotSor'
 import { apiFetch } from '@/lib/apiFetch'
 import { formatHuDateTime } from '@/lib/formatDate'
 import { keys } from '@/lib/queries'
@@ -37,7 +38,7 @@ const TH = 'h-[38px] px-[14px] text-left text-[12px] font-medium uppercase track
 const TD = 'h-[var(--row)] border-t border-border px-[14px] text-[var(--fs-sm)]'
 
 export function LomtarPage(): ReactElement {
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: keys.list('trash'),
     queryFn: () => apiFetch<{ items: TrashListItem[]; total: number }>('/trash'),
   })
@@ -80,57 +81,58 @@ export function LomtarPage(): ReactElement {
             </tr>
           </thead>
           <tbody>
-            {isLoading && (
-              <tr>
-                <td colSpan={5} className={`${TD} text-fg-2`}>
-                  Betöltés…
-                </td>
-              </tr>
+            {isLoading || error || items.length === 0 ? (
+              <TablaAllapotSor
+                colSpan={5}
+                isLoading={isLoading}
+                error={error}
+                uresSzoveg="A lomtár üres."
+                refetch={refetch}
+              />
+            ) : (
+              items.map((item, i) => (
+                <tr key={item.id} className={i % 2 === 1 ? 'bg-panel' : undefined}>
+                  <td className={TD}>{item.entityLabel}</td>
+                  <td className={`${TD} font-medium`}>{item.entityName || '—'}</td>
+                  <td className={`${TD} text-fg-2`}>{item.deletedByName || '—'}</td>
+                  <td className={`${TD} num text-fg-2`}>{formatHuDateTime(item.deletedAt)}</td>
+                  <td className={`${TD} text-right`}>
+                    <div className="inline-flex items-center gap-[14px]">
+                      <button
+                        type="button"
+                        title="Visszaállítás"
+                        aria-label={`${item.entityLabel} „${item.entityName}" visszaállítása`}
+                        disabled={visszaallit.isPending}
+                        onClick={() => visszaallit.mutate(item.id)}
+                        className="text-fg-2 transition-colors hover:text-fg disabled:opacity-50"
+                      >
+                        <ArrowCounterClockwise size={17} />
+                      </button>
+                      <button
+                        type="button"
+                        title="Végleges törlés"
+                        aria-label={`${item.entityLabel} „${item.entityName}" végleges törlése`}
+                        disabled={veglegesTorles.isPending}
+                        onClick={() => {
+                          // ponytail: natív `window.confirm` — ez az EGYETLEN
+                          // megerősítést igénylő művelet a felületen, egy közös
+                          // <dialog>-alapú komponens (ld. `UtkozesDialog`) neki
+                          // önmagában nem térülne meg. Ha lesz második ilyen
+                          // hely, akkor közös komponens.
+                          const biztos = window.confirm(
+                            `Biztosan véglegesen törlöd: „${item.entityName}"? Ez nem vonható vissza.`,
+                          )
+                          if (biztos) veglegesTorles.mutate(item.id)
+                        }}
+                        className="text-bad transition-colors hover:opacity-70 disabled:opacity-50"
+                      >
+                        <Trash size={17} />
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))
             )}
-            {!isLoading && items.length === 0 && (
-              <tr>
-                <td colSpan={5} className={`${TD} text-fg-2`}>
-                  A lomtár üres.
-                </td>
-              </tr>
-            )}
-            {items.map((item, i) => (
-              <tr key={item.id} className={i % 2 === 1 ? 'bg-panel' : undefined}>
-                <td className={TD}>{item.entityLabel}</td>
-                <td className={`${TD} font-medium`}>{item.entityName || '—'}</td>
-                <td className={`${TD} text-fg-2`}>{item.deletedByName || '—'}</td>
-                <td className={`${TD} num text-fg-2`}>{formatHuDateTime(item.deletedAt)}</td>
-                <td className={`${TD} text-right`}>
-                  <div className="inline-flex items-center gap-[14px]">
-                    <button
-                      type="button"
-                      title="Visszaállítás"
-                      aria-label={`${item.entityLabel} „${item.entityName}" visszaállítása`}
-                      disabled={visszaallit.isPending}
-                      onClick={() => visszaallit.mutate(item.id)}
-                      className="text-fg-2 transition-colors hover:text-fg disabled:opacity-50"
-                    >
-                      <ArrowCounterClockwise size={17} />
-                    </button>
-                    <button
-                      type="button"
-                      title="Végleges törlés"
-                      aria-label={`${item.entityLabel} „${item.entityName}" végleges törlése`}
-                      disabled={veglegesTorles.isPending}
-                      onClick={() => {
-                        const biztos = window.confirm(
-                          `Biztosan véglegesen törlöd: „${item.entityName}"? Ez nem vonható vissza.`,
-                        )
-                        if (biztos) veglegesTorles.mutate(item.id)
-                      }}
-                      className="text-bad transition-colors hover:opacity-70 disabled:opacity-50"
-                    >
-                      <Trash size={17} />
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            ))}
           </tbody>
         </table>
       </div>
