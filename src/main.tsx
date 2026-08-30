@@ -18,10 +18,14 @@ import { installSessionWatch } from './lib/sessionWatch'
 import { flatNav } from './lib/navigation'
 import { LomtarPage } from './pages/beallitasok/LomtarPage'
 import { MentettPage } from './pages/beallitasok/MentettPage'
+import { MunkanaptarPage } from './pages/beallitasok/MunkanaptarPage'
 import { SablonokPage } from './pages/beallitasok/SablonokPage'
 import { SablonSzerkesztoPage } from './pages/beallitasok/SablonSzerkesztoPage'
 import { ValtozasnaploPage } from './pages/beallitasok/ValtozasnaploPage'
+import { HaviIvPage } from './pages/jelenlet/HaviIvPage'
 import { KioszkPage } from './pages/jelenlet/KioszkPage'
+import { NapiListaPage } from './pages/jelenlet/NapiListaPage'
+import { SzabadsagokPage } from './pages/jelenlet/SzabadsagokPage'
 import './main.css'
 
 /**
@@ -41,9 +45,13 @@ function UresOldal({ title }: { title: string }): ReactElement {
 const OLDAL_PATH: Partial<Record<string, () => ReactElement>> = {
   '/beallitasok/lomtar': LomtarPage,
   '/beallitasok/mentett': MentettPage,
+  '/beallitasok/munkanaptar': MunkanaptarPage,
   '/beallitasok/riportok': ValtozasnaploPage,
   '/beallitasok/sablonok': SablonokPage,
   '/jelenlet': KioszkPage,
+  '/jelenlet/napi': NapiListaPage,
+  '/jelenlet/havi-iv': HaviIvPage,
+  '/jelenlet/szabadsagok': SzabadsagokPage,
 }
 
 // A mentett sűrűség még az ELSŐ RENDER ELŐTT felkerül a <html>-re, hogy ne
