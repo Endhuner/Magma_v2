@@ -8,13 +8,13 @@
  * ugyanazok a layout-kulcsok (gridCols/gridRows/cellPaddingH/cellPaddingV),
  * ugyanaz a grid-szabály — szerver-kódot a kliens nem importálhat.
  *
- * FONTOS (bundle): az import KÖZVETLENÜL a templateCatalog.ts-re mutat, NEM a
- * `@produktivpro/contracts` barrelre. A barrel `export *`-ja a generált
- * séma-modult is átjáratja, és MÉRT tény (2026-08-30): a barrelen át ez az
- * import a teljes drizzle-zod gráfot a bundle-be vonta (557,65 kB), a
- * közvetlen út nélküle 454,14 kB — +103 kB semmiért (vö. a ValtozasnaploPage
- * fejlécének azonos mérése). A Sablonok-oldalak a katalógust INNEN, a
- * re-exportból veszik — az ösvény egy helyen él.
+ * FONTOS (bundle): az import a `@produktivpro/contracts` BARRELEN át megy —
+ * ez biztonságos, mert a csomag `package.json`-ja `"sideEffects": false`
+ * (2026-08-30), így a bundler a nem használt exportokat (pl. a generált
+ * séma-modult) kihagyja az `index.ts` `export *`-ja mögül is. (Történet:
+ * korábban egy közvetlen `templateCatalog.ts` import kerülte meg a barrel
+ * +103 kB-os drizzle-zod-szivárgását — a `sideEffects: false` bevezetésével
+ * ez feleslegessé vált, MÉRVE: mindkét út 464,92 kB-ot ad.)
  */
 import {
   TEMPLATE_CATALOG,
@@ -23,7 +23,7 @@ import {
   type TemplateField,
   type TemplateKind,
   type TemplateRenderData,
-} from '../../../packages/contracts/src/templateCatalog.ts'
+} from '@produktivpro/contracts'
 
 export { TEMPLATE_CATALOG, validateTemplateBody }
 export type { TemplateField }

@@ -24,17 +24,19 @@
  * `meta: { csendes: true }`-val ki van kapcsolva erre a mutációra: a toast
  * dupla üzenet lenne a panelen már látszó visszaszámláló mellett.
  *
- * FONTOS (bundle): az import KÖZVETLENÜL az attendanceCalc.ts-re mutat, NEM a
- * `@produktivpro/contracts` barrelre — a barrel `export *`-ja a generált
- * séma-modult is átjáratja (l. `sablonSeged.ts` fejléce, azonos mérés: a
- * barrelen át a szerver drizzle-zod gráfja is bekerül a kliens-bundle-be,
- * benne DB-oszlopnevekkel).
+ * FONTOS (bundle): az import a `@produktivpro/contracts` BARRELEN át megy —
+ * ez biztonságos, mert a csomag `package.json`-ja `"sideEffects": false`
+ * (2026-08-30). Ettől a bundler a nem használt exportokat (pl. a generált
+ * séma-modult) kihagyja az `index.ts` `export *`-ja mögül is, DB-oszlopnév
+ * nem kerül a kliensbe. (Történet: korábban egy közvetlen `attendanceCalc.ts`
+ * import kerülte ezt meg — a `sideEffects: false` bevezetésével feleslegessé
+ * vált, MÉRVE: mindkét út 464,92 kB-ot ad.)
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { SignIn, SignOut } from '@phosphor-icons/react'
 import { useEffect, useMemo, useState, type ReactElement } from 'react'
 import { toast } from 'sonner'
-import { dayMinutes, formatMinutes, openPunch, type PunchTimes } from '../../../packages/contracts/src/attendanceCalc.ts'
+import { dayMinutes, formatMinutes, openPunch, type PunchTimes } from '@produktivpro/contracts'
 import { KioszkPinPad } from '@/components/KioszkPinPad'
 import { ApiError, apiFetch } from '@/lib/apiFetch'
 import { keys } from '@/lib/queries'
