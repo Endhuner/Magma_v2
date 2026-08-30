@@ -1,3 +1,5 @@
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitest/config'
 
 /**
@@ -11,6 +13,14 @@ import { defineConfig } from 'vitest/config'
  * Enélkül a `npm test` mindig bukna, és nem lehetne kapuként használni.
  */
 export default defineConfig({
+  // A frontend `@/` aliasát a vite.config.ts is így oldja fel — a vitest a
+  // saját configját olvassa, ezért itt is kell (a src/ tesztjeihez).
+  resolve: {
+    alias: { '@': path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'src') },
+  },
+  // A .tsx tesztekhez az automatikus JSX-futtatókörnyezet kell (React 19-ben
+  // nincs globális `React`); a vite.config.ts-ben ezt a react-plugin adja.
+  esbuild: { jsx: 'automatic' },
   test: {
     include: ['apps/**/src/**/*.test.ts', 'packages/**/src/**/*.test.ts', 'src/**/*.test.{ts,tsx}', 'scripts/**/*.test.ts'],
     exclude: ['**/node_modules/**', 'docs/**', 'design/**', '**/dist/**'],

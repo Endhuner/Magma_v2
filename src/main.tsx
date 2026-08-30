@@ -1,17 +1,10 @@
 /**
- * IDEIGLENES belépési pont — a 3. feladat (11. döntés) lecseréli a
- * `frontend-api` végleges változatára.
+ * Belépési pont — a frontend-api végleges változata (11. döntés).
  *
- * A `blocks/dizajn-shell/src/main.tsx` vázlatától egy pontban tér el: nincs
- * `./App` import, mert az App.tsx-et egyik feladat sem hozza még létre (az
- * oldalankénti tartalmat egy későbbi feladat adja). Helyette a NAV minden
- * útvonalára egy közös, üres oldal megy — ez a 2. feladat route-fájának
- * (`AppShell` + `RequireRole`) bizonyítéka.
- *
- * Az 1. feladat token-füstteszt-je (`TokenFustteszt`) itt megszűnt: az
- * `AppShell` immár önmagában is mutatja a paletta, a betűk és a sűrűség
- * lényegét (serif oldalcím, `num` verziószám, sűrűség- és téma-kapcsoló a
- * fejlécben) — külön smoke-teszt-oldal fenntartása duplikáció lenne.
+ * A vázlat `./App`-ot importált; App.tsx-et egyik feladat sem hoz még létre
+ * (az oldalankénti tartalmat egy későbbi feladat adja). Helyette a NAV minden
+ * útvonalára egy közös, üres oldal megy — az `AppShell` + `RequireRole`
+ * route-fa így már most ellenőrizhető.
  */
 import type { ReactElement } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -20,6 +13,8 @@ import { AppRoot } from './AppRoot'
 import { AppShell } from './components/layout/AppShell'
 import { RequireRole } from './components/layout/RequireRole'
 import { applyStoredDensity } from './lib/density'
+import { installErrorReporting } from './lib/errorReporting'
+import { installSessionWatch } from './lib/sessionWatch'
 import { flatNav } from './lib/navigation'
 import './main.css'
 
@@ -35,6 +30,11 @@ function UresOldal({ title }: { title: string }): ReactElement {
 // A mentett sűrűség még az ELSŐ RENDER ELŐTT felkerül a <html>-re, hogy ne
 // legyen méret-villanás az üzemi tableten.
 applyStoredDensity()
+
+// A két globális figyelő a React felcsatolása ELŐTT áll fel, hogy a betöltés
+// közbeni hiba és a legelső API-hívás 401-e se maradjon ki.
+installErrorReporting()
+installSessionWatch()
 
 const host = document.getElementById('root')
 if (!host) {
