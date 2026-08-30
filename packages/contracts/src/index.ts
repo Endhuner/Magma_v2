@@ -19,3 +19,5 @@
  */
 export * from './generated/schema.ts'
 export * from './templateCatalog.ts'
+export * from './workCalendar.ts'
+export * from './attendanceCalc.ts'
