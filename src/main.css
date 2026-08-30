@@ -7,12 +7,11 @@
  *   fontok → Tailwind → tokenek → sűrűség → témakötés → base.
  */
 
+/* FIGYELEM (üzemi telepítés előtt kötelező): LAN-on internet nélkül ez a render-blokkoló import másodpercekre akaszthatja az első festést, amíg a kérés timeoutol. Éles előtt @fontsource-* csomagokra cserélendő (self-host, Vite bundle-öli). */
 @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&display=swap');
 @import 'tailwindcss';
 @import './styles/tokens.css';
 @import './styles/density.css';
-
-@config '../tailwind.config.js';
 
 /* A sötét téma a <html class="dark">-on ül (next-themes, attribute="class"). */
 @custom-variant dark (&:is(.dark *));

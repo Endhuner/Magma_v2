@@ -52,7 +52,6 @@
   --radius-pill: 999px;
   --shadow: 0 1px 2px rgb(31 30 27 / 6%);
   --shadow-lg: 0 18px 48px rgb(26 24 21 / 18%);
-  --focus-ring: 0 0 0 3px var(--accent-soft);
 
   /* --- Betűk ----------------------------------------------------------- */
   --font-sans: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
@@ -86,7 +85,6 @@
   --destructive-foreground: #ffffff;
   --input: var(--border-2);
   --ring: var(--accent);
-  --radius-shadcn: var(--radius);
 }
 
 .dark {
