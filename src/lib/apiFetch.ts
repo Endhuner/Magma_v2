@@ -147,9 +147,10 @@ export async function apiFetch<T = unknown>(path: string, opts: ApiFetchOptions 
   let res: Response
   try {
     res = await fetch(apiUrl(path), {
-      // A süti-alapú munkamenet enélkül nem működik. Ez a sor a fájl létoka.
-      credentials: 'include',
       ...rest,
+      // A süti-alapú munkamenet enélkül nem működik. Ez a sor a fájl létoka —
+      // ezért a spread UTÁN áll: hívó nem írhatja felül.
+      credentials: 'include',
       headers: fejlecek,
       body: torzs,
     })
@@ -171,5 +172,15 @@ export async function apiFetch<T = unknown>(path: string, opts: ApiFetchOptions 
   }
 
   if (res.status === 204) return undefined as T
-  return (await testetOlvas(res)) as T
+  const test = await testetOlvas(res)
+  // 2xx, de nem JSON (SPA-fallback index.html, proxy-hibalap): ez NEM adat.
+  // A v3-ban ez sikerként ment át, ezért a health-ping egy HTML-lappal
+  // beszélgetve is ONLINE-t jelentett.
+  if (typeof test === 'object' && test !== null && '__nemJson' in test) {
+    throw new ApiError('INTERNAL', 'A szerver nem várt formátumú választ adott.', {
+      status: res.status,
+      requestId,
+    })
+  }
+  return test as T
 }

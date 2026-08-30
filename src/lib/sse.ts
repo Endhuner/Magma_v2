@@ -134,7 +134,9 @@ function connect(): void {
  * StrictMode kétszeri csatolása nem nyit két kapcsolatot, és az utolsó
  * fogyasztó leválásakor zárjuk a folyamot.
  *
- * Hitelesítés UTÁN hívandó (a `/api/v1/events` `requireAuth` mögött van).
+ * Bekötése tudatosan halasztott (18. döntés): a 4. terv
+ * jelenlét-összeszerelése fogja hívni, hitelesítés UTÁN — a
+ * `/api/v1/events` `requireAuth` mögött van, session nélkül csak hibázna.
  */
 export function startSse(): () => void {
   refCount += 1
@@ -158,7 +160,8 @@ export function startSse(): () => void {
 
 /**
  * A kapcsolat-állapot React-hookja. Csak OLVAS — az indítás a
- * `startSse()` dolga (az `AppRoot` hívja, hitelesítés után).
+ * `startSse()` dolga (a 4. terv jelenlét-összeszerelése köti majd be,
+ * hitelesítés után).
  */
 export function useSseStatus(): SseStatus {
   return useSyncExternalStore(subscribeStatus, getSseStatus, () => 'reconnecting' as const)

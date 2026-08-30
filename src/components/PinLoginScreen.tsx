@@ -8,7 +8,10 @@
  * frontend-api vázlat a `KioszkPinPad`-ra épített, de az az auth-pin mag
  * shadcn-függő (input-otp, ui/button) komponense, ami a 4. terv (jelenlét)
  * részeként érkezik. Amikor megjön, ez a panel arra cserélendő; a props-alak
- * (pending/errorMessage/lockedForSec/onSubmit/onCancel) szándékosan egyezik.
+ * (pending/errorMessage/onSubmit/onCancel) szándékosan egyezik — egy eltérés:
+ * a zárolás itt `lockedFor: { sec }` objektum, mert az új objektum-identitás
+ * indítja újra a visszaszámlálót akkor is, ha a szerver ugyanannyi
+ * másodpercet ad kétszer egymás után.
  *
  * A 429 kezelése: a `retryAfterSec` alapján a panel másodpercenként
  * visszaszámol. A zárolás kulcsa a szerveren `userId + IP`, tehát a rácsban
@@ -42,7 +45,8 @@ interface PinPanelProps {
   employeeName: string
   pending: boolean
   errorMessage: string | null
-  lockedForSec: number | null
+  /** Zárolás 429-nél. Objektum, hogy az AZONOS másodperc-érték is újraindítson. */
+  lockedFor: { sec: number } | null
   onSubmit: (pin: string) => void
   onCancel: () => void
 }
@@ -52,7 +56,7 @@ function PinPanel({
   employeeName,
   pending,
   errorMessage,
-  lockedForSec,
+  lockedFor,
   onSubmit,
   onCancel,
 }: PinPanelProps): ReactElement {
@@ -60,9 +64,11 @@ function PinPanel({
   const [hatralevo, setHatralevo] = useState(0)
 
   // Új zárolás érkezett a szervertől → innen számolunk vissza, másodpercenként.
+  // A dep az OBJEKTUM: minden 429 új példányt ad, így két azonos
+  // `retryAfterSec` között is újraindul a számláló.
   useEffect(() => {
-    setHatralevo(lockedForSec ?? 0)
-  }, [lockedForSec])
+    setHatralevo(lockedFor?.sec ?? 0)
+  }, [lockedFor])
 
   useEffect(() => {
     if (hatralevo <= 0) return
@@ -146,7 +152,7 @@ export function PinLoginScreen(): ReactElement {
   const [valasztott, setValasztott] = useState<AuthUser | null>(null)
   const [kuldes, setKuldes] = useState(false)
   const [hiba, setHiba] = useState<string | null>(null)
-  const [zarolasSec, setZarolasSec] = useState<number | null>(null)
+  const [zarolas, setZarolas] = useState<{ sec: number } | null>(null)
 
   const listaTolt = useCallback(() => {
     setLista({ fazis: 'toltes' })
@@ -177,10 +183,10 @@ export function PinLoginScreen(): ReactElement {
           // és a fókusz is) — külön toast csak zajt adna ugyanarról.
           if (err instanceof ApiError) {
             setHiba(err.message)
-            setZarolasSec(err.status === 429 ? (err.retryAfterSec ?? 60) : null)
+            setZarolas(err.status === 429 ? { sec: err.retryAfterSec ?? 60 } : null)
           } else {
             setHiba('Váratlan hiba a belépés közben.')
-            setZarolasSec(null)
+            setZarolas(null)
           }
         })
         .finally(() => setKuldes(false))
@@ -207,12 +213,12 @@ export function PinLoginScreen(): ReactElement {
               employeeName={valasztott.name}
               pending={kuldes}
               errorMessage={hiba}
-              lockedForSec={zarolasSec}
+              lockedFor={zarolas}
               onSubmit={belep}
               onCancel={() => {
                 setValasztott(null)
                 setHiba(null)
-                setZarolasSec(null)
+                setZarolas(null)
               }}
             />
           </div>
@@ -253,7 +259,7 @@ export function PinLoginScreen(): ReactElement {
                       onClick={() => {
                         setValasztott(u)
                         setHiba(null)
-                        setZarolasSec(null)
+                        setZarolas(null)
                       }}
                       className="flex h-full w-full flex-col items-center gap-2 rounded-[10px] border border-border bg-panel px-3 py-4 text-center transition-colors hover:bg-panel-2"
                     >
