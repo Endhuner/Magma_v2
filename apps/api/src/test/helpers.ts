@@ -49,6 +49,11 @@ const { templatesRoutes } = await import('../routes/templates.js')
 const { auditLogRoutes } = await import('../routes/auditLog.js')
 const { trashRoutes } = await import('../routes/trash.js')
 const { pdfRoutes } = await import('../routes/pdf.js')
+const { attendanceRoutes } = await import('../routes/attendance.js')
+const { attendanceExportRoutes } = await import('../routes/attendanceExport.js')
+const { leaveRoutes } = await import('../routes/leave.js')
+const { settingsRoutes } = await import('../routes/settings.js')
+const { usersRoutes } = await import('../routes/users.js')
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 /** A valódi migrációs mappa — nem `config.migrationsDir` (ld. a fejléc-megjegyzést). */
@@ -93,6 +98,11 @@ export async function buildTestApp(): Promise<FastifyInstance> {
       await api.register(auditLogRoutes)
       await api.register(trashRoutes)
       await api.register(pdfRoutes)
+      await api.register(attendanceRoutes)
+      await api.register(attendanceExportRoutes)
+      await api.register(leaveRoutes)
+      await api.register(settingsRoutes)
+      await api.register(usersRoutes)
     },
     { prefix: '/api/v1' },
   )
