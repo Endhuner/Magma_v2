@@ -485,9 +485,9 @@ Ez a kör nem illesztési vizsgálatból, hanem **tervezési körből** születe
 
 **50. Sorszám-szemantika: a szám az entitásé, nem a nyomtatásé.** Első generáláskor `allocateSequence` + a szám a `delivery_notes.sequence_number` mezőre pecsételve, **egy tranzakcióban**; a PDF-render **utána** fut, a tranzakción kívül. Újranyomtatás a már pecsételt számot használja, nem foglal újat — azonos néven felülírja az archív példányt (ugyanannak a papírnak az új változata). Render-hiba nem adja vissza a számot: a dokumentumnak már van száma, csak a PDF nem készült el — a következő próbálkozás ugyanazzal a számmal megy. Címkéknek (doboz, raklap) nincs sorszáma; az árajánlat saját `number` mezőt visel, a sorszám-szolgáltatás készlete (`delivery`, `cmr`) nem bővül.
 
-## Rögzített kitettség — felhasználói jóváhagyásra vár
+## Rögzített kitettség — felhasználó által jóváhagyva
 
-**K1. A kioszk-állapot végpont munkamenet nélkül él.** A `GET /api/v1/attendance/kiosk` a LAN-on bárkinek kiadja az aktív dolgozók nevét, a MAI be/ki időbélyegeit és a jóváhagyott-szabadság jelzőt — ennyi kell a kioszk-rácshoz, és a tablet nem nyit munkamenetet. Szűkítések, amik NEM szivárognak: csak aktív dolgozó, csak a mai nap, csak jóváhagyott szabadság. Olcsó jövőbeli keményítés, ha a LAN megbízhatósága megszűnik: config-kapuzott kioszk-fejléc-token vagy IP-allowlist. *A kitettség tudatos; a felhasználó jóváhagyása függőben — ha szűkítést kér, a keményítés a jelenlét-kör része lesz.*
+**K1. A kioszk-állapot végpont munkamenet nélkül él.** A `GET /api/v1/attendance/kiosk` a LAN-on bárkinek kiadja az aktív dolgozók nevét, a MAI be/ki időbélyegeit és a jóváhagyott-szabadság jelzőt — ennyi kell a kioszk-rácshoz, és a tablet nem nyit munkamenetet. Szűkítések, amik NEM szivárognak: csak aktív dolgozó, csak a mai nap, csak jóváhagyott szabadság. Olcsó jövőbeli keményítés, ha a LAN megbízhatósága megszűnik: config-kapuzott kioszk-fejléc-token vagy IP-allowlist. *A kitettség tudatos és a felhasználó által JÓVÁHAGYOTT — 2026-08-30, "jó így". A belső üzemi hálózaton ennyi adat kifér; jelszó, PIN és bér nem érintett. Ha a hálózat megbízhatósága valaha megszűnik, az olcsó keményítés a config-kapuzott kioszk-token.*
 
 ## Ami továbbra sincs lefedve
 
