@@ -126,6 +126,26 @@ describe('POST /generate-pdf { kind, entityId }', () => {
     expect(captured.html).toContain('Győr') // a label.fields-ből renderel, nem a data.fields-ből
   })
 
+  it('fajta-őr: delivery-jegyre kind=cmr → 400, és a jegy nem pecsételődik', async () => {
+    const { noteId } = seedPrintable()
+    const s = getSqlite()
+    // cmr sablon+kötés IS van — őr nélkül a kérés sikerülne, és CMR-előtagú
+    // számot pecsételne egy szállítólevélre (50. döntés sérülne).
+    const tCmr = randomUUID()
+    s.prepare(`INSERT INTO document_templates (id, kind, name, body) VALUES (?, 'cmr', 'CMR', '<p>{{sequenceNumber}}</p>')`)
+      .run(tCmr)
+    s.prepare(`INSERT INTO template_bindings (id, kind, scope, scope_id, template_id) VALUES (?, 'cmr', 'default', NULL, ?)`)
+      .run(randomUUID(), tCmr)
+
+    const res = await app.inject({
+      method: 'POST', url: '/api/v1/generate-pdf',
+      payload: { kind: 'cmr', entityId: noteId }, // a jegy típusa 'delivery'!
+    })
+    expect(res.statusCode).toBe(400)
+    const row = s.prepare('SELECT sequence_number AS s FROM delivery_notes WHERE id = ?').get(noteId) as { s: string }
+    expect(row.s).toBe('') // nem pecsételődött
+  })
+
   it('ismeretlen overrides-kulcs → 400', async () => {
     const { noteId } = seedPrintable()
     const res = await app.inject({
