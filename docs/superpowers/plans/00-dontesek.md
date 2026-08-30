@@ -385,6 +385,8 @@ A számozás **folyamatos, 1-től 50-ig**, körökre bontva:
 
 **Döntés.** A globális `mutationCache.onError` marad az egyetlen kimondó (frontend-api nyer). A lokális `onError`-ok CSAK azt csinálják, amit a globális nem tud: rollback (`visszaallit`), 409 → `setUtkozes`, űrlapmező-hibák (`setError`) — `errorToToast`-ot nem hívnak. A 409-es ág és minden saját felülettel válaszoló mutáció a már meglévő `meta: { csendes: true }` kimenekülő ágat használja; a globális kezelő a 401 mellett a 409-et is kihagyja, ugyanazzal az indoklással (már van látható felület).
 
+
+*Pontosítás (3. terv, 3. feladat, 2026-08-30): a globális kezelő a 409-et csak akkor hagyja ki, ha a boríték `current`-et hozott — csak ilyenkor van látható felület (UtkozesDialog). A `current` nélküli üzleti ConflictError (pl. lomtár-visszaállítás ütközése) toastot kap, különben új néma hibaút születne — pont az, amit ez a döntés irtani hivatott. A spec-vizsgálat a pontosítást szükségesnek minősítette.*
 ### 35. frontend-api (ConnectionBanner.tsx) ↔ jelenlet-ui (offlineQueue.ts, KioszkPage.tsx) ↔ konkurencia-sse (src/lib/sse.ts)
 
 **Érintett:** frontend-api (ConnectionBanner.tsx) ↔ jelenlet-ui (offlineQueue.ts, KioszkPage.tsx) ↔ konkurencia-sse (src/lib/sse.ts)
