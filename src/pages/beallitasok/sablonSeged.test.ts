@@ -1,0 +1,99 @@
+/**
+ * A Sablonok képernyő tiszta segédei: a címke-rács CSS a szerver
+ * `buildLabelSheet`-jének tükre (oszlop/sor/cella-padding), a 400-as
+ * mentéshiba `fields` térképe helyőrző-kulcsos — ez a két nem-triviális rész.
+ */
+import { describe, expect, it } from 'vitest'
+import { ApiError } from '@/lib/apiFetch'
+import {
+  elonezetHtml,
+  elrendezesBol,
+  helyorzoHibak,
+  layoutba,
+  mintaAdat,
+  szotarObjektum,
+  szotarSorok,
+} from './sablonSeged'
+
+const ELR = elrendezesBol({})
+
+describe('elonezetHtml', () => {
+  it('dokumentum-fajtánál a mintaértékekkel kitöltött lapot ad', () => {
+    const html = elonezetHtml('delivery', '<p>{{senderName}}</p>', '', {}, 'hu', ELR)
+    expect(html).toContain('<p>Magma Kft</p>')
+    expect(html).not.toContain('label-page')
+  })
+
+  it('címke-fajtánál a rács-CSS és a cellaszám az Elrendezés értékeit követi', () => {
+    const elr = elrendezesBol({ gridCols: 3, gridRows: 8, cellPaddingH: 2, cellPaddingV: 1 })
+    const html = elonezetHtml('box-label', '<b>{{designation}}</b>', '', {}, 'hu', elr)
+    expect(html).toContain('repeat(3, 1fr)')
+    expect(html).toContain('padding: 1mm 2mm')
+    expect(html.match(/label-cell/g)?.length).toBe(3 * 8 + 1) // 24 cella + 1 CSS-szabály
+  })
+
+  it('a szótár-helyőrző a kért nyelven, hiányra hu-visszaeséssel tölt', () => {
+    const szotar = { cim: { hu: 'Szállítólevél', de: 'Lieferschein' } }
+    expect(elonezetHtml('delivery', '{{t.cim}}', '', szotar, 'de', ELR)).toContain('Lieferschein')
+    expect(elonezetHtml('delivery', '{{t.cim}}', '', szotar, 'en', ELR)).toContain('Szállítólevél')
+  })
+
+  it('tételes fajtánál a {{#items}} ciklus három mintasort ad', () => {
+    const html = elonezetHtml('delivery', '{{#items}}<i>{{index}}</i>{{/items}}', '', {}, 'hu', ELR)
+    expect(html).toContain('<i>1</i><i>2</i><i>3</i>')
+  })
+})
+
+describe('mintaAdat', () => {
+  it('nem tételes fajtánál nincs items', () => {
+    expect(mintaAdat('box-label').items).toBeUndefined()
+    expect(mintaAdat('delivery').items).toHaveLength(3)
+  })
+})
+
+describe('layoutba / elrendezesBol', () => {
+  it('az ismeretlen layout-kulcsok megmaradnak, az ismertek felülíródnak', () => {
+    const eredeti = { egyeb: 'marad', gridCols: 4 }
+    const layout = layoutba({ ...ELR, gridCols: 3 }, eredeti)
+    expect(layout.egyeb).toBe('marad')
+    expect(layout.gridCols).toBe(3)
+    expect(layout.pageSize).toBe('A4')
+  })
+
+  it('sérült értékekre alapérték jön', () => {
+    const elr = elrendezesBol({ gridCols: 'rossz', marginTop: null, orientation: 42 })
+    expect(elr.gridCols).toBe(2)
+    expect(elr.marginTop).toBe(10)
+    expect(elr.orientation).toBe('portrait')
+  })
+})
+
+describe('helyorzoHibak', () => {
+  it('400-as ApiError fields térképét adja vissza — a kulcs a helyőrző neve', () => {
+    const err = new ApiError('VALIDATION', 'A sablon érvénytelen helyőrzőt tartalmaz.', {
+      status: 400,
+      fields: { customerNev: 'Ismeretlen helyőrző: customerNev' },
+    })
+    expect(helyorzoHibak(err)).toEqual({ customerNev: 'Ismeretlen helyőrző: customerNev' })
+  })
+
+  it('minden másra üres térkép', () => {
+    expect(helyorzoHibak(new Error('x'))).toEqual({})
+    expect(helyorzoHibak(new ApiError('INTERNAL', 'hiba', { status: 500 }))).toEqual({})
+    expect(helyorzoHibak(new ApiError('VALIDATION', 'hiba', { status: 400 }))).toEqual({})
+  })
+})
+
+describe('szótár-sorok oda-vissza', () => {
+  it('az üres kulcs és az üres nyelvi érték kimarad — a hu-visszaesés élhet', () => {
+    const sorok = [
+      { key: ' cim ', hu: 'Cím', en: '', de: 'Titel' },
+      { key: '', hu: 'árva', en: '', de: '' },
+    ]
+    expect(szotarObjektum(sorok)).toEqual({ cim: { hu: 'Cím', de: 'Titel' } })
+  })
+
+  it('a tárolt objektumból hiánytalan sorok lesznek', () => {
+    expect(szotarSorok({ cim: { hu: 'Cím' } })).toEqual([{ key: 'cim', hu: 'Cím', en: '', de: '' }])
+  })
+})

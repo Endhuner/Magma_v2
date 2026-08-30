@@ -18,6 +18,8 @@ import { installSessionWatch } from './lib/sessionWatch'
 import { flatNav } from './lib/navigation'
 import { LomtarPage } from './pages/beallitasok/LomtarPage'
 import { MentettPage } from './pages/beallitasok/MentettPage'
+import { SablonokPage } from './pages/beallitasok/SablonokPage'
+import { SablonSzerkesztoPage } from './pages/beallitasok/SablonSzerkesztoPage'
 import { ValtozasnaploPage } from './pages/beallitasok/ValtozasnaploPage'
 import './main.css'
 
@@ -39,6 +41,7 @@ const OLDAL_PATH: Partial<Record<string, () => ReactElement>> = {
   '/beallitasok/lomtar': LomtarPage,
   '/beallitasok/mentett': MentettPage,
   '/beallitasok/riportok': ValtozasnaploPage,
+  '/beallitasok/sablonok': SablonokPage,
 }
 
 // A mentett sűrűség még az ELSŐ RENDER ELŐTT felkerül a <html>-re, hogy ne
@@ -73,6 +76,16 @@ createRoot(host).render(
             />
           )
         })}
+        {/* A sablon-szerkesztő mélylinkelhető al-útvonal — nincs menüpontja,
+            ezért nem a NAV-ból épül; a jogosultsága a Sablonok menüponté. */}
+        <Route
+          path="/beallitasok/sablonok/:id"
+          element={
+            <RequireRole allowed={['admin']}>
+              <SablonSzerkesztoPage />
+            </RequireRole>
+          }
+        />
       </Route>
     </Routes>
   </AppRoot>,
