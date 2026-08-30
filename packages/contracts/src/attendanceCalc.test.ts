@@ -104,8 +104,28 @@ describe('naphatár', () => {
     expect(formatMinutes(dayMinutes(p))).toBe('8:02')
 
     // 120×1,30 + 362×1,50 = 156 + 543 = 699 perc = 11:39
-    expect(weightedMinutes(b)).toBe(699)
+    // A lebegőpontos szorzat pontossága nem garantált egészre — a forintra
+    // kerekítés szabálya a 2+. feladat rétegéé, itt csak közelítést állítunk.
+    expect(weightedMinutes(b)).toBeCloseTo(699, 6)
     expect(formatMinutes(weightedMinutes(b))).toBe('11:39')
+  })
+
+  it('óraátállítás: a sávösszeg a VALÓS eltelt idő (tavasz 420, ősz 540 perc)', () => {
+    // Epoch-horgonyzott bemenet (UTC ISO), ezért a teszt a futtató gép
+    // időzónájától függetlenül ugyanazt adja. A `nextHour` DST-őrsora nélkül
+    // ez vagy végtelen ciklusba futna, vagy rossz (falióra szerinti, nem
+    // valós) percösszeget adna az átállás éjszakáján.
+    const eset = [
+      { in: '2026-03-28T21:00:00.000Z', out: '2026-03-29T04:00:00.000Z', total: 420 }, // tavaszi (−1 óra)
+      { in: '2026-10-24T20:00:00.000Z', out: '2026-10-25T05:00:00.000Z', total: 540 }, // őszi (+1 óra)
+    ]
+    for (const e of eset) {
+      const p = [{ inAt: e.in, outAt: e.out }]
+      const b = dayBreakdown(p, workday)
+      expect(dayMinutes(p)).toBe(e.total)
+      // Sávösszeg-invariáns: a négy sáv perce mindig kiadja a teljes összeget.
+      expect(b.normal + b.afternoon + b.night + b.weekend).toBe(e.total)
+    }
   })
 })
 
@@ -198,7 +218,7 @@ describe('súlyozás', () => {
 
   it('a szorzók a beállításból jönnek', () => {
     const b = { normal: 0, afternoon: 100, night: 0, weekend: 0 }
-    expect(weightedMinutes(b, { ...DEFAULT_ATTENDANCE_SETTINGS, afternoonMultiplier: 2 })).toBe(200)
+    expect(weightedMinutes(b, { ...DEFAULT_ATTENDANCE_SETTINGS, afternoonMultiplier: 2 })).toBeCloseTo(200, 6)
   })
 })
 
@@ -216,7 +236,7 @@ describe('havi összesítő', () => {
     expect(s.afternoon).toBe(120) // 14:00–16:00
     expect(s.night).toBe(0)
     expect(s.weekend).toBe(0)
-    expect(s.weighted).toBe(360 + 120 * 1.15)
+    expect(s.weighted).toBeCloseTo(360 + 120 * 1.15, 6)
   })
 
   it('egy naphoz tartozó több sáv egy ledolgozott nap', () => {
