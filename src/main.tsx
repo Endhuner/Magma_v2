@@ -21,6 +21,7 @@ import { MentettPage } from './pages/beallitasok/MentettPage'
 import { SablonokPage } from './pages/beallitasok/SablonokPage'
 import { SablonSzerkesztoPage } from './pages/beallitasok/SablonSzerkesztoPage'
 import { ValtozasnaploPage } from './pages/beallitasok/ValtozasnaploPage'
+import { KioszkPage } from './pages/jelenlet/KioszkPage'
 import './main.css'
 
 /**
@@ -42,6 +43,7 @@ const OLDAL_PATH: Partial<Record<string, () => ReactElement>> = {
   '/beallitasok/mentett': MentettPage,
   '/beallitasok/riportok': ValtozasnaploPage,
   '/beallitasok/sablonok': SablonokPage,
+  '/jelenlet': KioszkPage,
 }
 
 // A mentett sűrűség még az ELSŐ RENDER ELŐTT felkerül a <html>-re, hogy ne
