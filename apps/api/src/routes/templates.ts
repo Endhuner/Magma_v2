@@ -130,9 +130,15 @@ export async function templatesRoutes(app: FastifyInstance): Promise<void> {
       .partial(),
     auditEntity: 'templateBinding',
     permissions: ADMIN_ONLY,
-    beforeCreate: (values) => assertBindingValid(values.kind, values.templateId),
+    beforeCreate: (values) =>
+      assertBindingValid(values.kind, values.templateId, values.scope, values.scopeId),
     beforeUpdate: (before, patch) =>
-      assertBindingValid(patch.kind ?? before.kind, patch.templateId ?? before.templateId),
+      assertBindingValid(
+        patch.kind ?? before.kind,
+        patch.templateId ?? before.templateId,
+        patch.scope ?? before.scope,
+        patch.scopeId ?? before.scopeId,
+      ),
   })
 
   app.get('/document-templates/:id/versions', { preHandler: requireAuth }, (req) => {
@@ -175,7 +181,14 @@ function actorName(actor: unknown): string {
   return ''
 }
 
-function assertBindingValid(kind: unknown, templateId: unknown): void {
+function assertBindingValid(kind: unknown, templateId: unknown, scope: unknown, scopeId: unknown): void {
+  // Vevő-/termék-szintű kötéshez KELL azonosító — az üres string is tiltott,
+  // különben a feloldás `= ''` egyezéssel eltéríthető lenne (scope_id-eltérítés).
+  if (scope !== 'default' && (scopeId === null || scopeId === undefined || scopeId === '')) {
+    throw new ValidationError('A vevő- vagy termék-szintű kötéshez azonosító kell.', {
+      fields: { scopeId: 'Kötelező mező' },
+    })
+  }
   const t = getSqlite()
     .prepare('SELECT kind FROM document_templates WHERE id = ?')
     .get(String(templateId)) as { kind?: string } | undefined

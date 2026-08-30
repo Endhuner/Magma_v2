@@ -2,7 +2,7 @@ import { describe, expect, it, beforeEach } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { buildTestApp } from '../test/helpers.js'
 import { getSqlite } from '../db/connection.js'
-import { buildLabelSheet, loadTemplateJob, resolveTemplate } from './templateRender.js'
+import { buildLabelSheet, loadTemplateJob, renderTemplateHtml, resolveTemplate } from './templateRender.js'
 
 /** Minimális adat-erdő: vevő + termék + rendelés + szállítójegy + sablonok. */
 function seedForest() {
@@ -56,6 +56,24 @@ describe('resolveTemplate — customer > product > default', () => {
     seedForest()
     expect(() => resolveTemplate('cmr', { customerId: null, productId: null })).toThrow(/sablon/i)
   })
+
+  it('termék-kötés felülírja a defaultot', () => {
+    const id = seedForest()
+    getSqlite()
+      .prepare(`INSERT INTO template_bindings (id, kind, scope, scope_id, template_id) VALUES (?, 'delivery', 'product', ?, ?)`)
+      .run(randomUUID(), id.product, id.tCustomer)
+    expect(resolveTemplate('delivery', { customerId: id.customer, productId: id.product }).id).toBe(id.tCustomer)
+  })
+
+  it("kézzel beszúrt üres scope_id-s kötés NEM téríti el a vevő nélküli feloldást", () => {
+    const id = seedForest()
+    // A beviteli guard megkerülése közvetlen SQL-lel — a feloldásnak ettől
+    // függetlenül a defaultot kell adnia, ha nincs vevő/termék a kérésben.
+    getSqlite()
+      .prepare(`INSERT INTO template_bindings (id, kind, scope, scope_id, template_id) VALUES (?, 'delivery', 'customer', '', ?)`)
+      .run(randomUUID(), id.tCustomer)
+    expect(resolveTemplate('delivery', { customerId: null, productId: null }).id).toBe(id.tDefault)
+  })
 })
 
 describe('loadTemplateJob — delivery', () => {
@@ -77,6 +95,40 @@ describe('loadTemplateJob — delivery', () => {
     expect(job.data.fields.totalBoxes).toBe(10) // a tételekből összegzett, nem a rendelés-oszlopból
     expect(job.data.fields.totalWeight).toBe('160.00')
     expect(String(job.data.fields.issueDate)).toBe('2026. 08. 29.')
+  })
+})
+
+describe('loadTemplateJob — cmr', () => {
+  beforeEach(async () => { await buildTestApp() })
+
+  it('a címzett a recipient JSON-ból, a hiányzó mező a vevőtől; a fuvarozó üresen indul', () => {
+    const id = seedForest()
+    const s = getSqlite()
+    const tCmr = randomUUID()
+    s.prepare(`INSERT INTO document_templates (id, kind, name, body) VALUES (?, 'cmr', 'CMR', '<p>{{recipientName}}</p>')`)
+      .run(tCmr)
+    s.prepare(`INSERT INTO template_bindings (id, kind, scope, scope_id, template_id) VALUES (?, 'cmr', 'default', NULL, ?)`)
+      .run(randomUUID(), tCmr)
+    const cmrNote = randomUUID()
+    s.prepare(`INSERT INTO delivery_notes (id, type, order_ids, issue_date, recipient)
+               VALUES (?, 'cmr', ?, '2026-08-29', ?)`)
+      .run(cmrNote, JSON.stringify([id.order]), JSON.stringify({ name: 'Empfänger AG' })) // city hiányzik
+    const job = loadTemplateJob('cmr', cmrNote)
+    expect(job.data.fields.recipientName).toBe('Empfänger AG') // a jegy JSON-jából
+    expect(job.data.fields.recipientCity).toBe('Stuttgart') // fallback: a vevő városa
+    expect(job.data.fields.carrierName).toBe('') // a 6. feladat overrides-a tölti majd
+  })
+})
+
+describe('renderTemplateHtml', () => {
+  beforeEach(async () => { await buildTestApp() })
+
+  it('címke-út: dobozonként egy kitöltött cella a teljes ívben', () => {
+    const id = seedForest()
+    const job = loadTemplateJob('box-label', id.order)
+    const html = renderTemplateHtml(job, job.language)
+    expect((html.match(/class="label-cell"/g) ?? []).length).toBe(30)
+    expect(html).toContain('Öntvény fedél') // a fillTemplate tényleg kitöltötte
   })
 })
 

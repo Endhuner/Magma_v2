@@ -169,4 +169,14 @@ describe('template-bindings — a kötés és a sablon fajtája egyezik', () => 
     })
     expect(nincs.statusCode).toBe(400)
   })
+
+  it("üres scopeId-jú customer-kötés → 400 (scope_id-eltérítés a határon lezárva)", async () => {
+    const t = (await createTemplate(app)).json() as { id: string }
+    const res = await app.inject({
+      method: 'POST', url: '/api/v1/template-bindings',
+      payload: { kind: 'delivery', scope: 'customer', scopeId: '', templateId: t.id },
+    })
+    expect(res.statusCode).toBe(400)
+    expect(res.body).toContain('scopeId')
+  })
 })

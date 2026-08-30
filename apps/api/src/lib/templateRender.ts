@@ -37,7 +37,7 @@ function companyInfo(): typeof DEFAULT_COMPANY {
     return { ...DEFAULT_COMPANY, ...(JSON.parse(row.value) as Partial<typeof DEFAULT_COMPANY>) }
   } catch {
     // ponytail: szándékos — sérült beállítás-JSON esetén a beégetett alapérték
-    // jobb, mint a bukott nyomtatás; a beállítás-mentés úgyis validál.
+    // jobb, mint a bukott nyomtatás. Beállítás-írási út még nincs; ha lesz, OTT validáljon.
     return DEFAULT_COMPANY
   }
 }
@@ -105,7 +105,8 @@ export function resolveTemplate(
         ORDER BY CASE b.scope WHEN 'customer' THEN 0 WHEN 'product' THEN 1 ELSE 2 END
         LIMIT 1`,
     )
-    .get(kind, scopeIds.customerId ?? '', scopeIds.productId ?? '') as Row | undefined
+    // A '= NULL' SQL-ben soha nem igaz — pontosan ez kell: null scope nem találhat kötést. Ne „javítsd" IS NULL-ra.
+    .get(kind, scopeIds.customerId ?? null, scopeIds.productId ?? null) as Row | undefined
   if (row === undefined) {
     throw new NotFoundError(
       `Nincs sablon ehhez a fajtához: ${kind}. Hozz létre egyet a Sablonok képernyőn, és jelöld ki alapértelmezettnek.`,
