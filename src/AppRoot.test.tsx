@@ -28,6 +28,27 @@ declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined
 }
 
+/**
+ * A jsdom nem ismeri az `EventSource`-t — enélkül az `AuthGate` most már
+ * bekötött `startSse()`-je ReferenceError-ral bukna minden hitelesített
+ * renderelésnél. A stub a `close()`-t és a példányokat követi, hogy a 38.
+ * rés (SSE senki nem hívja) ténylegesen le legyen ellenőrizve: indul
+ * belépéskor, zár kijelentkezéskor/lejáratkor.
+ */
+class FakeEventSource {
+  static peldanyok: FakeEventSource[] = []
+  closed = false
+  onopen: (() => void) | null = null
+  onmessage: ((ev: MessageEvent<string>) => void) | null = null
+  onerror: (() => void) | null = null
+  constructor(readonly url: string) {
+    FakeEventSource.peldanyok.push(this)
+  }
+  close(): void {
+    this.closed = true
+  }
+}
+
 function fakeMediaQueryList(query: string): MediaQueryList {
   return {
     matches: false,
@@ -100,6 +121,8 @@ describe('AppRoot — hiba-út', () => {
     )
     // A jsdom nem ad matchMedia-t; a next-themes és a sűrűség-modul is kéri.
     vi.stubGlobal('matchMedia', (q: string) => fakeMediaQueryList(q))
+    FakeEventSource.peldanyok = []
+    vi.stubGlobal('EventSource', FakeEventSource)
 
     // A 401-figyelő a stubolt fetch-et burkolja — pont úgy, ahogy a main.tsx-ben.
     leszerelFigyelo = installSessionWatch()
@@ -184,6 +207,12 @@ describe('AppRoot — hiba-út', () => {
 
     expect(await megjelenik(() => !!document.querySelector('[data-testid="tartalom"]'))).toBe(true)
 
+    // 38. rés: a `startSse()`-t az `AuthGate` hívja, hitelesítés UTÁN — pontosan
+    // egy `EventSource` nyílik, nem az auth-előtti állapotban.
+    expect(FakeEventSource.peldanyok, 'Az SSE nem indult el a hitelesítés után.').toHaveLength(1)
+    expect(FakeEventSource.peldanyok[0]?.url).toContain('/api/v1/events')
+    expect(FakeEventSource.peldanyok[0]?.closed).toBe(false)
+
     // Egy tetszőleges API-hívás 401-et kap — nem az apiFetch-en át, hogy a
     // GLOBÁLIS figyelő legyen bizonyítva (ezen megy a TanStack Query is).
     await act(async () => {
@@ -195,6 +224,9 @@ describe('AppRoot — hiba-út', () => {
       'A 401 után nem a belépőképernyő látszik.',
     ).toBe(true)
     expect(document.querySelector('[data-testid="tartalom"]')).toBeNull()
+    // A munkamenet elvesztésekor az SSE-kapcsolat is zárnia kell — enélkül a
+    // böngésző egy halott session mellett is nyitva tartaná a folyamot.
+    expect(FakeEventSource.peldanyok[0]?.closed, 'Az SSE nem záródott a munkamenet lejártakor.').toBe(true)
   })
 
   it('belépés ELŐTT a 401 nem ad „lejárt munkamenet" toastot', async () => {

@@ -3,6 +3,7 @@ import { useTheme } from 'next-themes'
 import { useLocation } from 'react-router-dom'
 import { type Density, useDensity } from '@/lib/density'
 import { groupLabelForPath, titleForPath } from '@/lib/navigation'
+import { useSseStatus } from '@/lib/sse'
 
 interface TopBarProps {
   onOpenSearch?: () => void
@@ -36,6 +37,24 @@ function DensityToggle() {
       {chip('iroda', 'Iroda')}
       {chip('uzem', 'Üzem')}
     </div>
+  )
+}
+
+/**
+ * Az élő-frissítés (SSE) jelzője. Csak akkor renderel, ha NEM kapcsolódik —
+ * egészséges kapcsolatnál semmi nem takar. A `ConnectionBanner` a teljes
+ * szerver-kiesést jelzi (állandó sáv); ez itt a finomabb eset, amikor a REST
+ * hívások mennek, de az SSE-folyam szakad (pl. proxy csak azt blokkolja).
+ */
+function SseJelzo() {
+  const status = useSseStatus()
+  if (status === 'connected') return null
+
+  return (
+    <span role="status" aria-live="polite" className="flex items-center gap-[6px] text-[12px] text-warn">
+      <span className="h-[6px] w-[6px] flex-none rounded-full bg-warn" aria-hidden="true" />
+      Élő frissítés szünetel — újracsatlakozás…
+    </span>
   )
 }
 
@@ -90,6 +109,7 @@ export function TopBar({ onOpenSearch }: TopBarProps) {
         </button>
       )}
 
+      <SseJelzo />
       <DensityToggle />
       <ThemeToggle />
     </header>

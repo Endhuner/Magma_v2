@@ -7,12 +7,22 @@
  * A `<Toaster />` az `AppRoot`-ban a kapun KÍVÜL van, ezért a belépés hibái is
  * látszanak — ez a v3.5.1 egyik néma pontja volt.
  */
-import type { ReactElement, ReactNode } from 'react'
+import { useEffect, type ReactElement, type ReactNode } from 'react'
 import { PinLoginScreen } from '@/components/PinLoginScreen'
 import { useAuth } from '@/lib/auth'
+import { startSse } from '@/lib/sse'
 
 export function AuthGate({ children }: { children: ReactNode }): ReactElement {
   const { status } = useAuth()
+
+  // A 38. rés: az SSE csak hitelesítés UTÁN indulhat — a `/api/v1/events`
+  // `requireAuth` mögött van, session nélkül csak hibázna. A `startSse()`
+  // számlálós/idempotens (l. `sse.ts`), a visszaadott függvény zár
+  // kijelentkezéskor vagy leváláskor.
+  useEffect(() => {
+    if (status !== 'auth' && status !== 'bypass') return
+    return startSse()
+  }, [status])
 
   if (status === 'loading') {
     return (
