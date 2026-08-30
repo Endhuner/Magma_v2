@@ -5,7 +5,7 @@
  * dokumentumnak már van száma, csak a PDF nem készült el.
  */
 import { getSqlite } from '../db/connection.js'
-import { NotFoundError } from './errors.js'
+import { NotFoundError, withBusyRetry } from './errors.js'
 import { allocateSequence, type DocumentSequenceKind } from './sequenceService.js'
 import { recordAudit, diffChanges, type AuditActor } from './auditService.js'
 import { broadcast } from './sseBroadcaster.js'
@@ -42,7 +42,10 @@ export function ensureSequenceStamped(
     stampedNow = true
     return allocated
   })
-  const seq = stamp.immediate()
+  // Házirend (errors.ts): a mutáló adatréteg MINDEN ága busy-retry mögött fut.
+  // Újrapróbáláskor tiszta: rollback után a sequence_number üres marad, a
+  // következő kör újra-allokál; a stampedNow értékadás-idempotens.
+  const seq = withBusyRetry(() => stamp.immediate())
   // SZABÁLY (44. döntés): esemény csak sikeres commit UTÁN, és csak ha írtunk.
   if (stampedNow) broadcast('delivery-notes', 'update', noteId)
   return seq

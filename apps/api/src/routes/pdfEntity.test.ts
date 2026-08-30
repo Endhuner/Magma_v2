@@ -12,13 +12,15 @@ import { buildTestApp } from '../test/helpers.js'
 import { getSqlite } from '../db/connection.js'
 
 // A pdf.test.ts puppeteer-core mockja — a renderPdf így valódi Chromium
-// nélkül ad vissza Buffer-t ('%PDF' fejléc; a tartalom itt mindegy).
+// nélkül ad vissza Buffer-t ('%PDF' fejléc). A setContent argumentumát
+// elfogjuk: így az override-ok tényleges renderelése is állítható.
+const captured = vi.hoisted(() => ({ html: '' }))
 vi.mock('puppeteer-core', () => ({
   default: {
     launch: async () => ({
       newPage: async () => ({
         emulateMediaType: async () => {},
-        setContent: async () => {},
+        setContent: async (html: string) => { captured.html = html },
         pdf: async () => new Uint8Array([0x25, 0x50, 0x44, 0x46]),
       }),
       close: async () => {},
@@ -80,6 +82,48 @@ describe('POST /generate-pdf { kind, entityId }', () => {
     expect(second.sequenceNumber).toBe(first.sequenceNumber)
     const after = getSqlite().prepare(`SELECT next FROM document_sequences WHERE kind = 'delivery'`).get() as { next: number }
     expect(after.next).toBe(counter.next)
+  })
+
+  it('cmr: CMR-prefixű pecsét, az overrides bekerül a renderelt HTML-be', async () => {
+    const { noteId } = seedPrintable()
+    const s = getSqlite()
+    // cmr sablon + default kötés + cmr jegy ugyanarra a rendelésre
+    const orderIds = (s.prepare('SELECT order_ids AS o FROM delivery_notes WHERE id = ?').get(noteId) as { o: string }).o
+    const tCmr = randomUUID()
+    s.prepare(`INSERT INTO document_templates (id, kind, name, body) VALUES (?, 'cmr', 'CMR', '<p>{{sequenceNumber}} {{carrierName}}</p>')`)
+      .run(tCmr)
+    s.prepare(`INSERT INTO template_bindings (id, kind, scope, scope_id, template_id) VALUES (?, 'cmr', 'default', NULL, ?)`)
+      .run(randomUUID(), tCmr)
+    const cmrNoteId = randomUUID()
+    s.prepare(`INSERT INTO delivery_notes (id, type, order_ids, issue_date) VALUES (?, 'cmr', ?, '2026-08-29')`)
+      .run(cmrNoteId, orderIds)
+
+    const res = await app.inject({
+      method: 'POST', url: '/api/v1/generate-pdf',
+      payload: { kind: 'cmr', entityId: cmrNoteId, overrides: { carrierName: 'Trans Kft.' } },
+    })
+    expect(res.statusCode).toBe(200)
+    expect((res.json() as { sequenceNumber: string }).sequenceNumber).toMatch(/^CMR\d{4,}$/)
+    expect(captured.html).toContain('Trans Kft.')
+  })
+
+  it('címke-út: az override a címke-cellákba is bekerül (pallet-label)', async () => {
+    const { noteId } = seedPrintable()
+    const s = getSqlite()
+    const tPallet = randomUUID()
+    s.prepare(`INSERT INTO document_templates (id, kind, name, body) VALUES (?, 'pallet-label', 'Raklap', '<div>{{customerCity}}</div>')`)
+      .run(tPallet)
+    s.prepare(`INSERT INTO template_bindings (id, kind, scope, scope_id, template_id) VALUES (?, 'pallet-label', 'default', NULL, ?)`)
+      .run(randomUUID(), tPallet)
+    const orderId = (JSON.parse((s.prepare('SELECT order_ids AS o FROM delivery_notes WHERE id = ?').get(noteId) as { o: string }).o) as string[])[0]
+
+    const res = await app.inject({
+      method: 'POST', url: '/api/v1/generate-pdf',
+      payload: { kind: 'pallet-label', entityId: orderId, overrides: { customerCity: 'Győr' } },
+    })
+    expect(res.statusCode).toBe(200)
+    expect((res.json() as { sequenceNumber: string | null }).sequenceNumber).toBeNull()
+    expect(captured.html).toContain('Győr') // a label.fields-ből renderel, nem a data.fields-ből
   })
 
   it('ismeretlen overrides-kulcs → 400', async () => {

@@ -105,6 +105,9 @@ export async function pdfRoutes(app: FastifyInstance): Promise<void> {
           })
         }
         Object.assign(job.data.fields, body.overrides)
+        // A címke-út a label.fields-ből renderel (renderTemplateHtml), nem a
+        // data.fields-ből — az override-nak cellánként is be kell kerülnie.
+        for (const label of job.labels ?? []) Object.assign(label.fields, body.overrides)
       }
       if (job.sequenceEntityId !== null) {
         // 50. döntés: foglalás+pecsét EGY tranzakcióban, a render ELŐTT.

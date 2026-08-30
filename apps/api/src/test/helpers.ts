@@ -8,9 +8,10 @@
  * A `config` singleton Vitest alatt `null` (ld. `config.ts` záró megjegyzése:
  * a modul-szintű inicializálás VITEST alatt kimarad, hogy a tesztfutás ne
  * érintse a valódi repo `data/` mappáját). Amit ez a teszt-út ténylegesen
- * használ a configból — `authGuards.ts` (`devAuthBypass`) és
- * `auditService.ts` (`defaultAuditUser`) —, azt itt mockoljuk; minden más
- * hívó (authPlugin, lockout, staticSpa, bootstrap) ezen az úton nem fut le.
+ * használ a configból — `authGuards.ts` (`devAuthBypass`), `auditService.ts`
+ * (`defaultAuditUser`), valamint a pdf-út (`pdfEngine`, `pdfChromiumPath`,
+ * `pdfArchiveDir`, `degraded`) —, azt itt mockoljuk; minden más hívó
+ * (authPlugin, lockout, staticSpa, bootstrap) ezen az úton nem fut le.
  */
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
