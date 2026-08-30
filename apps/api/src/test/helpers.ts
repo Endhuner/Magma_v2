@@ -27,6 +27,12 @@ vi.mock('../config.js', () => ({
     // elérhetők legyenek JWT nélkül.
     devAuthBypass: true,
     defaultAuditUser: 'rendszer',
+    // A pdf-route-hoz (pdfEntity.test.ts): a motor „elérhető", de a
+    // puppeteer-core-t az érintett tesztfájl mockolja — valódi Chromium nem fut.
+    pdfEngine: 'chromium',
+    pdfChromiumPath: '/hamis/chromium',
+    pdfArchiveDir: null,
+    degraded: {},
   },
 }))
 
@@ -41,6 +47,7 @@ const { ordersRoutes } = await import('../routes/orders.js')
 const { templatesRoutes } = await import('../routes/templates.js')
 const { auditLogRoutes } = await import('../routes/auditLog.js')
 const { trashRoutes } = await import('../routes/trash.js')
+const { pdfRoutes } = await import('../routes/pdf.js')
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 /** A valódi migrációs mappa — nem `config.migrationsDir` (ld. a fejléc-megjegyzést). */
@@ -84,6 +91,7 @@ export async function buildTestApp(): Promise<FastifyInstance> {
       await api.register(templatesRoutes)
       await api.register(auditLogRoutes)
       await api.register(trashRoutes)
+      await api.register(pdfRoutes)
     },
     { prefix: '/api/v1' },
   )

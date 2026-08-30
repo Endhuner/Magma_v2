@@ -1,7 +1,7 @@
 /**
  * PDF-generálás.
  *
- *   POST /api/v1/generate-pdf   → { filename, sizeBytes, pdfBase64, warnings }
+ *   POST /api/v1/generate-pdf   → { filename, sizeBytes, pdfBase64, warnings, sequenceNumber }
  *
  * Miért JSON és nem nyers bináris? Mert az archiválás hibája NEM fatális a
  * válaszra nézve, de nem is maradhat néma: a spec a válasz `warnings` MEZŐJÉT
@@ -11,34 +11,57 @@
  *
  * A modult `{ prefix: '/api/v1' }` alatt kell regisztrálni.
  *
- * MEGJEGYZÉS a bemenet alakjáról (00-dontesek.md 43. döntés — a task-07.md
- * tévesen 44-ként hivatkozza, a szám-kulcs szerint a CÍMRE kellett keresni):
- * a döntés végállapota a `{ kind, entityId }` bemenet, szerveroldali
- * sablon-kitöltéssel (`template_bindings`: customer > product > default) és
- * az `allocateSequence` UGYANABBAN a tranzakcióban. Ez a feladat viszont a
- * feladatfájlban SZÓ SZERINT megadott, `{ html, filename }`-t váró bukó
- * tesztet valósítja meg (a `requireAuth`-guardot mockoló teszt más guardot
- * — pl. `requireRole('admin')` — sem engedne meg törés nélkül). A döntés
- * szövege ezt kifejezetten megengedi: "A jelenlegi `{ html }` alak
- * legfeljebb átmeneti állapotként tartható meg". A `{ kind, entityId }`-re
- * váltás — entitás-betöltő, sablon-feloldás, sablon-nyelvtan — a
- * `document_templates`/`template_bindings` felhasználói oldalát adja, ami
- * ezen a feladaton messze túlmutató, önálló tervezést igénylő munka: NEM
- * ebben a lépésben készül el, hanem külön feladatként jelölendő.
+ * A BEMENET KÉT ALAKJA (00-dontesek.md 43. döntés végállapota):
+ *
+ *   { kind, entityId, language?, overrides? } — a NORMÁL út: szerveroldali
+ *     sablon-feloldás (customer > product > default) és kitöltés, delivery/cmr
+ *     esetén sorszám-pecsételéssel (50. döntés: a szám az entitásé — foglalás
+ *     és pecsét EGY tranzakcióban, a render előtt; újranyomtatás nem foglal).
+ *     Bármely bejelentkezett felhasználó hívhatja.
+ *
+ *   { html, filename } — TARTÓS hibakereső-út, CSAK admin: normál folyamatbeli
+ *     fogyasztója nincs (a szerkesztő előnézete kliens-oldali `fillTemplate`,
+ *     nem szerverhívás), de sablon-hibakereséshez megmarad. Nem admin hívóra a
+ *     handler dob 403-at — a preHandler már csak a munkamenetet követeli meg.
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
+import { documentTemplateInsertSchema, TEMPLATE_CATALOG } from '@produktivpro/contracts'
 import { config } from '../config.js'
-import { requireRole } from '../lib/authGuards.js'
+import { auditActorFrom } from '../lib/auditService.js'
+import { requireAuth } from '../lib/authGuards.js'
+import { ForbiddenError, ValidationError } from '../lib/errors.js'
 import { renderPdf } from '../lib/pdfEngine.js'
+import { ensureSequenceStamped } from '../lib/sequenceStamp.js'
+import { loadTemplateJob, renderTemplateHtml } from '../lib/templateRender.js'
 
-/** A törzs sémája. A Zod-hibát a központi errorHandler alakítja borítékká. */
-const generatePdfBody = z.object({
+/** A törzs sémái. A Zod-hibát a központi errorHandler alakítja borítékká. */
+const htmlBody = z.object({
   html: z.string().min(1).max(5_000_000),
   filename: z.string().min(1).max(200),
 })
+const entityBody = z.object({
+  kind: documentTemplateInsertSchema.shape.kind,
+  entityId: z.string().min(1).max(64),
+  language: z.string().min(2).max(5).optional(),
+  /**
+   * Kézzel megadott mezők (pl. a CMR fuvarozó-adatai a nyomtatási dialógusból
+   * — a v3-ban is kézzel töltötték). CSAK a fajta katalógus-mezői engedettek.
+   */
+  overrides: z.record(z.string(), z.string()).optional(),
+})
+
+/**
+ * A két alak közül a `kind` kulcs jelenléte választ. NEM `z.union`, mert a
+ * union hibája `_` kulcsú `fields`-et adna — a mezőnkénti hibaüzenet (pl.
+ * hiányzó `html` → `fields.html`) csak a kiválasztott ág parse-ából jön ki.
+ */
+function parseBody(raw: unknown): z.infer<typeof entityBody> | z.infer<typeof htmlBody> {
+  if (typeof raw === 'object' && raw !== null && 'kind' in raw) return entityBody.parse(raw)
+  return htmlBody.parse(raw)
+}
 
 /**
  * Biztonságos fájlnév: `path.basename` (a `../` és az abszolút út leválik),
@@ -53,12 +76,50 @@ export function safePdfFilename(raw: string): string {
 }
 
 export async function pdfRoutes(app: FastifyInstance): Promise<void> {
-  // 43. döntés: az átmeneti `{ html }` bemenet CSAK admin-jog mögött
-  // tartható meg — egy bejelentkezett felhasználó egyébként tetszőleges
-  // HTML-t küldhetne a Chromiumba.
-  app.post('/generate-pdf', { preHandler: requireRole('admin') }, async (req) => {
-    const { html, filename } = generatePdfBody.parse(req.body)
-    const pdfName = safePdfFilename(filename)
+  app.post('/generate-pdf', { preHandler: requireAuth }, async (req) => {
+    const body = parseBody(req.body)
+
+    let html: string
+    let pdfName: string
+    /** Címke-fajtáknál és `{ html }`-módban null (50. döntés). */
+    let sequenceNumber: string | null = null
+
+    if ('html' in body) {
+      // 43. döntés: a nyers HTML-út CSAK admin — bárki más tetszőleges
+      // HTML-t küldhetne a Chromiumba.
+      if (req.user?.role !== 'admin') {
+        throw new ForbiddenError('A nyers HTML-ből generálás admin-jogot igényel.')
+      }
+      html = body.html
+      pdfName = safePdfFilename(body.filename)
+    } else {
+      const job = loadTemplateJob(body.kind, body.entityId)
+      if (body.overrides !== undefined) {
+        // Csak katalógus-mező írható felül — minden más 400.
+        const cat = TEMPLATE_CATALOG[body.kind]
+        const known = new Set([...cat.fields, ...cat.itemFields].map((field) => field.name))
+        const rossz = Object.keys(body.overrides).filter((key) => !known.has(key))
+        if (rossz.length > 0) {
+          throw new ValidationError('Ismeretlen felülíró mező.', {
+            fields: Object.fromEntries(rossz.map((key) => [key, 'Nem katalógus-mező'])),
+          })
+        }
+        Object.assign(job.data.fields, body.overrides)
+      }
+      if (job.sequenceEntityId !== null) {
+        // 50. döntés: foglalás+pecsét EGY tranzakcióban, a render ELŐTT.
+        sequenceNumber = ensureSequenceStamped(
+          job.sequenceEntityId,
+          body.kind === 'cmr' ? 'cmr' : 'delivery',
+          auditActorFrom(req),
+        )
+        // Az override sosem nyerhet a pecsét ellen: a pecsét ír utoljára.
+        job.data.fields.sequenceNumber = sequenceNumber
+        job.data.fields.referenceNumber = sequenceNumber
+      }
+      html = renderTemplateHtml(job, body.language ?? job.language)
+      pdfName = safePdfFilename(sequenceNumber ?? `${body.kind}-${body.entityId}`)
+    }
 
     // Dobás-alapú: 'off' módban a `renderPdf` 503-at dob a telepítő paranccsal,
     // a renderelési hiba szintén tipizált — nincs saját try/catch, nincs 500.
@@ -87,6 +148,7 @@ export async function pdfRoutes(app: FastifyInstance): Promise<void> {
       sizeBytes: pdf.length,
       pdfBase64: pdf.toString('base64'),
       warnings,
+      sequenceNumber,
     }
   })
 }
