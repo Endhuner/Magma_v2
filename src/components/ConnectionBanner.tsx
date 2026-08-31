@@ -15,6 +15,7 @@
  * offline sora React-fán kívülről is meg tudja kérdezni (`getKapcsolat()`).
  */
 import { useEffect, useSyncExternalStore } from 'react'
+import { createPortal } from 'react-dom'
 import { apiFetch } from '@/lib/apiFetch'
 import { IS_DEV } from '@/lib/config'
 
@@ -125,15 +126,31 @@ export function ConnectionBanner() {
         </div>
       )}
 
-      {IS_DEV && (
-        <button
-          type="button"
-          onClick={() => setSzimulaltOffline(!szimulaltOffline)}
-          className="fixed right-3 bottom-3 z-[60] rounded-[8px] border border-border bg-surface px-3 py-1 text-[12px] text-fg-2 shadow-[var(--shadow)] hover:text-fg"
-        >
-          {szimulaltOffline ? 'Offline szimuláció: BE' : 'Offline szimuláció: ki'}
-        </button>
-      )}
+      {/*
+        A dev-kapcsoló PORTÁLLAL megy a `body`-ra, és a z-indexe a panel-háttér
+        (z-40) ALATT van. Mind a kettő szándékos, és mind a kettő kell:
+
+        A gomb az `AppRoot` rendszer-sáv burkolójában él, ami `fixed … z-50` —
+        az pedig SAJÁT rétegződési környezetet nyit. Amíg a gomb ott van, a
+        BELSŐ z-indexe csak azon a környezeten belül számít: a z-[60]-as gomb
+        így az `OldalsavPanel` (z-50) alsó gombsora FÖLÉ került, és minden
+        képernyőméretnél elfogta a Mentés/Törlés kattintást — a puszta
+        z-index-csökkentés ezért NEM elég, méréssel is így jött ki. A portál
+        kiviszi a gyökér rétegződési környezetébe, ahol a z-30 már tényleg a
+        panel alá teszi: a modális felület birtokolja a képernyőt, a
+        dev-kapcsoló nem.
+      */}
+      {IS_DEV &&
+        createPortal(
+          <button
+            type="button"
+            onClick={() => setSzimulaltOffline(!szimulaltOffline)}
+            className="fixed right-3 bottom-3 z-30 rounded-[8px] border border-border bg-surface px-3 py-1 text-[12px] text-fg-2 shadow-[var(--shadow)] hover:text-fg"
+          >
+            {szimulaltOffline ? 'Offline szimuláció: BE' : 'Offline szimuláció: ki'}
+          </button>,
+          document.body,
+        )}
     </>
   )
 }

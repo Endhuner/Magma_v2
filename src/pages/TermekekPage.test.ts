@@ -3,7 +3,8 @@
  * (`TermekekPage.tsx` fejléc-ítélete) — a hálózat nélkül tesztelhető rész.
  */
 import { describe, expect, it } from 'vitest'
-import { szamMezobe, szamMezobol, vevoSzerintSzurve } from './TermekekPage'
+import { szamMezobe, szamMezobol } from '@/lib/szamMezo'
+import { vevoSzerintSzurve } from './TermekekPage'
 
 describe('vevoSzerintSzurve', () => {
   const sorok = [

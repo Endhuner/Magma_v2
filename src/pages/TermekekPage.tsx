@@ -47,6 +47,7 @@ import { OldalsavPanel } from '@/components/OldalsavPanel'
 import { TablaAllapotSor } from '@/components/TablaAllapotSor'
 import { BTN, BTN2, FLD, TD, TH } from '@/components/tabla'
 import { useCreate, useList, useRemove, useUpdate, type Versioned } from '@/lib/queries'
+import { szamMezobe, szamMezobol } from '@/lib/szamMezo'
 
 // ---------------------------------------------------------------------------
 // Szerver-alak
@@ -93,21 +94,6 @@ export function vevoSzerintSzurve<T extends { customerId: string }>(
   vevoId: string,
 ): T[] {
   return vevoId === '' ? items : items.filter((sor) => sor.customerId === vevoId)
-}
-
-// ---------------------------------------------------------------------------
-// Szám-mezők: üres ≠ nulla (ld. fejléc-ítélet)
-// ---------------------------------------------------------------------------
-
-/** `null`/`undefined` → üres mező (NEM `'0'`). */
-export function szamMezobe(ertek: number | null | undefined): string {
-  return ertek === null || ertek === undefined ? '' : String(ertek)
-}
-
-/** Üres/csak-szóköz mező → `null` (NEM `0`). */
-export function szamMezobol(szoveg: string): number | null {
-  const trimmed = szoveg.trim()
-  return trimmed === '' ? null : Number(trimmed)
 }
 
 // ---------------------------------------------------------------------------

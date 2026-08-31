@@ -1,0 +1,225 @@
+/**
+ * A Rendelések képernyő tiszta segédrétege — minden, ami hálózat és React
+ * nélkül tesztelhető (7. terv 4. feladat, 1. lépés).
+ *
+ * Három dolgot tart egy helyen:
+ *
+ *  1. **Az állapot-készlet és a sorrendje** (53. döntés). A hat érték a
+ *     `schema.ts` `ORDER_STATUSES`-éből származik, de ITT MÁSOLAT: a generált
+ *     `@produktivpro/contracts` a tábla-sémákat adja, az értékkészlet-
+ *     konstansokat nem (a `packages/contracts/src/generated/schema.ts`-ben
+ *     egyetlen státusz-literál sincs), a `apps/api/src/db/schema.ts`-t pedig a
+ *     kliens nem importálhatja (better-sqlite3-at húzna a bundlebe). Ugyanaz a
+ *     megoldás, amit a `ValtozasnaploPage` alkalmaz. A DB-oldali `check` és a
+ *     szerver Zod-sémája a valódi őr — ez a lista csak a felület sorrendje.
+ *
+ *  2. **A lista-nézet megjegyzése eszközönként** (52. döntés). localStorage, a
+ *     `density.ts` try/catch-idiómájával: privát módban vagy letiltott tárhely
+ *     mellett az olvasás az alapnézetet adja, az írás némán elmarad — az oldal
+ *     ettől MŰKÖDIK, csak nem emlékszik.
+ *
+ *  3. **Dátum-nyelvjárás.** A valós adatban a rendelés-dátumok két alakban
+ *     állnak (`2026-05-26` és `2026/07/03`); a 0004 migráció egységesíti őket,
+ *     de az olvasó oldal maradjon elnézőbb a szabálynál — egy régi mentésből
+ *     visszaállított sor ne ürítse ki a dátum-mezőt.
+ */
+
+/* ------------------------------------------------------------------ *
+ * Állapotok (53. döntés)
+ * ------------------------------------------------------------------ */
+
+/** A hat rendelés-állapot MUNKAFOLYAMAT szerinti sorrendben. */
+export const RENDELES_ALLAPOTOK = [
+  'Felvéve',
+  'Gyártásban',
+  'Kész',
+  'Kiszállítva',
+  'Számlázva',
+  'Szünetel',
+] as const
+
+export type RendelesAllapot = (typeof RENDELES_ALLAPOTOK)[number]
+
+/** Lezárt (végállapotú) rendelés — a 32-ből 22 ilyen, ezért nem alapnézet. */
+export const VEG_ALLAPOTOK: readonly RendelesAllapot[] = ['Kiszállítva', 'Számlázva']
+
+/** Az alapnézet állapotai: minden, ami még dolgozik (52. döntés). */
+export const AKTIV_ALLAPOTOK: readonly RendelesAllapot[] = RENDELES_ALLAPOTOK.filter(
+  (allapot) => !VEG_ALLAPOTOK.includes(allapot),
+)
+
+function ismertAllapot(ertek: unknown): ertek is RendelesAllapot {
+  return typeof ertek === 'string' && (RENDELES_ALLAPOTOK as readonly string[]).includes(ertek)
+}
+
+/**
+ * A kiválasztott állapotok kanonikus sorrendben, ismétlés és ismeretlen érték
+ * nélkül.
+ *
+ * Nem kozmetika: ebből lesz a `?status=a,b,c` és vele a TanStack Query
+ * kulcsa. Enélkül ugyanaz a szűrés két külön gyorsítótár-bejegyzést kapna
+ * attól függően, milyen sorrendben kattintott a felhasználó.
+ */
+export function allapotokRendezve(valasztott: readonly unknown[]): RendelesAllapot[] {
+  const halmaz = new Set(valasztott.filter(ismertAllapot))
+  return RENDELES_ALLAPOTOK.filter((allapot) => halmaz.has(allapot))
+}
+
+/* ------------------------------------------------------------------ *
+ * Dátum
+ * ------------------------------------------------------------------ */
+
+/**
+ * Rendelés-dátum → `YYYY-MM-DD` (az `<input type="date">` egyetlen elfogadott
+ * alakja). A `2026/07/03` nyelvjárást is átveszi; ami nem tíz karakteres
+ * dátum, arra üres — a mező inkább legyen üres, mint hibás.
+ */
+export function isoDatum(nyers: string | null | undefined): string {
+  if (!nyers) return ''
+  const iso = nyers.slice(0, 10).replaceAll('/', '-')
+  return /^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso : ''
+}
+
+/**
+ * Rendelés-dátum → `2026. 07. 03.` (magyar, listába). Üres vagy értelmezhetetlen
+ * érték → `—`.
+ *
+ * ponytail: szándékosan sztring-művelet, nem `Intl` + `new Date` — a dátum-only
+ * érték `Date`-en át UTC-éjfél lesz, és negatív időzóna-eltolásnál egy nappal
+ * visszacsúszna. Itt nincs időpont, tehát nincs is mit zónázni.
+ */
+export function datumMegjelenit(nyers: string | null | undefined): string {
+  const iso = isoDatum(nyers)
+  return iso === '' ? '—' : `${iso.slice(0, 4)}. ${iso.slice(5, 7)}. ${iso.slice(8, 10)}.`
+}
+
+/* ------------------------------------------------------------------ *
+ * Hátralék
+ * ------------------------------------------------------------------ */
+
+/**
+ * Hátralék = rendelt − szállított, sosem negatív (a túlszállítás nem tartozás).
+ *
+ * ponytail: a „szállított" mai forrása a szállítólevél MEGLÉTE, nem a
+ * jegyenkénti mennyiség. A `delivery_notes.shipped_quantities` a valós adatban
+ * mind a 30 soron NULL, a `delivery-notes` resource pedig még nincs
+ * felregisztrálva (`apps/api/src/routes/` — nincs `deliveryNotes.ts`), tehát a
+ * részszállítás ma nem lekérdezhető. Ez pontosan a `templateRender.ts`
+ * dokumentált tartaléka (`sq.qtyPc ?? order.amountPc`). Ha megjön a
+ * `shippedForOrder`, a HÍVÁS cserélődik, ez a függvény marad.
+ */
+export function hatralek(rendelt: number, szallitott: number): number {
+  return Math.max(0, rendelt - szallitott)
+}
+
+/* ------------------------------------------------------------------ *
+ * Termék-felirat
+ * ------------------------------------------------------------------ */
+
+/**
+ * A termék-választó felirata.
+ *
+ * A 102 valós termékből 14-nek ÜRES a `productName`-je — sima
+ * `{t.productName}`-mel ezek üres, megkülönböztethetetlen sorokként jelennének
+ * meg a legördülőben. A rajzszám, majd a cikkszám a tartalék; ha egyik sincs,
+ * legalább azonosítható maradjon.
+ *
+ * FONTOS: ez CSAK a felirat. A mentéskor a `productName` pillanatkép a termék
+ * NYERS nevét kapja (üreset is), nem ezt a feliratot.
+ */
+export function termekCimke(termek: {
+  productName?: string
+  drawingNumber?: string
+  articleNumber?: string
+}): string {
+  const jelolt = [termek.productName, termek.drawingNumber, termek.articleNumber]
+    .map((ertek) => (ertek ?? '').trim())
+    .find((ertek) => ertek !== '')
+  return jelolt ?? '(névtelen termék)'
+}
+
+/* ------------------------------------------------------------------ *
+ * A lista-nézet megjegyzése (52. döntés)
+ * ------------------------------------------------------------------ */
+
+const NEZET_KULCS = 'pp-rendelesek-nezet'
+
+/** A szerver `sortable` listájából az, amire a felületen fejléc mutat. */
+export const RENDEZHETO = ['orderNumber', 'orderDate', 'requiredDate', 'status'] as const
+
+export interface RendelesNezet {
+  /** Szabad szöveg (`?q=`). */
+  q: string
+  /** Kiválasztott állapotok. ÜRES = nincs állapot-szűrés (minden látszik). */
+  allapotok: RendelesAllapot[]
+  /** Vevő-azonosító, `''` = minden vevő. */
+  vevoId: string
+  /** Határidő-tartomány (`?from=`/`?to=`), `YYYY-MM-DD` vagy `''`. */
+  from: string
+  to: string
+  /** `mezo` vagy `-mezo`, a `RENDEZHETO` készletből. */
+  sort: string
+}
+
+/** Amit az ELSŐ nyitás mutat: a még dolgozó rendelések, határidő szerint. */
+export const ALAP_NEZET: RendelesNezet = {
+  q: '',
+  allapotok: [...AKTIV_ALLAPOTOK],
+  vevoId: '',
+  from: '',
+  to: '',
+  sort: 'requiredDate',
+}
+
+function szoveg(ertek: unknown): string {
+  return typeof ertek === 'string' ? ertek : ''
+}
+
+function ervenyesSort(ertek: unknown): string {
+  const nyers = szoveg(ertek)
+  const mezo = nyers.startsWith('-') ? nyers.slice(1) : nyers
+  return (RENDEZHETO as readonly string[]).includes(mezo) ? nyers : ALAP_NEZET.sort
+}
+
+/**
+ * A mentett nézet, vagy az alapnézet.
+ *
+ * Mezőnként ellenőrzünk: egy régi verzióból ott maradt, félig ismerős objektum
+ * (vagy egy kézzel elrontott localStorage-bejegyzés) NEM ejtheti szét az
+ * oldalt — a hibás mező az alapértékére esik vissza.
+ */
+export function nezetOlvas(): RendelesNezet {
+  let nyers: unknown
+  try {
+    const tarolt = localStorage.getItem(NEZET_KULCS)
+    if (tarolt === null) return ALAP_NEZET
+    nyers = JSON.parse(tarolt)
+  } catch {
+    // Privát mód, letiltott tárhely vagy sérült JSON — az alapnézet a helyes
+    // válasz mind a háromra.
+    return ALAP_NEZET
+  }
+  if (nyers === null || typeof nyers !== 'object') return ALAP_NEZET
+  const mentett = nyers as Record<string, unknown>
+  return {
+    q: szoveg(mentett.q),
+    // Az ÜRES tömb érvényes mentett állapot („minden állapot"), ezért csak a
+    // nem-tömb esik vissza az alapértékre.
+    allapotok: Array.isArray(mentett.allapotok)
+      ? allapotokRendezve(mentett.allapotok)
+      : [...AKTIV_ALLAPOTOK],
+    vevoId: szoveg(mentett.vevoId),
+    from: isoDatum(szoveg(mentett.from)),
+    to: isoDatum(szoveg(mentett.to)),
+    sort: ervenyesSort(mentett.sort),
+  }
+}
+
+/** A nézet mentése. Privát módban némán elmarad — a nézet a munkamenetre él. */
+export function nezetIr(nezet: RendelesNezet): void {
+  try {
+    localStorage.setItem(NEZET_KULCS, JSON.stringify(nezet))
+  } catch {
+    // Nem tudjuk elmenteni; a felület ettől még pontosan úgy működik.
+  }
+}
