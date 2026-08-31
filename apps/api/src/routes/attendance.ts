@@ -485,21 +485,29 @@ function resolveSheetEmployeeId(
  *
  * A nyitott sáv jobb vége „végtelen" — a szentinel bármely valós időbélyegnél
  * későbbi, így a szöveges összehasonlítás is helyes sorrendet ad.
- * ponytail: az azonos `work_date`-re szűkítünk, ahogy a napi összegzés is
- * (a dolgozónkénti EGY nyitott sávot ezen felül a részleges unique index őrzi).
+ *
+ * SZÁNDÉKOSAN NINCS `work_date`-szűrő: az éjszakai műszak sávja a KEZDŐ nap
+ * dátumát viseli (ld. `spillsToNextDay`), ezért a naptári napra szűkítő őr a
+ * 23:00→07:00 sáv hajnali óráit másnapi sávnak engedte volna át — duplán
+ * számolt, éjszakai pótlékkal szorzott bér. Az őr VALÓS IDŐBEN metsz, nem
+ * naptári napban; a lezárt sávok alatt nincs más háló (a részleges unique
+ * index csak a NYITOTT sávot fogja).
+ *
+ * ponytail: dolgozónként teljes előzmény, dátumhatár nélkül — az
+ * `employee_id` index miatt ez pont-lekérdezés. Ha egy dolgozó sávjainak
+ * száma egyszer megfájdul, a felső korlát egy ±48 órás időablak a bemenő sáv
+ * körül (in_at/out_at összevetéssel) — de a `work_date` SOSEM lehet a határ.
  */
 const VEGTELEN = '9999-12-31T23:59:59.999Z'
 
 function assertNincsAtfedes(
   employeeId: string,
-  workDate: string,
   ujIn: string,
   ujOut: string | null,
   kivetelId: string | null,
 ): void {
   const feltetelek = [
     eq(attendancePunches.employeeId, employeeId),
-    eq(attendancePunches.workDate, workDate),
     lt(attendancePunches.inAt, ujOut ?? VEGTELEN),
     or(isNull(attendancePunches.outAt), gt(attendancePunches.outAt, ujIn)) as SQL,
   ]
@@ -598,7 +606,7 @@ export async function attendanceRoutes(app: FastifyInstance): Promise<void> {
       const workDate = body.workDate ?? (body.inAt ? isoDate(new Date(body.inAt)) : current.workDate)
 
       // Az átfedés-őr az ÍRÁS előtt, a saját sort kizárva.
-      assertNincsAtfedes(current.employeeId, workDate, inAt, outAt, current.id)
+      assertNincsAtfedes(current.employeeId, inAt, outAt, current.id)
 
       const patch = {
         inAt,
@@ -768,7 +776,7 @@ export async function attendanceRoutes(app: FastifyInstance): Promise<void> {
     const nowIso = new Date().toISOString()
 
     if (body.tipus === 'in') {
-      assertNincsAtfedes(body.employeeId, isoDate(new Date(atIso)), atIso, null, null)
+      assertNincsAtfedes(body.employeeId, atIso, null, null)
       const punch = {
         id: randomUUID(),
         employeeId: body.employeeId,

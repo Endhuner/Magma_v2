@@ -1001,4 +1001,80 @@ describe('átfedő sávok (I4 — a duplán számolt bér)', () => {
     }
     expect(row.source).toBe('kiosk-offline')
   })
+
+  // --- Éjszakai műszak: a naptári nap NEM határ (vizsgálati lelet) ---------
+  //
+  // Az éjszakai sáv `work_date`-je a KEZDŐ nap marad (ld. spillsToNextDay),
+  // ezért a naptári napra szűrő őr a másnap hajnalba nyúló sávot nem látta —
+  // és a lezárt sávok alatt nincs unique index háló sem.
+
+  /** 2026-08-03 23:00 → 2026-08-04 07:00, a kezdő nap dátumával. */
+  function ejszakaiSav(): void {
+    insertPunch({
+      id: 'ejszakai',
+      employeeId: OP_B.id,
+      workDate: '2026-08-03',
+      inAt: '2026-08-03T23:00:00.000Z',
+      outAt: '2026-08-04T07:00:00.000Z',
+    })
+  }
+
+  it('az éjszakai sáv hajnali óráiba offline érkezés sem fér be — 400', async () => {
+    ejszakaiSav()
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/attendance/offline-punch',
+      headers: asUser(ADMIN),
+      payload: { employeeId: OP_B.id, tipus: 'in', at: '2026-08-04T02:00:00.000Z' },
+    })
+    expect(res.statusCode).toBe(400)
+    expect((res.json() as { error: { message: string } }).error.message).toContain('átfedi')
+    expect(
+      sqlite.prepare('SELECT COUNT(*) AS n FROM attendance_punches WHERE employee_id = ?').get(OP_B.id),
+    ).toEqual({ n: 1 })
+  })
+
+  it('a PATCH sem tolhat másnapi sávot az éjszakai műszak alá — 400', async () => {
+    ejszakaiSav()
+    insertPunch({
+      id: 'masnapi',
+      employeeId: OP_B.id,
+      workDate: '2026-08-04',
+      inAt: '2026-08-04T10:00:00.000Z',
+      outAt: '2026-08-04T11:00:00.000Z',
+    })
+    const res = await app.inject({
+      method: 'PATCH',
+      url: '/api/v1/attendance/masnapi',
+      headers: asEditor(ADMIN, VERSION),
+      payload: { inAt: '2026-08-04T02:00:00.000Z', outAt: '2026-08-04T03:00:00.000Z' },
+    })
+    expect(res.statusCode).toBe(400)
+    const row = sqlite
+      .prepare('SELECT in_at FROM attendance_punches WHERE id = ?')
+      .get('masnapi') as { in_at: string }
+    expect(row.in_at).toBe('2026-08-04T10:00:00.000Z')
+  })
+
+  it('a VALÓDI másnapi sáv (08:00) az éjszakai után rendben van — 201', async () => {
+    ejszakaiSav()
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/attendance/offline-punch',
+      headers: asUser(ADMIN),
+      payload: { employeeId: OP_B.id, tipus: 'in', at: '2026-08-04T08:00:00.000Z' },
+    })
+    expect(res.statusCode).toBe(201)
+  })
+
+  it('az éjszakai sávhoz ÉRINTKEZŐ kezdet (07:00) is rendben van — 201', async () => {
+    ejszakaiSav()
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/attendance/offline-punch',
+      headers: asUser(ADMIN),
+      payload: { employeeId: OP_B.id, tipus: 'in', at: '2026-08-04T07:00:00.000Z' },
+    })
+    expect(res.statusCode).toBe(201)
+  })
 })
