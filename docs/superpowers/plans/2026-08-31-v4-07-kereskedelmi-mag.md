@@ -62,35 +62,40 @@ SQLite-ban a CHECK a tábla definíciójában él, tehát **tábla-újraépíté
 -- 0003_rendeles_allapotok — a 10 elemű, v3-ból örökölt állapot-készlet helyett
 -- a felhasználó által választott hat (53. döntés).
 --
--- SQLite-ban a CHECK a tábla definíciójában él: a készlet cseréjéhez a táblát
--- újra kell építeni. A sorrend kötött — előbb az ADAT képződik át, csak utána
--- kerül rá az új CHECK, különben a saját régi soraink buknának el rajta.
-PRAGMA foreign_keys=OFF;
---> statement-breakpoint
-UPDATE `orders` SET `status` = 'Számlázva'  WHERE `status` = 'Kiszállítva/Számlázva';
---> statement-breakpoint
-UPDATE `orders` SET `status` = 'Gyártásban' WHERE `status` = 'Folyamatban';
---> statement-breakpoint
-UPDATE `orders` SET `status` = 'Kész'       WHERE `status` IN ('Elkészült', 'Csomagolás alatt');
---> statement-breakpoint
-UPDATE `orders` SET `status` = 'Gyártásban' WHERE `status` IN ('Előkészítve', 'Javítás alatt', 'Részben szállítva');
---> statement-breakpoint
--- (a maradék: 'Felvéve', 'Szünetel', 'Kiszállítva' — mind az új készlet tagja)
-CREATE TABLE `orders_uj` ( /* … a 0001 teljes oszloplistája, VÁLTOZATLANUL … */
+-- MIÉRT a másoló SELECT-ben képzünk (és NEM külön UPDATE-ekkel előtte):
+-- SQLite-ban a CHECK a tábla definíciójában él. Egy `UPDATE … 'Gyártásban'`
+-- a RÉGI tábla CHECK-jébe ütközne (az nem ismeri az új nevet), egy képzetlen
+-- régi érték pedig az ÚJ tábláéba. Egyetlen pont van, ahol a sor legálisan
+-- léphet át a régi szabályból az újba: a másoló SELECT. (Mérve: az UPDATE-es
+-- változat `CHECK constraint failed: orders_status_check`-kel bukik.)
+CREATE TABLE `orders_uj` ( /* … a 0001 TELJES oszloplistája, bájtra … */
   CONSTRAINT `orders_status_check` CHECK(status IN ('Felvéve','Gyártásban','Kész','Kiszállítva','Számlázva','Szünetel'))
 );
 --> statement-breakpoint
-INSERT INTO `orders_uj` SELECT * FROM `orders`;
+INSERT INTO `orders_uj` (/* mind a 33 oszlop, névvel */) SELECT
+  /* … a többi oszlop változatlanul … */,
+  CASE `status`
+    WHEN 'Kiszállítva/Számlázva' THEN 'Számlázva'
+    WHEN 'Folyamatban'           THEN 'Gyártásban'
+    WHEN 'Elkészült'             THEN 'Kész'
+    WHEN 'Csomagolás alatt'      THEN 'Kész'
+    WHEN 'Előkészítve'           THEN 'Gyártásban'
+    WHEN 'Javítás alatt'         THEN 'Gyártásban'
+    WHEN 'Részben szállítva'     THEN 'Gyártásban'
+    ELSE `status`  /* Felvéve, Szünetel, Kiszállítva — mind az új készlet tagja */
+  END
+FROM `orders`;
 --> statement-breakpoint
 DROP TABLE `orders`;
 --> statement-breakpoint
 ALTER TABLE `orders_uj` RENAME TO `orders`;
 --> statement-breakpoint
-CREATE INDEX `orders_status_idx` ON `orders` (`status`);
---> statement-breakpoint
-/* … a 0001 összes további orders-indexe, VÁLTOZATLANUL … */
-PRAGMA foreign_keys=ON;
+/* … a 0001 MIND AZ ÖT orders-indexe, bájtra … */
 ```
+
+A `PRAGMA foreign_keys=OFF/ON` **nem kell**: a migrációk tranzakcióban futnak, ahol ez a pragma némán hatástalan (ld. `migrate.ts`), és egyetlen tábla sem hivatkozik idegen kulccsal az `orders`-re.
+
+**A 33 oszlop nevesített felsorolása új kockázat** — egy elcsúszott oszlop néma adatrontás. Ezért kötelező egy teszt, ami minden oszlopot megkülönböztethető értékkel tölt fel, és a teljes sort összeveti az átépítés előtti állapottal: csak a `status` változhat.
 
 **FIGYELEM:** az `orders_uj` oszloplistáját és a táblára mutató ÖSSZES indexet a `0001`-ből másold át bájtra — egy kifelejtett index néma teljesítmény-romlás, egy kifelejtett oszlop adatvesztés. A migráció után a `migrations.test.ts` séma↔SQL összevetése ezt ellenőrzi is.
 
