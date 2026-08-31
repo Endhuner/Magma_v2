@@ -8,17 +8,19 @@
  * `useUpdate`/`useRemove` hármassal (`@/lib/queries`) — ugyanaz a minta, mint
  * a `SablonokPage`/`FelhasznalokPage`.
  *
- * ÍTÉLET — `fullAddress` (séma-mező, a task-kontextus kérte a felmérését):
- * a mező a v3 szabadszöveges, denormalizált címe, amit a dokumentum-sablonok
- * `customerAddress` helyőrzője olvas KÖZVETLENÜL (`templateRender.ts`
- * `loadNoteJob`) — NEM a négy strukturált mező (utca/irsz/város/ország)
- * összefűzéséből számol. A valós adaton ellenőrizve TÉNYLEG eltér egy sima
- * összefűzéstől (más szórend, más nyelvű országnév, dupla szóköz — pl. Elba
- * Sa: „strada Paul Morand nr 135, Timisoara, Romania, 300538” vs. a
- * strukturált mezők „Timişoara / 300538 / … / Románia”). Tehát NEM derivált,
- * és a panel emiatt NEM szerkeszti (a feladat mezőlistája sem tartalmazza) —
- * de ez azt jelenti, hogy a nyomtatott dokumentum címe SEHOL nem javítható a
- * felületről. Külön döntés kérdése egy későbbi körben (a jelentésben jelezve).
+ * ÍTÉLET — `fullAddress`: ez a mező kerül ki nyomtatva a szállítólevélre és a
+ * CMR-re (`templateRender.ts` a `customerAddress` helyőrzőt KÖZVETLENÜL ebből
+ * tölti, nem a négy strukturált mezőből). A panel korábban NEM szerkesztette
+ * — a valós adaton ellenőrizve ez azt jelentette, hogy a nyomtatott cím
+ * SEHOL nem volt javítható a felületről. A mező NEM derivált a strukturált
+ * mezőkből: 11/13 vevő a `"irsz város, utca"` mintát követi, de 2 valódin
+ * eltér (Elba Sa más szórenddel/nyelven fűzi az országot; a Sapiroll utca-
+ * mezője önmagában tartalmazza a várost is) — egy automatikus összefűzés
+ * ezt a 13 valós vevőnél NÉMÁN felülírná. Ezért a panel most szerkeszthetővé
+ * teszi (szabad szöveg, `textarea`), de mentéskor SOSEM tölti/szinkronizálja
+ * automatikusan a strukturált mezőkből — csak a „Kitöltés a fenti mezőkből”
+ * gomb (a 11/13 mintát írja az űrlap-mezőbe, amit a felhasználó szabadon
+ * módosíthat vagy figyelmen kívül hagyhat, és csak Mentéskor kerül mentésre).
  *
  * ÍTÉLET — `language` (46. döntés vezérli a sablon-fordítást): a szótár
  * kulcsai kisbetűsek (`hu`/`en`/`de`). A valós adaton a mező `EN`/`HU`
@@ -49,7 +51,7 @@ import { useCreate, useList, useRemove, useUpdate, type Versioned } from '@/lib/
 // ---------------------------------------------------------------------------
 
 /** A `customers` crudFactory sora (`apps/api/src/routes/customers.ts`) — a
- * `fullAddress` a válaszban megvan, de a panel nem szerkeszti (ld. fejléc). */
+ * `fullAddress` a nyomtatott cím, ld. fejléc-ítélet. */
 interface Vevo extends Versioned {
   name: string
   language: string
@@ -57,6 +59,7 @@ interface Vevo extends Versioned {
   postalCode: string
   street: string
   country: string
+  fullAddress: string
   taxNumber: string
   email: string
 }
@@ -86,6 +89,7 @@ interface VevoUrlap {
   postalCode: string
   city: string
   street: string
+  fullAddress: string
   taxNumber: string
   email: string
   language: string
@@ -97,6 +101,7 @@ const URES_URLAP: VevoUrlap = {
   postalCode: '',
   city: '',
   street: '',
+  fullAddress: '',
   taxNumber: '',
   email: '',
   language: 'hu',
@@ -109,10 +114,22 @@ function urlapVevobol(sor: Vevo): VevoUrlap {
     postalCode: sor.postalCode,
     city: sor.city,
     street: sor.street,
+    fullAddress: sor.fullAddress,
     taxNumber: sor.taxNumber,
     email: sor.email,
     language: sor.language,
   }
+}
+
+/** A „Kitöltés a fenti mezőkből” gomb segédfüggvénye — a valós vevőkön mért
+ * 11/13-os minta (ld. fejléc-ítélet). Csak a gomb hívja, explicit kattintásra
+ * — mentéskor SOSEM fut automatikusan. */
+export function nyomtatottCimJavaslat(mezok: {
+  postalCode: string
+  city: string
+  street: string
+}): string {
+  return `${mezok.postalCode} ${mezok.city}, ${mezok.street}`.trim()
 }
 
 function Mezo({ label, children }: { label: string; children: ReactNode }): ReactElement {
@@ -340,6 +357,30 @@ export function VevokPage(): ReactElement {
               className={FLD}
             />
           </Mezo>
+          <div className="flex flex-col gap-[6px]">
+            <div className="flex items-center justify-between gap-[10px]">
+              <span className="text-[13px] font-medium text-fg-2">Nyomtatott cím</span>
+              <button
+                type="button"
+                onClick={() =>
+                  setUrlap({ ...urlap, fullAddress: nyomtatottCimJavaslat(urlap) })
+                }
+                className={BTN2}
+              >
+                Kitöltés a fenti mezőkből
+              </button>
+            </div>
+            <textarea
+              value={urlap.fullAddress}
+              rows={3}
+              onChange={(e) => setUrlap({ ...urlap, fullAddress: e.target.value })}
+              className="rounded-[9px] border border-border-2 bg-surface px-3 py-2 text-[13px] text-fg"
+            />
+            <span className="text-[12px] text-fg-2">
+              Ez a cím jelenik meg a szállítólevélen és a CMR-en. Ha üresen hagyod, a dokumentumon
+              kötőjel (-) jelenik meg helyette.
+            </span>
+          </div>
           <Mezo label="Adószám">
             <input
               value={urlap.taxNumber}

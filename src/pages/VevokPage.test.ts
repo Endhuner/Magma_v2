@@ -5,7 +5,7 @@
  * fejléce).
  */
 import { describe, expect, it } from 'vitest'
-import { nyelvOpciok } from './VevokPage'
+import { nyelvOpciok, nyomtatottCimJavaslat } from './VevokPage'
 
 describe('nyelvOpciok', () => {
   it('üres értékre a három kanonikus opciót adja', () => {
@@ -22,5 +22,22 @@ describe('nyelvOpciok', () => {
 
   it('teljesen eltérő szót (v3-örökség) is megtart', () => {
     expect(nyelvOpciok('Magyar')).toEqual(['hu', 'en', 'de', 'Magyar'])
+  })
+})
+
+/**
+ * A „Kitöltés a fenti mezőkből” gomb segédfüggvénye — a valós vevőkön mért
+ * 11/13-os `"irsz város, utca"` minta (ld. `VevokPage.tsx` fejléce). Csak a
+ * gombra kattintva fut, mentéskor SOSEM automatikusan.
+ */
+describe('nyomtatottCimJavaslat', () => {
+  it('a mért 11/13-os mintát fűzi össze', () => {
+    expect(
+      nyomtatottCimJavaslat({ postalCode: '1112', city: 'Budapest', street: 'Fő utca 1' }),
+    ).toBe('1112 Budapest, Fő utca 1')
+  })
+
+  it('üres mezőket is kezel, körbevágott eredménnyel', () => {
+    expect(nyomtatottCimJavaslat({ postalCode: '', city: '', street: '' })).toBe(',')
   })
 })
