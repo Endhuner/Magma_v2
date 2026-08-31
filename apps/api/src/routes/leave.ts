@@ -208,7 +208,11 @@ export async function leaveRoutes(app: FastifyInstance): Promise<void> {
     withBusyRetry(() => tx.immediate())
 
     // 43. döntés: a jelzés a sikeres commit UTÁN, a tranzakción KÍVÜL megy ki.
+    // A jelenlét IS invalidálódik: a kérelem a kioszk-rács „Szabadságon"
+    // állapotát és a havi ív `leaveStatus` oszlopát is mozgatja — enélkül a
+    // műhelyi tablet tartósan elavult marad (staleTime 30 s, focus-refetch ki).
     broadcast('leave', 'create', item.id)
+    broadcast('attendance', 'update', item.id)
 
     req.log.info({ leaveId: item.id, employeeId, requestedWorkdays }, 'szabadság: kérelem beadva')
 
@@ -314,7 +318,10 @@ export async function leaveRoutes(app: FastifyInstance): Promise<void> {
 
       // 43. döntés: commit után, tranzakción kívül. Az SSE-szótárban ez
       // `update` — a `status` az audit-napló finomabb felbontású címkéje.
+      // A jóváhagyás a kioszk-rács és a havi ív állapotát is átírja, ezért a
+      // jelenlét is invalidálódik.
       broadcast('leave', 'update', current.id)
+      broadcast('attendance', 'update', current.id)
 
       req.log.info(
         { leaveId: current.id, status: patch.status, userId: req.user?.id },

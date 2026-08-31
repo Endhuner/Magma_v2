@@ -40,11 +40,15 @@ import {
   count,
   desc,
   eq,
+  gt,
   gte,
   inArray,
   isNotNull,
   isNull,
+  lt,
   lte,
+  ne,
+  or,
   sql,
   type SQL,
 } from 'drizzle-orm'
@@ -471,6 +475,49 @@ function resolveSheetEmployeeId(
 
 // ── PATCH / DELETE ─────────────────────────────────────────────────────────
 
+/**
+ * Testvér-átfedés őre (záró kör I4). Két átfedő sáv MINDKETTŐ percei
+ * beleszámítanak a napi összegbe — 09:00–12:00 mellé 10:00–11:00 négy órát ad
+ * három helyett. Ez bér, tehát nem „szépséghiba".
+ *
+ * Fél-nyílt intervallum: a 12:00-kor záruló és a 12:00-kor kezdődő sáv NEM
+ * fedi egymást (`in_at < ujOut AND (out_at IS NULL OR out_at > ujIn)`).
+ *
+ * A nyitott sáv jobb vége „végtelen" — a szentinel bármely valós időbélyegnél
+ * későbbi, így a szöveges összehasonlítás is helyes sorrendet ad.
+ * ponytail: az azonos `work_date`-re szűkítünk, ahogy a napi összegzés is
+ * (a dolgozónkénti EGY nyitott sávot ezen felül a részleges unique index őrzi).
+ */
+const VEGTELEN = '9999-12-31T23:59:59.999Z'
+
+function assertNincsAtfedes(
+  employeeId: string,
+  workDate: string,
+  ujIn: string,
+  ujOut: string | null,
+  kivetelId: string | null,
+): void {
+  const feltetelek = [
+    eq(attendancePunches.employeeId, employeeId),
+    eq(attendancePunches.workDate, workDate),
+    lt(attendancePunches.inAt, ujOut ?? VEGTELEN),
+    or(isNull(attendancePunches.outAt), gt(attendancePunches.outAt, ujIn)) as SQL,
+  ]
+  if (kivetelId !== null) feltetelek.push(ne(attendancePunches.id, kivetelId))
+
+  const utkozo = getDb()
+    .select({ id: attendancePunches.id })
+    .from(attendancePunches)
+    .where(and(...feltetelek))
+    .get()
+  if (utkozo) {
+    throw new ValidationError('Ez a sáv átfedi a dolgozó egy másik sávját.', {
+      fields: { inAt: 'Átfedő időszak' },
+      context: { conflictingPunchId: utkozo.id },
+    })
+  }
+}
+
 const patchBodySchema = z
   .object({
     inAt: isoInstantField.optional(),
@@ -549,6 +596,9 @@ export async function attendanceRoutes(app: FastifyInstance): Promise<void> {
       // hívó nem adott meg napot, újraszámoljuk — különben a sáv átcsúszna egy
       // olyan nap alá, amelyiken el sem kezdődött.
       const workDate = body.workDate ?? (body.inAt ? isoDate(new Date(body.inAt)) : current.workDate)
+
+      // Az átfedés-őr az ÍRÁS előtt, a saját sort kizárva.
+      assertNincsAtfedes(current.employeeId, workDate, inAt, outAt, current.id)
 
       const patch = {
         inAt,
@@ -718,6 +768,7 @@ export async function attendanceRoutes(app: FastifyInstance): Promise<void> {
     const nowIso = new Date().toISOString()
 
     if (body.tipus === 'in') {
+      assertNincsAtfedes(body.employeeId, isoDate(new Date(atIso)), atIso, null, null)
       const punch = {
         id: randomUUID(),
         employeeId: body.employeeId,
@@ -766,10 +817,12 @@ export async function attendanceRoutes(app: FastifyInstance): Promise<void> {
       })
     }
 
-    const after = { ...open, outAt: atIso, updatedAt: nowIso }
+    // M6: a lezárás is offline sorból jött — a `source` ezt mondja meg, ezért a
+    // Napi lista „Forrás" oszlopa nem állítja, hogy a sáv végig kioszkon ment.
+    const after = { ...open, outAt: atIso, source: 'kiosk-offline' as const, updatedAt: nowIso }
     const tx = sqlite.transaction(() => {
       db.update(attendancePunches)
-        .set({ outAt: atIso, updatedAt: nowIso })
+        .set({ outAt: atIso, source: 'kiosk-offline', updatedAt: nowIso })
         .where(eq(attendancePunches.id, open.id))
         .run()
       recordAudit(

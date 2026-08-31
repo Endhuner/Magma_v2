@@ -35,7 +35,13 @@ vi.mock('../db/connection.js', () => ({
  * amiknek ehhez a teszthez semmi közük.
  */
 vi.mock('../config.js', () => ({
-  config: { defaultAuditUser: 'Rendszer', trashRetentionDays: 30 },
+  config: {
+    defaultAuditUser: 'Rendszer',
+    trashRetentionDays: 30,
+    // A PIN-es punch zárolás-szolgáltatása ezekből számol (a PIN-kör tesztje hívja).
+    loginMaxFailed: 5,
+    loginLockoutSeconds: 60,
+  },
 }))
 
 /**
@@ -76,9 +82,13 @@ vi.mock('../lib/authGuards.js', async () => {
 import { getAttendanceSettings, saveAttendanceSettings } from '../lib/appSettings.js'
 import { registerErrorHandler } from '../lib/errorHandler.js'
 import { VERSION_HEADER } from '../lib/concurrency.js'
+import { subscribe, type SseEvent } from '../lib/sseBroadcaster.js'
 import { attendanceRoutes } from './attendance.js'
 import { attendanceExportRoutes } from './attendanceExport.js'
+import { attendancePunchRoutes } from './attendancePunch.js'
 import { leaveRoutes } from './leave.js'
+import { settingsRoutes } from './settings.js'
+import { usersRoutes } from './users.js'
 
 /**
  * A séma-szelet DDL-je. Szándékosan kézzel írt és NEM a migrációs mappából
@@ -200,7 +210,10 @@ beforeEach(async () => {
   registerErrorHandler(app)
   await app.register(attendanceRoutes, { prefix: '/api/v1' })
   await app.register(attendanceExportRoutes, { prefix: '/api/v1' })
+  await app.register(attendancePunchRoutes, { prefix: '/api/v1' })
   await app.register(leaveRoutes, { prefix: '/api/v1' })
+  await app.register(settingsRoutes, { prefix: '/api/v1' })
+  await app.register(usersRoutes, { prefix: '/api/v1' })
   await app.ready()
 })
 
@@ -738,5 +751,254 @@ describe('Excel-export (GET /attendance/export.xlsx)', () => {
       headers: asUser(OP_A),
     })
     expect(res.statusCode).toBe(403)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Záró kör: PIN-beállítás, keresztinvalidálás, olvasható beállítások, átfedés
+// ---------------------------------------------------------------------------
+
+describe('dolgozói PIN beállítása (PUT /users/:id/pin)', () => {
+  it('admin beállítja, és a PIN-nel TÉNYLEG lehet bélyegezni', async () => {
+    const res = await app.inject({
+      method: 'PUT',
+      url: `/api/v1/users/${OP_A.id}/pin`,
+      headers: asUser(ADMIN),
+      payload: { pin: '4321' },
+    })
+    expect(res.statusCode).toBe(200)
+    // A válasz SOHA nem tartalmazza a hasht.
+    expect(JSON.stringify(res.json())).not.toContain('$2')
+
+    // A VALÓDI bizonyíték: a frissen beállított PIN-nel megy a kioszk-rögzítés.
+    const punch = await app.inject({
+      method: 'POST',
+      url: '/api/v1/attendance/punch',
+      payload: { employeeId: OP_A.id, pin: '4321' },
+    })
+    expect(punch.statusCode).toBe(201)
+    expect((punch.json() as { action: string }).action).toBe('in')
+  })
+
+  it('sem a nyers PIN, sem a hash nem kerül az audit-naplóba', async () => {
+    await app.inject({
+      method: 'PUT',
+      url: `/api/v1/users/${OP_A.id}/pin`,
+      headers: asUser(ADMIN),
+      payload: { pin: '4321' },
+    })
+    const sorok = sqlite
+      .prepare("SELECT entity_type, entity_id, action, changes, notes FROM audit_log")
+      .all() as Array<{ entity_type: string; entity_id: string; action: string; changes: string | null; notes: string | null }>
+    expect(sorok).toHaveLength(1)
+    expect(sorok[0]?.entity_type).toBe('user')
+    expect(sorok[0]?.entity_id).toBe(OP_A.id)
+
+    // A napló a TÉNYT rögzíti (redaktált „PIN" változás), az ÉRTÉKET soha:
+    // sem a nyers PIN, sem a bcrypt-hash (`$2...`) nem szerepelhet benne.
+    const napló = JSON.stringify(sorok)
+    expect(napló).not.toContain('4321')
+    expect(napló).not.toContain('$2')
+    expect(napló).toContain('PIN')
+  })
+
+  it('operátornak és viewernek 403 — a PIN-osztás admin-jog', async () => {
+    for (const user of [OP_A, { id: 'nezo', name: 'Néző Nóra', role: 'viewer' }]) {
+      const res = await app.inject({
+        method: 'PUT',
+        url: `/api/v1/users/${OP_B.id}/pin`,
+        headers: asUser(user),
+        payload: { pin: '4321' },
+      })
+      expect(res.statusCode).toBe(403)
+    }
+    const row = sqlite.prepare('SELECT pin_hash FROM users WHERE id = ?').get(OP_B.id) as {
+      pin_hash: string | null
+    }
+    expect(row.pin_hash).toBeNull()
+  })
+
+  it('rossz alakú PIN → 400 (a bootstrap szabálya: 4–8 számjegy)', async () => {
+    const res = await app.inject({
+      method: 'PUT',
+      url: `/api/v1/users/${OP_A.id}/pin`,
+      headers: asUser(ADMIN),
+      payload: { pin: '12' },
+    })
+    expect(res.statusCode).toBe(400)
+  })
+})
+
+describe('keresztinvalidálás: a szabadság és a beállítás mozgatja a jelenlétet', () => {
+  /** Az események gyűjtése a crudFactory.test.ts subscribe-mintájával. */
+  async function eventsOf(fn: () => Promise<unknown>): Promise<SseEvent[]> {
+    const events: SseEvent[] = []
+    const unsubscribe = subscribe((e) => events.push(e))
+    try {
+      await fn()
+    } finally {
+      unsubscribe()
+    }
+    return events
+  }
+
+  it('a szabadság jóváhagyása leave ÉS attendance eseményt is kiad', async () => {
+    sqlite
+      .prepare(
+        `INSERT INTO leave_requests (id, employee_id, from_date, to_date, requested_at, updated_at)
+         VALUES ('kerelem2', ?, '2026-03-02', '2026-03-03', '2026-01-01T00:00:00.000Z', ?)`,
+      )
+      .run(OP_A.id, VERSION)
+
+    const events = await eventsOf(() =>
+      app.inject({
+        method: 'PATCH',
+        url: '/api/v1/leave/kerelem2',
+        headers: asEditor(ADMIN, VERSION),
+        payload: { status: 'approved' },
+      }),
+    )
+    expect(events.map((e) => e.type).sort()).toEqual(['attendance', 'leave'])
+  })
+
+  it('a kérelem beadása is kiad attendance eseményt', async () => {
+    const events = await eventsOf(() =>
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/leave',
+        headers: asUser(OP_A),
+        payload: { fromDate: '2026-03-02', toDate: '2026-03-06' },
+      }),
+    )
+    expect(events.map((e) => e.type).sort()).toEqual(['attendance', 'leave'])
+  })
+
+  it('a beállítás mentése is kiad attendance eseményt — minden szám mozdul', async () => {
+    const events = await eventsOf(() =>
+      app.inject({
+        method: 'PUT',
+        url: '/api/v1/settings/attendance-settings',
+        headers: asUser(ADMIN),
+        payload: {
+          afternoonStartHour: 14,
+          afternoonMultiplier: 1.15,
+          nightStartHour: 22,
+          nightEndHour: 6,
+          nightMultiplier: 1.3,
+          weekendMultiplier: 1.5,
+          yearlyLeaveDays: 26,
+        },
+      }),
+    )
+    expect(events.map((e) => e.type).sort()).toEqual(['attendance', 'settings'])
+  })
+})
+
+describe('beállítások olvashatósága (I3)', () => {
+  it('operátor OLVASHATJA a naptárat és a szorzókat — nincs bennük HR-adat', async () => {
+    for (const kulcs of ['work-calendar', 'attendance-settings']) {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/api/v1/settings/${kulcs}`,
+        headers: asUser(OP_A),
+      })
+      expect(res.statusCode).toBe(200)
+    }
+  })
+
+  it('de nem ÍRHATJA — a PUT marad adminjog', async () => {
+    const res = await app.inject({
+      method: 'PUT',
+      url: '/api/v1/settings/work-calendar',
+      headers: asUser(OP_A),
+      payload: { workdays: [1, 2, 3, 4, 5], observeHolidays: true, extraWorkdays: [], extraOffdays: [] },
+    })
+    expect(res.statusCode).toBe(403)
+  })
+})
+
+describe('átfedő sávok (I4 — a duplán számolt bér)', () => {
+  beforeEach(() => {
+    // 09:00–12:00 lezárt sáv, amihez a többi eset viszonyul.
+    insertPunch({
+      id: 'alap',
+      employeeId: OP_A.id,
+      workDate: '2026-08-03',
+      inAt: '2026-08-03T09:00:00.000Z',
+      outAt: '2026-08-03T12:00:00.000Z',
+    })
+  })
+
+  it('a PATCH nem tolhat egy sávot a testvérére — 400', async () => {
+    insertPunch({
+      id: 'masik',
+      employeeId: OP_A.id,
+      workDate: '2026-08-03',
+      inAt: '2026-08-03T13:00:00.000Z',
+      outAt: '2026-08-03T14:00:00.000Z',
+    })
+    const res = await app.inject({
+      method: 'PATCH',
+      url: '/api/v1/attendance/masik',
+      headers: asEditor(ADMIN, VERSION),
+      payload: { inAt: '2026-08-03T10:00:00.000Z', outAt: '2026-08-03T11:00:00.000Z' },
+    })
+    expect(res.statusCode).toBe(400)
+    expect((res.json() as { error: { message: string } }).error.message).toContain('átfedi')
+    // Nem írt: a régi értékek maradtak.
+    const row = sqlite.prepare('SELECT in_at FROM attendance_punches WHERE id = ?').get('masik') as {
+      in_at: string
+    }
+    expect(row.in_at).toBe('2026-08-03T13:00:00.000Z')
+  })
+
+  it('az ÉRINTKEZŐ sáv (12:00 vég + 12:00 kezdet) rendben van — 200', async () => {
+    insertPunch({
+      id: 'erintkezo',
+      employeeId: OP_A.id,
+      workDate: '2026-08-03',
+      inAt: '2026-08-03T15:00:00.000Z',
+      outAt: '2026-08-03T16:00:00.000Z',
+    })
+    const res = await app.inject({
+      method: 'PATCH',
+      url: '/api/v1/attendance/erintkezo',
+      headers: asEditor(ADMIN, VERSION),
+      payload: { inAt: '2026-08-03T12:00:00.000Z', outAt: '2026-08-03T13:00:00.000Z' },
+    })
+    expect(res.statusCode).toBe(200)
+  })
+
+  it('az offline érkezés sem nyithat sávot a lezárt testvér belsejében — 400', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/attendance/offline-punch',
+      headers: asUser(ADMIN),
+      payload: { employeeId: OP_A.id, tipus: 'in', at: '2026-08-03T10:00:00.000Z' },
+    })
+    expect(res.statusCode).toBe(400)
+    expect(sqlite.prepare('SELECT COUNT(*) AS n FROM attendance_punches').get()).toEqual({ n: 1 })
+  })
+
+  it('az offline visszajátszott KILÉPÉS is kiosk-offline forrást hagy (M6)', async () => {
+    const be = await app.inject({
+      method: 'POST',
+      url: '/api/v1/attendance/offline-punch',
+      headers: asUser(ADMIN),
+      payload: { employeeId: OP_B.id, tipus: 'in', at: '2026-08-03T09:00:00.000Z' },
+    })
+    const id = (be.json() as { id: string }).id
+    // Kioszkban nyitott (kiosk), offline zárt sáv: a lezárás jelölje magát.
+    sqlite.prepare("UPDATE attendance_punches SET source = 'kiosk' WHERE id = ?").run(id)
+    await app.inject({
+      method: 'POST',
+      url: '/api/v1/attendance/offline-punch',
+      headers: asUser(ADMIN),
+      payload: { employeeId: OP_B.id, tipus: 'out', at: '2026-08-03T17:00:00.000Z' },
+    })
+    const row = sqlite.prepare('SELECT source FROM attendance_punches WHERE id = ?').get(id) as {
+      source: string
+    }
+    expect(row.source).toBe('kiosk-offline')
   })
 })

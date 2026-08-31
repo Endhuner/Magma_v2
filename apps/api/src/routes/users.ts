@@ -10,9 +10,26 @@
  * a belépőképernyő session-mentes listája külön él: `/auth/users-public`).
  */
 import type { FastifyInstance } from 'fastify'
+import { eq } from 'drizzle-orm'
+import { z } from 'zod'
 import { userInsertSchema } from '@produktivpro/contracts'
+import { getDb, getSqlite } from '../db/connection.js'
 import { users } from '../db/schema.js'
+import { auditActorFrom, recordAudit } from '../lib/auditService.js'
+import { requireRole } from '../lib/authGuards.js'
 import { registerCrudRoutes } from '../lib/crudFactory.js'
+import { NotFoundError, withBusyRetry } from '../lib/errors.js'
+import { hashPin } from '../lib/passwords.js'
+import { broadcast } from '../lib/sseBroadcaster.js'
+
+/**
+ * A PIN alakja: 4–8 számjegy — UGYANAZ a szabály, amit a bootstrap
+ * (`SEED_ADMIN_PIN`) és a belépés (`/auth/login`) érvényesít. Harmadik
+ * PIN-szabály nem születik.
+ */
+const setPinBodySchema = z.object({
+  pin: z.string().regex(/^[0-9]{4,8}$/, 'A PIN 4–8 számjegy'),
+})
 
 const insertSchema = userInsertSchema.omit({
   id: true,
@@ -41,4 +58,63 @@ export async function usersRoutes(app: FastifyInstance): Promise<void> {
     },
     redactOutput: ({ pinHash: _pinHash, ...rest }) => rest,
   })
+
+  /**
+   * Dolgozói PIN beállítása — enélkül a `POST /users`-szel felvett dolgozó
+   * `pin_hash`-e NULL marad, tehát se belépni, se bélyegezni nem tud, és a
+   * kioszk csak a telepítés-kori adminnal használható.
+   *
+   * Külön végpont, nem a CRUD `updateSchema` mezője: a PIN nem egy adat a sok
+   * közül, hanem titok — külön jogosultság (admin), külön alak-ellenőrzés, és
+   * a válasz sosem adja vissza. NINCS verziófejléc: a PIN-csere nem a rekord
+   * szerkesztése, hanem egyszeri felülírás (a régi értéket úgysem lehet
+   * visszaolvasni, tehát ütközés-feloldás sem értelmezhető).
+   *
+   * A napló a TÉNYT rögzíti, az ÉRTÉKET soha: sem a nyers PIN, sem a bcrypt-
+   * hash nem kerül az audit-sorba (ezért nincs itt `diffChanges` sem, ami a
+   * `pinHash` oszlopot beírná a `changes`-be).
+   */
+  app.put<{ Params: { id: string } }>(
+    '/users/:id/pin',
+    { preHandler: requireRole('admin') },
+    async (req) => {
+      const { pin } = setPinBodySchema.parse(req.body)
+      const db = getDb()
+      const user = db
+        .select({ id: users.id, name: users.name })
+        .from(users)
+        .where(eq(users.id, req.params.id))
+        .get()
+      if (!user) throw new NotFoundError('A dolgozó nem található.')
+
+      const now = new Date().toISOString()
+      const pinHash = hashPin(pin)
+      const sqlite = getSqlite()
+      const tx = sqlite.transaction(() => {
+        db.update(users).set({ pinHash, updatedAt: now }).where(eq(users.id, user.id)).run()
+        recordAudit(
+          {
+            entityType: 'user',
+            entityId: user.id,
+            entityName: user.name,
+            action: 'update',
+            // Redaktált változás: a napló megmutatja, hogy PIN-t állítottak be,
+            // de az értékét nem — sem nyersen, sem hashelve.
+            changes: [
+              { field: 'pinHash', label: 'PIN', before: '(korábbi)', after: '(új PIN beállítva)' },
+            ],
+            notes: 'PIN beállítva.',
+            actor: auditActorFrom(req),
+          },
+          sqlite,
+        )
+      })
+      withBusyRetry(() => tx.immediate())
+      broadcast('users', 'update', user.id)
+
+      req.log.info({ targetUserId: user.id, byUserId: req.user?.id }, 'felhasználó: PIN beállítva')
+      // A hash SOHA nem megy ki a válaszban.
+      return { ok: true as const, id: user.id }
+    },
+  )
 }

@@ -358,6 +358,17 @@ export function classifySqliteError(err: unknown): AppError | null {
         { context, cause: err },
       )
     }
+    // Domén-üzenet ott, ahol a generikus mondat félrevezetne. A SQLite a
+    // megsértett INDEX nevét nem adja vissza, csak a `tábla.oszlop` párost —
+    // az `attendance_punches.employee_id`-n viszont EGYETLEN egyediségi
+    // szabály van: a részleges „egy nyitott sáv dolgozónként" index.
+    if (/\battendance_punches\.employee_id\b/.test(raw)) {
+      return new ConflictError('Ehhez a dolgozóhoz már tartozik nyitott munkaidő-sáv.', {
+        context,
+        cause: err,
+      })
+    }
+
     // UNIQUE, PRIMARYKEY és a többi egyediségi ütközés.
     return new ConflictError('Ez az érték már létezik.', {
       fields: fieldsFor(columns, 'Ez az érték már foglalt'),
