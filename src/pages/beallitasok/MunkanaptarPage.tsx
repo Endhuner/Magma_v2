@@ -33,7 +33,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowCounterClockwise, Plus, X } from '@phosphor-icons/react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactElement, ReactNode } from 'react'
 import { toast } from 'sonner'
 import {
@@ -44,6 +44,7 @@ import {
   type AttendanceSettings,
   type WorkCalendarSettings,
 } from '@produktivpro/contracts'
+import { BTN2, FLD } from '@/components/tabla'
 import { apiFetch } from '@/lib/apiFetch'
 import { keys } from '@/lib/queries'
 
@@ -60,8 +61,7 @@ const NAPOK: Array<{ ertek: number; cimke: string }> = [
 
 const ISO_NAP = /^\d{4}-\d{2}-\d{2}$/
 
-const FLD = 'h-[var(--field)] rounded-[9px] border border-border-2 bg-surface px-3 text-[14px] text-fg'
-const BTN2 = 'inline-flex h-[var(--field)] items-center gap-[6px] rounded-[9px] border border-border-2 bg-surface px-[13px] text-[13px] disabled:opacity-40'
+// A Mentés-gombnak (kártyafejlécben) nincs máshol párja — helyi marad.
 const BTNSM = 'inline-flex h-8 items-center rounded-[8px] border border-border-2 bg-surface px-[12px] text-[13px] disabled:opacity-50'
 
 /** A mai hónap első és utolsó napja — az élő munkanap-előnézethez. */
@@ -93,14 +93,35 @@ export function MunkanaptarPage(): ReactElement {
   const [naptar, setNaptar] = useState<WorkCalendarSettings>(DEFAULT_WORK_CALENDAR)
   const [beallitas, setBeallitas] = useState<AttendanceSettings>(DEFAULT_ATTENDANCE_SETTINGS)
 
-  // A szerver-adat megérkezésekor egyszer betöltjük a piszkozatba. A `data`
-  // referenciája csak új lekérdezésnél változik, tehát ez nem írja felül a
-  // gépelést minden renderben.
+  /**
+   * A szerver-adat megérkezésekor EGYSZER betöltjük a piszkozatba — a
+   * `betoltve` őr zárja ki, hogy egy háttér-frissítés (pl. másik admin
+   * mentése nyomán az SSE újra lekérdez) menet közben, gépelés alatt némán
+   * felülírja a piszkozatot. `useRef`, nem a `piszkos` állapot: a piszkozat
+   * és a szerver-adat ELSŐ összevetése még a betöltés előtt is „piszkosnak"
+   * látszana (az alapérték eltér a valódi mentett értéktől), ami a
+   * `!piszkos` feltételt már az első betöltésnél leblokkolná.
+   *
+   * ponytail: ha a piszkozat piszkíthatatlan (a felhasználó nem nyúlt hozzá),
+   * egy KÉSŐBBI háttér-frissítés így sem szinkronizál — a felület ilyenkor
+   * elavult marad, amíg a felhasználó újra nem tölti az oldalt. Ha ez zavaró
+   * lesz, a felső korlát egy „frissült — töltsd újra" sáv, nem egy második
+   * automatikus szinkron, ami visszahozná a jelenlegi hibát.
+   */
+  const naptarBetoltve = useRef(false)
   useEffect(() => {
-    if (naptarQuery.data) setNaptar(naptarQuery.data)
+    if (naptarQuery.data && !naptarBetoltve.current) {
+      setNaptar(naptarQuery.data)
+      naptarBetoltve.current = true
+    }
   }, [naptarQuery.data])
+
+  const beallitasBetoltve = useRef(false)
   useEffect(() => {
-    if (beallitasQuery.data) setBeallitas(beallitasQuery.data)
+    if (beallitasQuery.data && !beallitasBetoltve.current) {
+      setBeallitas(beallitasQuery.data)
+      beallitasBetoltve.current = true
+    }
   }, [beallitasQuery.data])
 
   const naptarPiszkos = useMemo(

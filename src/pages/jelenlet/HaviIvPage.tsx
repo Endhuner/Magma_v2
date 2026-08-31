@@ -38,6 +38,7 @@ import {
   type Breakdown,
   type WorkCalendarSettings,
 } from '@produktivpro/contracts'
+import { BTN2, FLD } from '@/components/tabla'
 import { apiFetch } from '@/lib/apiFetch'
 import { useAuth } from '@/lib/auth'
 import { keys } from '@/lib/queries'
@@ -87,9 +88,6 @@ const NAPNEV = ['Vasárnap', 'Hétfő', 'Kedd', 'Szerda', 'Csütörtök', 'Pént
 const NAPNEV_ROVID = ['V', 'H', 'K', 'Sze', 'Cs', 'P', 'Szo'] as const
 
 const HU_HONAP = new Intl.DateTimeFormat('hu-HU', { year: 'numeric', month: 'long' })
-
-const FLD = 'h-[var(--field)] rounded-[9px] border border-border-2 bg-surface px-3 text-[14px] text-fg'
-const BTN2 = 'inline-flex h-[var(--field)] items-center gap-[7px] rounded-[9px] border border-border-2 bg-surface px-[13px] text-[13px] disabled:opacity-40'
 
 /** A mai hónap `YYYY-MM` alakban, helyi idő szerint. */
 function maiHonap(): string {

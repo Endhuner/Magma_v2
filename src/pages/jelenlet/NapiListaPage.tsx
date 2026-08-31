@@ -38,6 +38,7 @@ import type { ReactElement } from 'react'
 import { toast } from 'sonner'
 import { formatMinutes, type PunchSource } from '@produktivpro/contracts'
 import { TablaAllapotSor } from '@/components/TablaAllapotSor'
+import { BTN, BTN2, FLD, TD, TH } from '@/components/tabla'
 import { apiFetch } from '@/lib/apiFetch'
 import { apiUrl } from '@/lib/config'
 import { keys, useRemove, useUpdate, type Versioned } from '@/lib/queries'
@@ -91,11 +92,7 @@ const NYITOTT_FIGYELMEZTETES_ORA = 16
 
 const RESOURCE = 'attendance'
 
-const TH = 'h-[38px] px-[14px] text-left text-[12px] font-medium uppercase tracking-[0.05em] text-fg-2 whitespace-nowrap'
-const TD = 'h-[var(--row)] border-t border-border px-[14px] align-middle text-[var(--fs-sm)]'
-const FLD = 'h-[var(--field)] rounded-[9px] border border-border-2 bg-surface px-[11px] text-[13px] text-fg'
-const BTN = 'inline-flex h-[var(--field)] items-center gap-[7px] rounded-[9px] border border-brand bg-brand px-[13px] text-[13px] font-medium text-brand-fg disabled:opacity-50'
-const BTN2 = 'inline-flex h-[var(--field)] items-center gap-[6px] rounded-[9px] border border-border-2 bg-surface px-[13px] text-[13px] disabled:opacity-40'
+// A soron-belüli kis gomboknak (Mentés/Mégse) nincs máshol párja — helyi marad.
 const BTNSM = 'inline-flex h-7 items-center rounded-[7px] border border-border-2 bg-surface px-[10px] text-[12px] font-medium disabled:opacity-50'
 
 // ---------------------------------------------------------------------------
@@ -202,11 +199,12 @@ export function NapiListaPage(): ReactElement {
       toast.error('A kilépés nem lehet korábbi a belépésnél')
       return
     }
-    mentes.mutate({
-      alap: szerkesztett.sor,
-      patch: { inAt, outAt, note: szerkesztett.note },
-    })
-    setSzerkesztett(null)
+    mentes.mutate(
+      { alap: szerkesztett.sor, patch: { inAt, outAt, note: szerkesztett.note } },
+      // Csak SIKERES mentésnél zárjuk a szerkesztést — egy elutasított (pl.
+      // 400-as) írásnál a beírt érték a mezőben marad, nem vész el.
+      { onSuccess: () => setSzerkesztett(null) },
+    )
   }
 
   const torlesInditasa = (sor: NapiSor): void => {

@@ -15,6 +15,7 @@ import { useState, type ReactElement } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Copy, Plus, Star, Trash } from '@phosphor-icons/react'
 import { TablaAllapotSor } from '@/components/TablaAllapotSor'
+import { BTN, BTN2, FLD, TD, TH } from '@/components/tabla'
 import { formatHuDateTime } from '@/lib/formatDate'
 import { useCreate, useList, useRemove, useUpdate } from '@/lib/queries'
 import {
@@ -24,15 +25,6 @@ import {
   type KotesScope,
   type SablonRow,
 } from './sablonSeged'
-
-const TH = 'h-[38px] px-[14px] text-left text-[12px] font-medium uppercase tracking-[0.05em] text-fg-2'
-const TD = 'h-[var(--row)] border-t border-border px-[14px] text-[var(--fs-sm)]'
-const FLD =
-  'h-[var(--field)] rounded-[9px] border border-border-2 bg-surface px-[11px] text-[13px] text-fg'
-const BTN =
-  'inline-flex h-[var(--btn)] items-center gap-[8px] rounded-[10px] border border-brand bg-brand px-[15px] text-[14px] font-medium text-brand-fg disabled:opacity-50'
-const BTN2 =
-  'inline-flex h-[var(--btn)] items-center gap-[6px] rounded-[9px] border border-border-2 bg-surface px-[13px] text-[13px] disabled:opacity-40'
 
 export function SablonokPage(): ReactElement {
   const [nezet, setNezet] = useState<'sablonok' | 'kotesek'>('sablonok')

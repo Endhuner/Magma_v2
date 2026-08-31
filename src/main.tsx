@@ -5,8 +5,15 @@
  * (az oldalankénti tartalmat egy későbbi feladat adja). Helyette a NAV minden
  * útvonalára egy közös, üres oldal megy — az `AppShell` + `RequireRole`
  * route-fa így már most ellenőrizhető.
+ *
+ * SZABÁLY (bundle, minőségi kör): a `KioszkPage` az egyetlen statikus
+ * oldal-import — ez a tablet első képernyője, azonnal kell. Minden MÁS
+ * `OLDAL_PATH`-bejegyzés `lazy()`-vel jön: kb. 17 további oldal van tervben,
+ * és eager-importtal a fő chunk 600 kB fölé nőne. A lazy import ~50–60 kB-ot
+ * hoz vissza MOST (l. build-kimenet), de a lényeg strukturális, nem ez a
+ * pár tíz kB: minden új oldal a saját chunkjába kerül, nem a közösbe.
  */
-import type { ReactElement } from 'react'
+import { lazy, Suspense, type ComponentType, type ReactElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Route, Routes } from 'react-router-dom'
 import { AppRoot } from './AppRoot'
@@ -16,17 +23,34 @@ import { applyStoredDensity } from './lib/density'
 import { installErrorReporting } from './lib/errorReporting'
 import { installSessionWatch } from './lib/sessionWatch'
 import { flatNav } from './lib/navigation'
-import { LomtarPage } from './pages/beallitasok/LomtarPage'
-import { MentettPage } from './pages/beallitasok/MentettPage'
-import { MunkanaptarPage } from './pages/beallitasok/MunkanaptarPage'
-import { SablonokPage } from './pages/beallitasok/SablonokPage'
-import { SablonSzerkesztoPage } from './pages/beallitasok/SablonSzerkesztoPage'
-import { ValtozasnaploPage } from './pages/beallitasok/ValtozasnaploPage'
-import { HaviIvPage } from './pages/jelenlet/HaviIvPage'
 import { KioszkPage } from './pages/jelenlet/KioszkPage'
-import { NapiListaPage } from './pages/jelenlet/NapiListaPage'
-import { SzabadsagokPage } from './pages/jelenlet/SzabadsagokPage'
+import { SablonSzerkesztoPage } from './pages/beallitasok/SablonSzerkesztoPage'
 import './main.css'
+
+const LomtarPage = lazy(() =>
+  import('./pages/beallitasok/LomtarPage').then((m) => ({ default: m.LomtarPage })),
+)
+const MentettPage = lazy(() =>
+  import('./pages/beallitasok/MentettPage').then((m) => ({ default: m.MentettPage })),
+)
+const MunkanaptarPage = lazy(() =>
+  import('./pages/beallitasok/MunkanaptarPage').then((m) => ({ default: m.MunkanaptarPage })),
+)
+const SablonokPage = lazy(() =>
+  import('./pages/beallitasok/SablonokPage').then((m) => ({ default: m.SablonokPage })),
+)
+const ValtozasnaploPage = lazy(() =>
+  import('./pages/beallitasok/ValtozasnaploPage').then((m) => ({ default: m.ValtozasnaploPage })),
+)
+const HaviIvPage = lazy(() =>
+  import('./pages/jelenlet/HaviIvPage').then((m) => ({ default: m.HaviIvPage })),
+)
+const NapiListaPage = lazy(() =>
+  import('./pages/jelenlet/NapiListaPage').then((m) => ({ default: m.NapiListaPage })),
+)
+const SzabadsagokPage = lazy(() =>
+  import('./pages/jelenlet/SzabadsagokPage').then((m) => ({ default: m.SzabadsagokPage })),
+)
 
 /**
  * Ideiglenes üres oldal — a valódi tartalmat egy későbbi feladat adja
@@ -42,7 +66,7 @@ function UresOldal({ title }: { title: string }): ReactElement {
  * egy útvonalhoz nincs itt bejegyzés, az `UresOldal` marad — ez a lista NEM
  * a `NAV` duplikátuma, csak a már megvalósult lapok kivétele alóla.
  */
-const OLDAL_PATH: Partial<Record<string, () => ReactElement>> = {
+const OLDAL_PATH: Partial<Record<string, ComponentType>> = {
   '/beallitasok/lomtar': LomtarPage,
   '/beallitasok/mentett': MentettPage,
   '/beallitasok/munkanaptar': MunkanaptarPage,
@@ -80,7 +104,9 @@ createRoot(host).render(
               path={item.path}
               element={
                 <RequireRole allowed={item.roles}>
-                  {Oldal ? <Oldal /> : <UresOldal title={item.label} />}
+                  <Suspense fallback={<p className="text-fg-2">Betöltés…</p>}>
+                    {Oldal ? <Oldal /> : <UresOldal title={item.label} />}
+                  </Suspense>
                 </RequireRole>
               }
             />

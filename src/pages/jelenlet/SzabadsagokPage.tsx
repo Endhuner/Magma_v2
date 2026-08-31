@@ -48,6 +48,7 @@ import {
   type WorkdayFn,
 } from '@produktivpro/contracts'
 import { TablaAllapotSor } from '@/components/TablaAllapotSor'
+import { BTN, FLD, TD, TH } from '@/components/tabla'
 import { apiFetch } from '@/lib/apiFetch'
 import { useAuth } from '@/lib/auth'
 import { keys, useUpdate, type Versioned } from '@/lib/queries'
@@ -98,10 +99,7 @@ const ALLAPOT_STILUS: Record<LeaveStatus, string> = {
   rejected: 'bg-bad-soft text-bad',
 }
 
-const TH = 'h-[38px] px-[14px] text-left text-[12px] font-medium uppercase tracking-[0.05em] text-fg-2 whitespace-nowrap'
-const TD = 'h-[var(--row)] border-t border-border px-[14px] align-middle text-[var(--fs-sm)]'
-const FLD = 'h-[var(--field)] rounded-[9px] border border-border-2 bg-surface px-3 text-[14px] text-fg'
-const BTN = 'inline-flex h-10 items-center justify-center gap-[7px] rounded-[10px] border border-brand bg-brand px-[15px] text-[14px] font-medium text-brand-fg disabled:opacity-50'
+// A soron-belüli Jóváhagy/Elutasít gomboknak nincs máshol párja — helyi marad.
 const BTNSM = 'inline-flex h-8 items-center gap-[6px] rounded-[8px] border px-[11px] text-[12.5px] font-medium disabled:opacity-50'
 
 /** A mai nap `YYYY-MM-DD` alakban, helyi idő szerint. */

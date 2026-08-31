@@ -23,6 +23,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState, type ReactElement } from 'react'
 import { CaretLeft, CaretRight } from '@phosphor-icons/react'
 import { TablaAllapotSor } from '@/components/TablaAllapotSor'
+import { FLD, TH } from '@/components/tabla'
 import { apiFetch } from '@/lib/apiFetch'
 import { formatHuDateTime } from '@/lib/formatDate'
 
@@ -146,9 +147,8 @@ const PERIODS = [
 
 const PAGE_SIZE = 50
 
-const FLD =
-  'h-[var(--field)] rounded-[9px] border border-border-2 bg-surface px-[11px] text-[13px] text-fg'
-const TH = 'h-[38px] px-[14px] text-left text-[12px] font-medium uppercase tracking-[0.05em] text-fg-2'
+// A TD itt SZÁNDÉKOSAN nem a közös @/components/tabla-ból jön: a napló sorai
+// többsorosak (nincs fix `h-[var(--row)]`), a `py`+`align-top` ezt szolgálja.
 const TD = 'border-t border-border px-[14px] py-[10px] text-[var(--fs-sm)] align-top'
 
 function buildQuery(params: Record<string, string | number | undefined>): string {

@@ -17,6 +17,7 @@ import type { ReactElement } from 'react'
 import { DownloadSimple, FloppyDisk, Warning } from '@phosphor-icons/react'
 import { toast } from 'sonner'
 import { TablaAllapotSor } from '@/components/TablaAllapotSor'
+import { TD, TH } from '@/components/tabla'
 import { apiFetch } from '@/lib/apiFetch'
 import { apiUrl } from '@/lib/config'
 import { formatHuDateTime } from '@/lib/formatDate'
@@ -69,9 +70,6 @@ async function fetchReady(): Promise<ReadyResponse> {
 }
 
 const BACKUP_LIST_KEY = keys.list('backup')
-const TH = 'h-[38px] px-[14px] text-left text-[12px] font-medium uppercase tracking-[0.05em] text-fg-2'
-const TD = 'h-[var(--row)] border-t border-border px-[14px] text-[var(--fs-sm)]'
-
 export function MentettPage(): ReactElement {
   const { data: ready } = useQuery({ queryKey: ['ready'], queryFn: fetchReady })
   const { data, isLoading, error, refetch } = useQuery({

@@ -26,6 +26,7 @@ import { useMemo, useRef, useState, type ReactElement } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowCounterClockwise, CaretLeft, FloppyDisk } from '@phosphor-icons/react'
+import { FLD } from '@/components/tabla'
 import { apiFetch } from '@/lib/apiFetch'
 import { formatHuDateTime } from '@/lib/formatDate'
 import { useItem, useUpdate } from '@/lib/queries'
@@ -74,8 +75,6 @@ interface VerzioTartalom extends VerzioInfo {
   translations: Record<string, Record<string, string>>
 }
 
-const FLD =
-  'h-[var(--field)] rounded-[9px] border border-border-2 bg-surface px-[11px] text-[13px] text-fg'
 const AREA =
   'min-h-[260px] w-full flex-1 resize-y rounded-[9px] border border-border-2 bg-surface p-[11px] font-mono text-[12.5px] leading-[1.5] text-fg'
 const CHIP =

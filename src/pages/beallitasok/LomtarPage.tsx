@@ -17,6 +17,7 @@ import type { ReactElement } from 'react'
 import { ArrowCounterClockwise, Trash } from '@phosphor-icons/react'
 import { toast } from 'sonner'
 import { TablaAllapotSor } from '@/components/TablaAllapotSor'
+import { TD, TH } from '@/components/tabla'
 import { apiFetch } from '@/lib/apiFetch'
 import { formatHuDateTime } from '@/lib/formatDate'
 import { keys } from '@/lib/queries'
@@ -33,9 +34,6 @@ interface TrashListItem {
   deletedByName: string
   deletedAt: string
 }
-
-const TH = 'h-[38px] px-[14px] text-left text-[12px] font-medium uppercase tracking-[0.05em] text-fg-2'
-const TD = 'h-[var(--row)] border-t border-border px-[14px] text-[var(--fs-sm)]'
 
 export function LomtarPage(): ReactElement {
   const { data, isLoading, error, refetch } = useQuery({
