@@ -1,8 +1,9 @@
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import Fastify from 'fastify'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CurrentUser } from '../lib/authPlugin.js'
 
 const workDir = mkdtempSync(path.join(tmpdir(), 'pp-pdf-'))
@@ -51,7 +52,14 @@ vi.mock('puppeteer-core', () => ({
 
 const { registerErrorHandler } = await import('../lib/errorHandler.js')
 const { registerAuthPlugins, COOKIE_NAME } = await import('../lib/authPlugin.js')
+const { closeDatabase, getSqlite, openDatabase } = await import('../db/connection.js')
+const { runMigrations } = await import('../db/migrate.js')
 const { pdfRoutes, safePdfFilename } = await import('./pdf.js')
+
+const pino = (await import('pino')).default
+const silentLog = pino({ level: 'silent' })
+/** A valódi migrációs mappa — a mockolt config nem tartalmazza. */
+const migrationsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../db/migrations')
 
 async function buildTestApp() {
   const app = Fastify({ logger: false })
@@ -62,13 +70,29 @@ async function buildTestApp() {
   return app
 }
 
-/** A valódi `requireRole('admin')` guardon átfutó munkamenet-süti. */
+/**
+ * A valódi `requireRole('admin')` guardon átfutó munkamenet-süti — VALÓDI
+ * `users` sorral: a v4.1.0 óta a szerepet az adatbázis mondja meg, sor nélkül
+ * a süti 401-et kapna (`refreshSessionUser`).
+ */
 function sutivel(app: Awaited<ReturnType<typeof buildTestApp>>, role: CurrentUser['role']) {
-  const token = app.jwt.sign({ sub: 'u-1', name: 'Teszt Elek', role })
+  const id = `u-${role}`
+  getSqlite()
+    .prepare('INSERT OR REPLACE INTO users (id, name, role, active) VALUES (?, ?, ?, 1)')
+    .run(id, 'Teszt Elek', role)
+  const token = app.jwt.sign({ sub: id, name: 'Teszt Elek', role })
   return { [COOKIE_NAME]: token }
 }
 
+beforeEach(async () => {
+  closeDatabase()
+  const dir = mkdtempSync(path.join(tmpdir(), 'pp-pdf-db-'))
+  const { sqlite } = openDatabase(path.join(dir, 'teszt.sqlite'), silentLog)
+  await runMigrations({ sqlite, log: silentLog, dir: migrationsDir })
+})
+
 afterEach(() => {
+  closeDatabase()
   state.pdfEngine = 'chromium'
   state.pdfChromiumPath = '/hamis/chrome'
   state.pdfArchiveDir = null

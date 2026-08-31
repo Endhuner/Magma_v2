@@ -16,6 +16,7 @@ import type { FastifyInstance } from 'fastify'
 import { DEFAULT_ROLE_PERMISSIONS } from '@produktivpro/contracts'
 import { buildTestApp, sessionCookies } from '../test/helpers.js'
 import { broadcast } from '../lib/sseBroadcaster.js'
+import { getSqlite } from '../db/connection.js'
 
 let app: FastifyInstance
 let admin: Record<string, string>
@@ -139,5 +140,28 @@ describe('GET /events — feliratkozónkénti szűrés (F3)', () => {
   it('munkamenet nélkül 401 — az auth-őr változatlanul fut', async () => {
     const res = await app.inject({ method: 'GET', url: '/api/v1/events' })
     expect(res.statusCode).toBe(401)
+  })
+
+  it('a DEAKTIVÁLT felhasználó NYITOTT folyama is elhallgat és lezárul', async () => {
+    const olvas = await nyitFolyam(operator)
+    await kiad('attendance', 'elotte-sav')
+    expect(olvas()).toContain('elotte-sav')
+
+    getSqlite().prepare("UPDATE users SET active = 0 WHERE role = 'operator'").run()
+
+    await kiad('attendance', 'utana-sav')
+    expect(olvas()).not.toContain('utana-sav')
+    expect(nyitott[nyitott.length - 1]?.readableEnded).toBe(true)
+  })
+
+  it('a nyitott folyam a menet közbeni SZEREP-váltást is azonnal követi', async () => {
+    const olvas = await nyitFolyam(operator)
+    await kiad('orders', 'elotte-rendeles')
+    expect(olvas()).not.toContain('elotte-rendeles') // operátor: orders 'none'
+
+    getSqlite().prepare("UPDATE users SET role = 'admin' WHERE id = 'teszt-operator'").run()
+
+    await kiad('orders', 'utana-rendeles')
+    expect(olvas()).toContain('utana-rendeles')
   })
 })

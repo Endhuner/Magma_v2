@@ -45,7 +45,8 @@ vi.mock('../config.js', () => ({
 }))
 
 const { config } = await import('../config.js')
-const { closeDatabase, openDatabase } = await import('../db/connection.js')
+const { closeDatabase, getDb, openDatabase } = await import('../db/connection.js')
+const { users } = await import('../db/schema.js')
 const { registerAuthPlugins, COOKIE_NAME } = await import('../lib/authPlugin.js')
 const { DEV_USER } = await import('../lib/authGuards.js')
 const { runMigrations } = await import('../db/migrate.js')
@@ -131,15 +132,25 @@ export async function buildTestApp(opts: { auth?: boolean } = {}): Promise<Fasti
 }
 
 /**
- * Munkamenet-süti az `inject`-hez, adott szereppel. Az azonosító alapból a
- * `seedDevBypassUser`-rel létrehozott VALÓDI sor — enélkül az audit-írás
- * idegenkulcsa (`audit_log.user_id`) az első mutációnál elbukna.
+ * Munkamenet-süti az `inject`-hez, adott szereppel — és a hozzá tartozó VALÓDI
+ * `users` sor.
+ *
+ * A v4.1.0 óta a szerepet és az aktív állapotot az ADATBÁZIS mondja meg
+ * (`refreshSessionUser`), a token csak azonosít: egy sor nélküli süti 401-et
+ * kapna. Szerepenként külön sor kell, mert egy teszt gyakran adminként ÉS
+ * operátorként is hív ugyanabban a menetben. A sor egyben az audit-írás
+ * idegenkulcsát (`audit_log.user_id`) is kielégíti.
  */
 export function sessionCookies(
   app: FastifyInstance,
   role: 'admin' | 'operator' | 'viewer',
-  userId: string = DEV_USER.id,
+  userId: string = `teszt-${role}`,
 ): Record<string, string> {
+  getDb()
+    .insert(users)
+    .values({ id: userId, name: DEV_USER.name, role, active: true })
+    .onConflictDoUpdate({ target: users.id, set: { role, active: true } })
+    .run()
   return { [COOKIE_NAME]: app.jwt.sign({ sub: userId, name: DEV_USER.name, role }) }
 }
 
