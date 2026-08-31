@@ -46,6 +46,9 @@ const ValtozasnaploPage = lazy(() =>
   import('./pages/beallitasok/ValtozasnaploPage').then((m) => ({ default: m.ValtozasnaploPage })),
 )
 const VevokPage = lazy(() => import('./pages/VevokPage').then((m) => ({ default: m.VevokPage })))
+const TermekekPage = lazy(() =>
+  import('./pages/TermekekPage').then((m) => ({ default: m.TermekekPage })),
+)
 const HaviIvPage = lazy(() =>
   import('./pages/jelenlet/HaviIvPage').then((m) => ({ default: m.HaviIvPage })),
 )
@@ -78,6 +81,7 @@ const OLDAL_PATH: Partial<Record<string, ComponentType>> = {
   '/beallitasok/riportok': ValtozasnaploPage,
   '/beallitasok/sablonok': SablonokPage,
   '/rendelesek/vevok': VevokPage,
+  '/rendelesek/termekek': TermekekPage,
   '/jelenlet': KioszkPage,
   '/jelenlet/napi': NapiListaPage,
   '/jelenlet/havi-iv': HaviIvPage,
