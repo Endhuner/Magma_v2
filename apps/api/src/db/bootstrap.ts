@@ -233,7 +233,9 @@ export async function bootstrap(opts: BootstrapOptions): Promise<BootstrapResult
   }
   log.info(`[config] DATA_DIR=${config.dataDir} (írható)`)
 
-  // A mentési mappa hiánya NEM indulási feltétel, de látszania kell.
+  // A mentési mappa hiánya önmagában NEM indulási feltétel (üres adatbázison
+  // nincs mit menteni) — de ha van FÜGGŐ migráció, a runMigrations megállítja
+  // az indulást, mert a 0003 óta a migrációk tábla-újraépítést is végeznek.
   const backupDir = testWritable(config.backupDir)
   if (!backupDir.writable) {
     degraded.push(`BACKUP_DIR nem írható: ${config.backupDir}`)
@@ -255,12 +257,17 @@ export async function bootstrap(opts: BootstrapOptions): Promise<BootstrapResult
 
   // 4. Mentés + migráció (a mentés a runMigrations belsejében fut, a
   // pending migrációk futtatása ELŐTT — lásd migrate.ts).
+  //
+  // A mentési mappát AKKOR IS átadjuk, ha az írhatósági próba elbukott: a
+  // döntést egyedül a runMigrations hozza meg, ott van együtt a két tény
+  // (van-e mit menteni, van-e mit migrálni). A korábbi `undefined` némán
+  // kihagyta a mentést, és a migráció mentés nélkül futott le.
   let migrations: MigrationStatus
   if (config.migrateOnStart) {
     migrations = await runMigrations({
       sqlite,
       log,
-      backupDir: backupDir.writable ? config.backupDir : undefined,
+      backupDir: config.backupDir,
     })
   } else {
     migrations = inspectMigrations(sqlite)

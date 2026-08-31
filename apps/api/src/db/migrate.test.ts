@@ -5,6 +5,7 @@ import path from 'node:path'
 import pino from 'pino'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
+  MigrationBackupError,
   MigrationSetupError,
   MissingMigrationFileError,
   OrphanMigrationFileError,
@@ -103,6 +104,45 @@ describe('runMigrations', () => {
     const backups = readdirSync(backupDir).filter((f) => f.endsWith('.sqlite'))
     expect(backups).toHaveLength(1)
     expect(backups[0]).toMatch(/migracio-elott\.sqlite$/)
+  })
+
+  /**
+   * Elrontott mentési útvonal: a helyén FÁJL áll, így a `mkdirSync` biztosan
+   * elszáll — jogosultság-piszkálás nélkül, rendszergazdaként futtatva is.
+   */
+  function brokenBackupDir(): string {
+    const file = path.join(root, 'mentesek-fajl')
+    writeFileSync(file, 'ez nem mappa', 'utf-8')
+    return file
+  }
+
+  it('a sikertelen migráció-előtti mentés MEGÁLLÍTJA a futást, az adatbázis migrálatlan marad', async () => {
+    writeMigration('0000_alap', 'CREATE TABLE alap (id TEXT PRIMARY KEY);')
+    writeJournal(['0000_alap'])
+    await runMigrations({ sqlite, log, dir: migrationsDir, backupDir })
+
+    writeMigration('0001_uj', 'CREATE TABLE uj (id TEXT PRIMARY KEY);')
+    writeJournal(['0000_alap', '0001_uj'])
+
+    await expect(
+      runMigrations({ sqlite, log, dir: migrationsDir, backupDir: brokenBackupDir() })
+    ).rejects.toBeInstanceOf(MigrationBackupError)
+
+    // A 0003 óta a migrációk tábla-újraépítést is végeznek: mentés nélkül egy
+    // rosszul sikerült futásból nincs visszaút, ezért el sem indulhat.
+    expect(tableExists('uj')).toBe(false)
+    expect(inspectMigrations(sqlite, migrationsDir).applied).toEqual(['0000_alap'])
+  })
+
+  it('ha nincs függő migráció, a mentés meg sem próbálkozik (a rossz mentés-útvonal sem baj)', async () => {
+    writeMigration('0000_alap', 'CREATE TABLE alap (id TEXT PRIMARY KEY);')
+    writeJournal(['0000_alap'])
+    await runMigrations({ sqlite, log, dir: migrationsDir, backupDir })
+
+    const status = await runMigrations({ sqlite, log, dir: migrationsDir, backupDir: brokenBackupDir() })
+
+    expect(status.ok).toBe(true)
+    expect(status.pending).toEqual([])
   })
 
   it('az "already exists" hibát tűri (idempotencia), de a migrációt alkalmazottnak jelöli', async () => {

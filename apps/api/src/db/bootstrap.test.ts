@@ -375,6 +375,46 @@ describe('bootstrap() — integráció (valódi mappa, valódi SQLite)', () => {
     const liveColumns = getSqlite().prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>
     expect(liveColumns.map((c) => c.name)).toContain('proba')
   })
+
+  it('nem menthető BACKUP_DIR + függő migráció → az indulás MEGÁLL, a séma érintetlen marad', async () => {
+    const { bootstrap } = await import('./bootstrap.js')
+    const { getSqlite } = await import('./connection.js')
+
+    await bootstrap({ log, hashPin: (pin) => `hash:${pin}` })
+
+    // Ugyanaz a "új verzió érkezik" helyzet, mint fent — csak a mentési mappa
+    // helyén FÁJL áll, tehát a mentés biztosan elszáll.
+    const upgradeDir = path.join(root, 'migrations-v2')
+    mkdirSync(path.join(upgradeDir, 'meta'), { recursive: true })
+    writeFileSync(
+      path.join(upgradeDir, '0000_vaz.sql'),
+      readFileSync(path.join(REAL_MIGRATIONS_DIR, '0000_vaz.sql'), 'utf-8')
+    )
+    writeFileSync(path.join(upgradeDir, '0001_teszt_oszlop.sql'), 'ALTER TABLE `users` ADD `proba` text;')
+    writeFileSync(
+      path.join(upgradeDir, 'meta', '_journal.json'),
+      JSON.stringify({
+        version: '7',
+        dialect: 'sqlite',
+        entries: [
+          { idx: 0, version: '6', when: 1_700_000_000_000, tag: '0000_vaz', breakpoints: true },
+          { idx: 1, version: '6', when: 1_700_000_000_001, tag: '0001_teszt_oszlop', breakpoints: true },
+        ],
+      })
+    )
+    configMock.migrationsDir = upgradeDir
+    const mentesHelyettFajl = path.join(root, 'mentesek-fajl')
+    writeFileSync(mentesHelyettFajl, 'ez nem mappa', 'utf-8')
+    configMock.backupDir = mentesHelyettFajl
+
+    // Az üzenet mondja meg az üzemeltetőnek, mit tegyen — ez megy a stderr-re.
+    await expect(bootstrap({ log, hashPin: (pin) => `hash:${pin}` })).rejects.toThrow(
+      /a migráció ELŐTTI mentés nem sikerült/
+    )
+
+    const columns = getSqlite().prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>
+    expect(columns.map((c) => c.name)).not.toContain('proba')
+  })
 })
 
 /**

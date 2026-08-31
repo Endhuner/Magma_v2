@@ -70,6 +70,27 @@ export class MissingMigrationFileError extends MigrationDriftError {
   }
 }
 
+/**
+ * A migráció ELŐTTI mentés nem készült el — a migráció ilyenkor el sem indul.
+ *
+ * A 0003 óta a migrációk nem kizárólag additívak (tábla-újraépítés + adat-
+ * átképzés), így egy SIKERES, de rosszul képző futásból a mentés az egyetlen
+ * visszaút. Mentés nélkül nem vállaljuk.
+ */
+export class MigrationBackupError extends Error {
+  readonly code = 'INTEGRITY' as const
+  constructor(backupDir: string, cause: unknown) {
+    super(
+      `[migrate] a migráció ELŐTTI mentés nem sikerült (${backupDir}): ` +
+        `${cause instanceof Error ? cause.message : String(cause)} — a migrációk a 0003 óta nem ` +
+        'kizárólag additívak (tábla-újraépítés), ezért mentés nélkül nem futnak le. ' +
+        'Tedd írhatóvá a mentési mappát, vagy állítsd a BACKUP_DIR-t egy írható helyre.'
+    )
+    this.name = 'MigrationBackupError'
+    this.cause = cause
+  }
+}
+
 /** Egy migráció SQL-je szállt el. */
 export class MigrationFailedError extends Error {
   readonly code = 'INTEGRITY' as const
@@ -297,18 +318,19 @@ export async function runMigrations(opts: RunMigrationsOptions): Promise<Migrati
       `${before.pending.length} migráció futtatása…`
   )
 
-  // Üres, most létrejött adatbázisnál nincs mit menteni.
+  // Üres, most létrejött adatbázisnál nincs mit menteni: ott a hibás mentési
+  // útvonal sem akadály (nincs mit elveszíteni).
+  //
+  // Ha VAN mit menteni, a sikeres mentés KÖTELEZŐ. A migrációk a 0003 óta nem
+  // kizárólag additívak — az `orders` tábláját újraépíti és az állapotokat
+  // átképezi. A migrációnkénti tranzakció csak a futás KÖZBENI összeomlás ellen
+  // véd; egy sikeresen lefutó, de éles adaton rosszul képző migrációból
+  // kizárólag a mentés a visszaút.
   if (backupDir && before.applied.length > 0) {
     try {
       await backupBeforeMigration(sqlite, backupDir, log)
     } catch (err) {
-      // ponytail: a sikertelen mentés HANGOS, de nem blokkolja az indulást — a
-      // migrációink kizárólag additívak. Ha ez valaha destruktívvá válik, ezt az
-      // ágat fail-fastra kell cserélni.
-      log.error(
-        { err },
-        `[migrate] a migráció előtti mentés NEM sikerült (${backupDir}) — a migráció ennek ellenére lefut`
-      )
+      throw new MigrationBackupError(backupDir, err)
     }
   }
 
