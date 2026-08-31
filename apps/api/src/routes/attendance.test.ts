@@ -690,7 +690,63 @@ describe('kioszk-rács (GET /attendance/kiosk)', () => {
     expect(opA?.onLeave).toBe(false)
     expect(opB?.onLeave).toBe(true)
   })
+
+  it('az éjfélen átnyúló NYITOTT sáv is látszik a mai rácsban (offline bélyegzés-vesztés)', () => {
+    // A tegnap 19:00-kor nyitott sáv `work_date`-je tegnapi — a naptári napra
+    // szűrő rács üres kártyát mutatott, a kártya „Érkezés"-t kínált annak, aki
+    // KIlépni jött, és a sor `in`-t rögzített, amit a visszajátszás 400-zal
+    // dobott. A bélyegzés ilyenkor elveszett.
+    const tegnap = maHelyi(-1)
+    insertPunch({
+      id: 'ejfelen-at',
+      employeeId: OP_A.id,
+      workDate: tegnap,
+      inAt: `${tegnap}T19:00:00.000Z`,
+      outAt: null,
+    })
+    return app
+      .inject({ method: 'GET', url: '/api/v1/attendance/kiosk' })
+      .then((res) => {
+        const body = res.json() as {
+          employees: Array<{ id: string; punches: Array<{ id: string; outAt: string | null }> }>
+        }
+        const opA = body.employees.find((e) => e.id === OP_A.id)
+        expect(opA?.punches.map((p) => p.id)).toEqual(['ejfelen-at'])
+        expect(opA?.punches[0]?.outAt).toBeNull()
+      })
+  })
+
+  it('a tegnapi LEZÁRT sáv továbbra sem látszik — a kitettség nem tágul', async () => {
+    const tegnap = maHelyi(-1)
+    insertPunch({
+      id: 'tegnap-lezart',
+      employeeId: OP_A.id,
+      workDate: tegnap,
+      inAt: `${tegnap}T19:00:00.000Z`,
+      outAt: `${tegnap}T22:00:00.000Z`,
+    })
+    const res = await app.inject({ method: 'GET', url: '/api/v1/attendance/kiosk' })
+    const body = res.json() as { employees: Array<{ id: string; punches: unknown[] }> }
+    expect(body.employees.find((e) => e.id === OP_A.id)?.punches).toEqual([])
+  })
+
+  it('a MAI nyitott sáv nem duplikálódik', async () => {
+    const ma = maHelyi()
+    insertPunch({
+      id: 'mai-nyitott',
+      employeeId: OP_A.id,
+      workDate: ma,
+      inAt: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+      outAt: null,
+    })
+    const res = await app.inject({ method: 'GET', url: '/api/v1/attendance/kiosk' })
+    const body = res.json() as { employees: Array<{ id: string; punches: Array<{ id: string }> }> }
+    expect(body.employees.find((e) => e.id === OP_A.id)?.punches.map((p) => p.id)).toEqual([
+      'mai-nyitott',
+    ])
+  })
 })
+
 
 describe('offline sor visszajátszása (POST /attendance/offline-punch)', () => {
   it('érkezés-távozás kör: 201 majd 200, kiosk-offline forrással, auditáltan', async () => {

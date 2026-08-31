@@ -705,10 +705,26 @@ export async function attendanceRoutes(app: FastifyInstance): Promise<void> {
       .orderBy(users.name)
       .all()
 
+    // A mai sávok ÉS a még nyitott sáv — utóbbi `work_date`-től függetlenül.
+    // Az éjszakai műszak sávja a KEZDŐ nap dátumát viseli, ezért a naptári
+    // napra szűrő rács a tegnap 19:00-kor bejelentkezett dolgozónál üres
+    // kártyát mutatott: „Érkezés"-t kínált annak, aki KIlépni jött. Online ez
+    // kozmetikai (a `/attendance/punch` szerver-oldalon dönt irányt), OFFLINE
+    // viszont a sor `in`-t rögzített, amit a visszajátszás az átfedés-őrrel
+    // 400-zal dobott — a bélyegzés elveszett.
+    //
+    // KITETTSÉG: a jóváhagyott kör „a mai sávok + az aktív dolgozók neve"; egy
+    // tegnap nyitott sáv be-időbélyege ugyanaz az adatfajta ugyanarról a
+    // dolgozóról, tehát a kör érdemben nem tágul. Lezárt tegnapi sáv továbbra
+    // sem kerül ki.
+    //
+    // ponytail: EGY lekérdezés `or`-ral, nem kettő + egyesítés — a duplikátum
+    // így fel sem merül (dolgozónként legfeljebb egy nyitott sáv van, ezt a
+    // részleges unique index garantálja).
     const todaysPunches = db
       .select()
       .from(attendancePunches)
-      .where(eq(attendancePunches.workDate, date))
+      .where(or(eq(attendancePunches.workDate, date), isNull(attendancePunches.outAt)))
       .orderBy(attendancePunches.inAt)
       .all()
     const punchesByEmployee = new Map<string, Array<{ id: string; inAt: string; outAt: string | null }>>()
