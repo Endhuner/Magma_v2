@@ -68,12 +68,15 @@ type Options = {
   sourceFile: string
   /** `null` csak próbafuttatásnál — ilyenkor eldobható ideiglenes mappába építünk. */
   targetFile: string | null
-  reportFile: string
+  /** `null` = még nincs helye: a cél nélküli próbafuttatás ideiglenes mappájába kerül. */
+  reportFile: string | null
   migrationsFolder: string
   decisionsFile: string | null
   dryRun: boolean
   acceptRaw: boolean
   overwrite: boolean
+  /** Az app `TRASH_RETENTION_DAYS` értéke — csak a lomtár-figyelmeztetés számolásához. */
+  trashRetentionDays: number
 }
 
 /** Kézi döntések — a duplikált vevőnév feloldása normalizált kulcs → id. */
@@ -93,6 +96,7 @@ export function readOptions(argv?: string[]): Options {
       'dry-run': { type: 'boolean', default: false },
       'nyers-elfogadasa': { type: 'boolean', default: false },
       felulir: { type: 'boolean', default: false },
+      'lomtar-napok': { type: 'string' },
     },
     allowPositionals: false,
   })
@@ -111,14 +115,21 @@ export function readOptions(argv?: string[]): Options {
   return {
     sourceFile: path.resolve(values.forras),
     targetFile,
-    reportFile: path.resolve(
-      values.riport ?? (targetFile ? path.join(path.dirname(targetFile), 'migration-report.md') : 'migration-report.md'),
-    ),
+    // Cél nélküli próbafuttatásnál `null`: a riport az eldobható mappába megy,
+    // NEM a munkakönyvtárba (ami tipikusan a repó gyökere volna).
+    reportFile: values.riport
+      ? path.resolve(values.riport)
+      : targetFile
+        ? path.join(path.dirname(targetFile), 'migration-report.md')
+        : null,
     migrationsFolder: path.resolve(values.migraciok ?? path.join(HERE, '..', 'apps', 'api', 'src', 'db', 'migrations')),
     decisionsFile: values.dontesek ? path.resolve(values.dontesek) : null,
     dryRun,
     acceptRaw: values['nyers-elfogadasa'] === true,
     overwrite: values.felulir === true,
+    // A process.env-et csak a config.ts olvashatja (lint-szabály), az ETL pedig
+    // szándékosan nem importálja a configot — ezért kapcsoló, az app alapértékével.
+    trashRetentionDays: Number(values['lomtar-napok'] ?? 30),
   }
 }
 
@@ -336,6 +347,14 @@ export const SKIPPED_TABLES: Record<string, string> = {
   attendance_entries: 'a jelenlét ÜRES adatbázissal indul (ld. lent)',
   __drizzle_migrations: 'a forrás migrációs naplója, nem üzleti adat',
 }
+
+/**
+ * Forrás-táblák, amiket nem terv, hanem EGYEDI lépés visz át — a
+ * `checkUnplannedSourceTables` másképp joggal panaszkodna rájuk.
+ * (A `machines`, `customers`, `products`, `app_settings`, `delivery_notes` a
+ * `PLANS`-ban van, a sablon-táblák pedig a `SKIPPED_TABLES`-ben.)
+ */
+const CUSTOM_STEP_SOURCES: readonly string[] = ['machine_maintenance']
 
 // ----------------------------------------------------------------------
 // Duplikált vevőnevek automatikus összevonása
@@ -1077,6 +1096,45 @@ function migrateAttendance(ctx: Ctx): void {
   })
 }
 
+/**
+ * A forrás VALÓDI tábláinak felsorolása — enélkül a migrációs ciklus csak a
+ * `PLANS`-t járja be, a kihagyott-táblák riportsor pedig csak a fix
+ * `SKIPPED_TABLES`-t, tehát egy harmadik tábla (pl. a friss mentésben ott lévő
+ * `tools`) NÉMÁN, zöld kapu mögött veszne el. Séma-panasz = a kapu megbukik.
+ */
+function checkUnplannedSourceTables(ctx: Ctx): void {
+  const planned = new Set([...PLANS.map((plan) => plan.source), ...Object.keys(SKIPPED_TABLES), ...CUSTOM_STEP_SOURCES])
+  const tables = ctx.source
+    .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`)
+    .all() as { name: string }[]
+  for (const { name } of tables) {
+    if (planned.has(name)) continue
+    ctx.reporter.schemaIssue(
+      `A forrásban van "${name}" (${tableCount(ctx.source, name)} sor), amit egyetlen terv sem visz át ` +
+        `és nincs is tudatosan kihagyva. Vedd fel a PLANS tömbbe, vagy sorold a SKIPPED_TABLES közé indoklással.`,
+    )
+  }
+}
+
+/**
+ * A lomtár retenciója az app SAJÁT dolga, de az operátorra nézve meglepetés:
+ * az ELSŐ INDÍTÁSKOR a `TRASH_RETENTION_DAYS`-nél régebbi sorok VÉGLEG törlődnek
+ * (mentés sem készül róluk, mert függő migráció nélkül az sem fut). A riport
+ * „trash 6"-ot mutatna, az app meg 0-t — ezért itt előre szólunk.
+ * A `deleted_at`-et SZÁNDÉKOSAN nem írjuk át: az a történelem meghamisítása volna.
+ */
+function warnAboutTrashRetention(ctx: Ctx, days: number): void {
+  if (!tableExists(ctx.source, 'trash')) return
+  const cutoff = new Date(Date.now() - days * 86_400_000).toISOString()
+  const row = ctx.source.prepare(`SELECT COUNT(*) AS c FROM "trash" WHERE deleted_at < ?`).get(cutoff) as { c: number }
+  if (row.c === 0) return
+  ctx.reporter.note(
+    `Lomtár: ${row.c} sor régebbi ${days} napnál (TRASH_RETENTION_DAYS). Ezeket az alkalmazás az ELSŐ ` +
+      `INDÍTÁSKOR VÉGLEG törli, és mentés sem készül róluk. Ha meg akarod tartani őket, indítás előtt emeld meg a ` +
+      `TRASH_RETENTION_DAYS értékét. (Az ETL a deleted_at-et szándékosan nem írja át.)`,
+  )
+}
+
 // ----------------------------------------------------------------------
 // Fő folyamat
 // ----------------------------------------------------------------------
@@ -1102,7 +1160,10 @@ function buildTarget(workFile: string, migrationsFolder: string): Db {
     const candidate = `${workFile}${suffix}`
     if (fs.existsSync(candidate)) fs.rmSync(candidate)
   }
-  fs.mkdirSync(path.dirname(workFile), { recursive: true })
+  // Az elgépelt --cel némán egész könyvtárfát húzna fel — legalább szóljunk róla.
+  const parent = path.dirname(workFile)
+  if (!fs.existsSync(parent)) out(`[migrate] FIGYELEM: a cél szülőkönyvtára nem létezett, létrehozom: ${parent}`)
+  fs.mkdirSync(parent, { recursive: true })
   if (!fs.existsSync(migrationsFolder)) throw new Error(`A v4 migrációs mappa nem található: ${migrationsFolder}`)
   const db = new Database(workFile)
   db.pragma('journal_mode = WAL')
@@ -1126,8 +1187,8 @@ function buildTarget(workFile: string, migrationsFolder: string): Db {
   return db
 }
 
-function main(): number {
-  const options = readOptions()
+export function main(argv?: string[]): number {
+  const options = readOptions(argv)
 
   if (options.targetFile !== null) {
     if (options.sourceFile === options.targetFile) {
@@ -1145,6 +1206,7 @@ function main(): number {
   // Próbafuttatásnál cél nélkül is kell egy építési hely — eldobható mappába.
   const scratchDir = options.targetFile === null ? fs.mkdtempSync(path.join(os.tmpdir(), 'produktivpro-etl-')) : null
   const workFile = options.targetFile !== null ? `${options.targetFile}.epito` : path.join(scratchDir!, 'epito.sqlite')
+  const reportFile = options.reportFile ?? path.join(scratchDir!, 'migration-report.md')
 
   out(`[migrate] ETL v${APP_VERSION}`)
   out(`[migrate] forrás (csak olvasás): ${options.sourceFile}`)
@@ -1152,7 +1214,7 @@ function main(): number {
     `[migrate] cél:                   ${options.targetFile ?? '(nincs — próbafuttatás eldobható mappába épít)'}` +
       `${options.targetFile !== null && options.dryRun ? '  (próbafuttatás — nem jön létre)' : ''}`,
   )
-  out(`[migrate] riport:                ${options.reportFile}`)
+  out(`[migrate] riport:                ${reportFile}`)
 
   const source = openSource(options.sourceFile)
   const target = buildTarget(workFile, options.migrationsFolder)
@@ -1234,11 +1296,13 @@ function main(): number {
     for (const [table, reason] of Object.entries(SKIPPED_TABLES)) {
       reporter.skippedTable({ table, rows: tableExists(source, table) ? tableCount(source, table) : 0, reason })
     }
+    checkUnplannedSourceTables(ctx)
+    warnAboutTrashRetention(ctx, options.trashRetentionDays)
 
     const failures = gateFailures(reporter.report)
-    fs.mkdirSync(path.dirname(options.reportFile), { recursive: true })
-    fs.writeFileSync(options.reportFile, renderReport(reporter.report), 'utf8')
-    out(`[migrate] riport kiírva: ${options.reportFile}`)
+    fs.mkdirSync(path.dirname(reportFile), { recursive: true })
+    fs.writeFileSync(reportFile, renderReport(reporter.report), 'utf8')
+    out(`[migrate] riport kiírva: ${reportFile}`)
 
     if (options.dryRun) {
       out('[migrate] próbafuttatás — a cél adatbázis nem jött létre.')
@@ -1254,7 +1318,7 @@ function main(): number {
     if (failures.length > 0) {
       err('[migrate] ÉLESÍTÉSI KAPU: ELUTASÍTVA — semmi nem került kiírásra.')
       for (const failure of failures) err(`  - ${failure}`)
-      err(`[migrate] részletek: ${options.reportFile}`)
+      err(`[migrate] részletek: ${reportFile}`)
       return 1
     }
 
@@ -1276,7 +1340,8 @@ function main(): number {
         if (fs.existsSync(candidate)) fs.rmSync(candidate)
       }
     }
-    if (scratchDir) fs.rmSync(scratchDir, { recursive: true, force: true })
+    // Az eldobható mappát NEM töröljük: a riport benne van, és az a futtatás
+    // egyetlen kimenete. Csak az építési fájlok tűnnek el (fent).
   }
 }
 
