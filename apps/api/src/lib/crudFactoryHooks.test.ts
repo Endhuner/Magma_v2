@@ -40,6 +40,9 @@ async function buildHookApp(hooks: {
         updateSchema: insertSchema.partial(),
         auditEntity: 'customer',
         nameField: 'name',
+        // Az URL-szegmens itt szintetikus, a jogosultság-sora viszont a
+        // valódi `customers` (ld. crudFactory `permissionResource`).
+        permissionResource: 'customers',
         ...hooks,
       })
     },

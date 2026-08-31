@@ -17,6 +17,7 @@ import { getDb, getSqlite } from '../db/connection.js'
 import { users } from '../db/schema.js'
 import { auditActorFrom, recordAudit } from '../lib/auditService.js'
 import { requireRole } from '../lib/authGuards.js'
+import { requirePermission } from '../lib/permissions.js'
 import { registerCrudRoutes } from '../lib/crudFactory.js'
 import { NotFoundError, withBusyRetry } from '../lib/errors.js'
 import { hashPin } from '../lib/passwords.js'
@@ -76,7 +77,7 @@ export async function usersRoutes(app: FastifyInstance): Promise<void> {
    */
   app.put<{ Params: { id: string } }>(
     '/users/:id/pin',
-    { preHandler: requireRole('admin') },
+    { preHandler: [requireRole('admin'), requirePermission('users')] },
     async (req) => {
       const { pin } = setPinBodySchema.parse(req.body)
       const db = getDb()

@@ -16,6 +16,7 @@ import type { FastifyInstance } from 'fastify'
 import ExcelJS from 'exceljs'
 import { formatMinutes } from '@produktivpro/contracts'
 import { requireRole } from '../lib/authGuards.js'
+import { requirePermission } from '../lib/permissions.js'
 import { attendanceListQuerySchema, fetchAttendanceList, STALE_OPEN_HOURS } from './attendance.js'
 
 /**
@@ -53,7 +54,7 @@ function fileStamp(from: string | undefined, to: string | undefined): string {
 
 export async function attendanceExportRoutes(app: FastifyInstance): Promise<void> {
   /** Mások munkaideje HR-adat, ezért az export is adminjog (spec 5.5). */
-  app.get('/attendance/export.xlsx', { preHandler: requireRole('admin') }, async (req, reply) => {
+  app.get('/attendance/export.xlsx', { preHandler: [requireRole('admin'), requirePermission('attendance')] }, async (req, reply) => {
     // A `limit`/`offset` az exportnál nem a hívóé — a szűrőket viszont
     // ugyanaz a séma validálja, mint a listánál (38. döntés: `parse`, a
     // ZodError-t a közös hibakezelő fordítja borítékká).

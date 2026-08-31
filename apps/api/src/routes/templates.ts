@@ -25,6 +25,7 @@ import { getSqlite } from '../db/connection.js'
 import { documentTemplates, templateBindings } from '../db/schema.js'
 import { requireAuth } from '../lib/authGuards.js'
 import { registerCrudRoutes } from '../lib/crudFactory.js'
+import { requirePermission } from '../lib/permissions.js'
 import { InternalError, NotFoundError, ValidationError } from '../lib/errors.js'
 import { isContentChange, recordTemplateVersion } from '../lib/templateVersionService.js'
 
@@ -99,6 +100,7 @@ export async function templatesRoutes(app: FastifyInstance): Promise<void> {
     sortable: ['name', 'kind', 'updatedAt'],
     defaultSort: 'name',
     permissions: ADMIN_ONLY,
+    permissionResource: 'templates',
     beforeCreate: (row) => {
       // A row itt már szerializált (a translations string) — a parseTranslations kezeli.
       throwIfInvalid(
@@ -130,6 +132,7 @@ export async function templatesRoutes(app: FastifyInstance): Promise<void> {
       .partial(),
     auditEntity: 'templateBinding',
     permissions: ADMIN_ONLY,
+    permissionResource: 'templates',
     beforeCreate: (values) =>
       assertBindingValid(values.kind, values.templateId, values.scope, values.scopeId),
     beforeUpdate: (before, patch) =>
@@ -141,7 +144,9 @@ export async function templatesRoutes(app: FastifyInstance): Promise<void> {
       ),
   })
 
-  app.get('/document-templates/:id/versions', { preHandler: requireAuth }, (req) => {
+  const olvasas = { preHandler: [requireAuth, requirePermission('templates')] }
+
+  app.get('/document-templates/:id/versions', olvasas, (req) => {
     const { id } = versionsParams.parse(req.params)
     const items = getSqlite()
       .prepare(
@@ -152,7 +157,7 @@ export async function templatesRoutes(app: FastifyInstance): Promise<void> {
     return { items, total: items.length }
   })
 
-  app.get('/document-templates/:id/versions/:version', { preHandler: requireAuth }, (req) => {
+  app.get('/document-templates/:id/versions/:version', olvasas, (req) => {
     const p = versionParams.parse(req.params)
     const row = getSqlite()
       .prepare(

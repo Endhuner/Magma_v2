@@ -26,7 +26,14 @@ vi.mock('../config.js', () => ({
     // Nincs valódi bejelentkezés a teszt-úton — a gyár minden hívása admin
     // munkamenettel fut, hogy a szerep-védett végpontok (audit-log, trash) is
     // elérhetők legyenek JWT nélkül.
+    //
+    // KIVÉTEL: `buildTestApp({ auth: true })` esetén ezt a mezőt FALSE-ra
+    // állítjuk, és valódi JWT-süti dönt a szerepről — a jogosultság-mátrix
+    // tesztjei csak így tudnak operátorként/megtekintőként hívni.
     devAuthBypass: true,
+    jwtSecret: 'teszt-titok-'.padEnd(48, 'x'),
+    sessionTtlSeconds: 3600,
+    cookieSecure: false,
     defaultAuditUser: 'rendszer',
     // A pdf-route-hoz (pdfEntity.test.ts): a motor „elérhető", de a
     // puppeteer-core-t az érintett tesztfájl mockolja — valódi Chromium nem fut.
@@ -37,7 +44,10 @@ vi.mock('../config.js', () => ({
   },
 }))
 
+const { config } = await import('../config.js')
 const { closeDatabase, openDatabase } = await import('../db/connection.js')
+const { registerAuthPlugins, COOKIE_NAME } = await import('../lib/authPlugin.js')
+const { DEV_USER } = await import('../lib/authGuards.js')
 const { runMigrations } = await import('../db/migrate.js')
 const { seedDevBypassUser } = await import('../db/bootstrap.js')
 const { registerErrorHandler, apiNotFoundHandler } = await import('../lib/errorHandler.js')
@@ -70,7 +80,7 @@ const silentLog = pino({ level: 'silent' })
  * A `connection.ts` folyamat-szintű egyetlen kapcsolatot tart — ezért minden
  * hívás előbb lezárja az előző teszt adatbázisát, mielőtt megnyitná a sajátját.
  */
-export async function buildTestApp(): Promise<FastifyInstance> {
+export async function buildTestApp(opts: { auth?: boolean } = {}): Promise<FastifyInstance> {
   closeDatabase()
   const dir = mkdtempSync(path.join(tmpdir(), 'pp-crud-teszt-'))
   const { sqlite } = openDatabase(path.join(dir, 'teszt.sqlite'), silentLog)
@@ -89,6 +99,11 @@ export async function buildTestApp(): Promise<FastifyInstance> {
   registerErrorHandler(app)
   app.setNotFoundHandler(apiNotFoundHandler)
   registerRequestContext(app)
+
+  // A fejlesztői megkerülés minden kérést adminná tesz — a szerep-függő
+  // tesztek ezért kikapcsolják, és valódi (aláírt) munkamenet-sütit küldenek.
+  ;(config as { devAuthBypass: boolean }).devAuthBypass = opts.auth !== true
+  if (opts.auth === true) await registerAuthPlugins(app)
 
   await app.register(
     async (api) => {
@@ -113,15 +128,30 @@ export async function buildTestApp(): Promise<FastifyInstance> {
   return app
 }
 
+/**
+ * Munkamenet-süti az `inject`-hez, adott szereppel. Az azonosító alapból a
+ * `seedDevBypassUser`-rel létrehozott VALÓDI sor — enélkül az audit-írás
+ * idegenkulcsa (`audit_log.user_id`) az első mutációnál elbukna.
+ */
+export function sessionCookies(
+  app: FastifyInstance,
+  role: 'admin' | 'operator' | 'viewer',
+  userId: string = DEV_USER.id,
+): Record<string, string> {
+  return { [COOKIE_NAME]: app.jwt.sign({ sub: userId, name: DEV_USER.name, role }) }
+}
+
 /** Egy vevő létrehozása a HTTP-végponton keresztül — a válasz tartalmazza az `id`-t és a verziót. */
 export async function seedCustomer(
   app: FastifyInstance,
   overrides: Record<string, unknown> = {},
+  cookies?: Record<string, string>,
 ): Promise<{ id: string; name: string; updatedAt: string }> {
   const res = await app.inject({
     method: 'POST',
     url: '/api/v1/customers',
     payload: { name: 'Teszt Kft.', ...overrides },
+    ...(cookies ? { cookies } : {}),
   })
   return res.json() as { id: string; name: string; updatedAt: string }
 }

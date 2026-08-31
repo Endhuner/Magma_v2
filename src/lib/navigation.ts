@@ -14,6 +14,12 @@
  * SZABÁLY (kétrétegű védés): a NAV `roles` halmaza és a route-guard `allowed`
  * halmaza egyeznie kell, és a backend `permissions` külön is véd. Ez a fájl
  * csak a felület felét adja — jogosultságot NEM ad.
+ *
+ * SZABÁLY (8. terv 3. feladata): a `roles` mellé az elemek megkapják, MELYIK
+ * szerver-erőforrást használják (`resource`). A menü ebből és a szervertől
+ * kapott szintekből számol (`visibleNav`), tehát nem lehet olyan menüpont,
+ * amit a szerver úgyis 403-cal utasítana el. Aminek nincs `resource`-a, az
+ * vagy még üres oldal, vagy csak kódolt adminjoggal védett végpontot hív.
  */
 import type { Icon } from '@phosphor-icons/react'
 import {
@@ -28,12 +34,15 @@ import {
   Tag,
   Truck,
 } from '@phosphor-icons/react'
+import { levelAllows, type PermissionResource, type RoleLevels } from '@produktivpro/contracts'
 import type { UserRole } from '@/lib/auth'
 
 export interface NavItem {
   path: string
   label: string
   roles: UserRole[]
+  /** Az oldal fő szerver-erőforrása (a jogosultság-mátrix sora). */
+  resource?: PermissionResource
 }
 
 export interface NavGroup {
@@ -43,6 +52,8 @@ export interface NavGroup {
   roles: UserRole[]
   /** Almenü nélküli fő elemnél. */
   path?: string
+  /** Almenü nélküli fő elem erőforrása. */
+  resource?: PermissionResource
   /** Almenüs fő elemnél. */
   items?: NavItem[]
 }
@@ -75,11 +86,11 @@ export const NAV: NavGroup[] = [
     items: [
       { path: '/jelenlet', label: 'Kioszk', roles: AO },
       // Mások munkaideje HR-adat — a Napi lista csak adminnak (spec 5.5).
-      { path: '/jelenlet/napi', label: 'Napi lista', roles: A },
+      { path: '/jelenlet/napi', label: 'Napi lista', roles: A, resource: 'attendance' },
       // Admin bárkiét, operátor CSAK a sajátját — a backend az employeeId-t a
       // JWT-ből veszi, nem a kérésből (spec 5.5).
-      { path: '/jelenlet/havi-iv', label: 'Havi ív', roles: AO },
-      { path: '/jelenlet/szabadsagok', label: 'Szabadságok', roles: AO },
+      { path: '/jelenlet/havi-iv', label: 'Havi ív', roles: AO, resource: 'attendance' },
+      { path: '/jelenlet/szabadsagok', label: 'Szabadságok', roles: AO, resource: 'leave' },
     ],
   },
   {
@@ -88,9 +99,9 @@ export const NAV: NavGroup[] = [
     icon: ClipboardText,
     roles: AV,
     items: [
-      { path: '/rendelesek', label: 'Rendelések', roles: AV },
-      { path: '/rendelesek/vevok', label: 'Vevők', roles: A },
-      { path: '/rendelesek/termekek', label: 'Termékek', roles: A },
+      { path: '/rendelesek', label: 'Rendelések', roles: AV, resource: 'orders' },
+      { path: '/rendelesek/vevok', label: 'Vevők', roles: A, resource: 'customers' },
+      { path: '/rendelesek/termekek', label: 'Termékek', roles: A, resource: 'products' },
     ],
   },
   {
@@ -111,9 +122,9 @@ export const NAV: NavGroup[] = [
     icon: Files,
     roles: AO,
     items: [
-      { path: '/dokumentumok/szallitolevel', label: 'Szállítólevél / CMR', roles: A },
-      { path: '/dokumentumok/etikett', label: 'Etikett', roles: AO },
-      { path: '/dokumentumok/urlapok', label: 'Kitöltendő űrlapok', roles: A },
+      { path: '/dokumentumok/szallitolevel', label: 'Szállítólevél / CMR', roles: A, resource: 'pdf' },
+      { path: '/dokumentumok/etikett', label: 'Etikett', roles: AO, resource: 'pdf' },
+      { path: '/dokumentumok/urlapok', label: 'Kitöltendő űrlapok', roles: A, resource: 'pdf' },
     ],
   },
   {
@@ -134,9 +145,10 @@ export const NAV: NavGroup[] = [
     icon: Gear,
     roles: A,
     items: [
-      { path: '/beallitasok/felhasznalok', label: 'Felhasználók', roles: A },
-      { path: '/beallitasok/sablonok', label: 'Sablonok', roles: A },
-      { path: '/beallitasok/munkanaptar', label: 'Munkanaptár', roles: A },
+      { path: '/beallitasok/felhasznalok', label: 'Felhasználók', roles: A, resource: 'users' },
+      { path: '/beallitasok/sablonok', label: 'Sablonok', roles: A, resource: 'templates' },
+      { path: '/beallitasok/munkanaptar', label: 'Munkanaptár', roles: A, resource: 'settings' },
+      { path: '/beallitasok/jogosultsagok', label: 'Jogosultságok', roles: A, resource: 'settings' },
       { path: '/beallitasok/riportok', label: 'Riportok', roles: A },
       { path: '/beallitasok/mentett', label: 'Mentett fájlok', roles: A },
       { path: '/beallitasok/lomtar', label: 'Lomtár', roles: A },
@@ -150,7 +162,9 @@ export const NAV: NavGroup[] = [
  * és a fejléc-cím/morzsa is ezt hívja, nem másolja.
  */
 export function flatNav(): NavItem[] {
-  return NAV.flatMap((g) => g.items ?? [{ path: g.path!, label: g.label, roles: g.roles }])
+  return NAV.flatMap(
+    (g) => g.items ?? [{ path: g.path!, label: g.label, roles: g.roles, resource: g.resource }],
+  )
 }
 
 /**
@@ -164,12 +178,19 @@ export function defaultPathFor(role: UserRole | null): string {
   return role === 'operator' ? '/jelenlet' : '/'
 }
 
-/** A szerepkör számára látható menü — a csoportok elemei is szűrve. */
-export function visibleNav(role: UserRole | null): NavGroup[] {
-  if (role === null) return NAV
-  return NAV.filter((g) => g.roles.includes(role)).map((g) =>
-    g.items ? { ...g, items: g.items.filter((i) => i.roles.includes(role)) } : g,
-  )
+/**
+ * A szerepkör számára látható menü. KÉT feltétel ÉS-kapcsolata: a kódolt
+ * `roles` halmaz ÉS a szervertől kapott szint (`levels`) — utóbbi csak
+ * elvehet. Az üresre szűkült csoport eltűnik, nem marad üres nyíl.
+ */
+export function visibleNav(role: UserRole | null, levels: RoleLevels): NavGroup[] {
+  const lathato = (item: { roles: UserRole[]; resource?: PermissionResource }): boolean =>
+    (role === null || item.roles.includes(role)) &&
+    (item.resource === undefined || levelAllows(levels[item.resource], 'read'))
+
+  return NAV.filter((g) => role === null || g.roles.includes(role))
+    .map((g) => (g.items ? { ...g, items: g.items.filter(lathato) } : g))
+    .filter((g) => (g.items ? g.items.length > 0 : lathato(g)))
 }
 
 /** A fejléc oldalcíme. */

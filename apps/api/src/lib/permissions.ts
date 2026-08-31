@@ -1,0 +1,186 @@
+/**
+ * Szerepenként állítható, SZERVER ÁLTAL KIKÉNYSZERÍTETT hozzáférés
+ * (8. terv 3. feladata).
+ *
+ * A közös szótár (erőforrás-lista, szintek, alapértékek, feloldás) a
+ * `@produktivpro/contracts` `permissions.ts`-ében él — a kliens UGYANAZT
+ * olvassa, tehát a menü és a szerver nem tud elcsúszni. Ez a modul a
+ * szerver-oldali fele: a tárolt beállítás validálása és a route-őr.
+ *
+ * A KÉT RÉTEG ÉS-KAPCSOLATBAN áll:
+ *
+ *   preHandler: [requireRole('admin'), requirePermission('users')]
+ *               └── kézzel írt, kódolt szabály      └── állítható mátrix
+ *
+ * A mátrix SOHA nem ad jogot, csak elvesz. Ezért maradnak érintetlenül az
+ * olyan kemény szabályok, mint „a Napi lista HR-adat, tehát adminjog" — egy
+ * félreállított mátrix nem tudja megnyitni őket. A `crudFactory` `permissions`
+ * opciója (szerep-listák műveletenként) ugyanígy megmarad: az a KÓDOLT alsó
+ * korlát, a mátrix a fölötte állítható szűkítés.
+ *
+ * KEMÉNY SZABÁLY: az `admin` nem konfigurálható — mindig `write` mindenre.
+ * A séma `.strict()`-je 400-zal utasítja el az `admin` kulcsot tartalmazó
+ * mentést, tehát senki nem tudja kizárni magát a saját rendszeréből.
+ *
+ * KEMÉNY SZABÁLY (ZÁRVA BUKÁS): ha a tárolt beállítás SÉRÜLT (nem JSON, nem
+ * illik a sémára), akkor az állítható szerepek MINDENRE `none`-t kapnak —
+ * nem az alapértéket. Az alapérték csak akkor él, ha a sor még LÉTRE SEM
+ * JÖTT. Indoklás: ha az admin egyszer bezárt egy erőforrást, egy sérült blob
+ * nem nyithatja vissza némán; a zárás viszont adminnal fél perc alatt
+ * visszavonható a Jogosultságok képernyőn („Vissza az alapértelmezettre").
+ */
+import { eq } from 'drizzle-orm'
+import type { FastifyBaseLogger, preHandlerHookHandler } from 'fastify'
+import { z } from 'zod'
+import {
+  DEFAULT_ROLE_PERMISSIONS,
+  PERMISSION_LEVELS,
+  PERMISSION_RESOURCES,
+  ROLE_PERMISSIONS_KEY,
+  fullLevels,
+  levelAllows,
+  levelsFor,
+  type PermissionLevel,
+  type PermissionResource,
+  type RoleLevels,
+  type RolePermissions,
+} from '@produktivpro/contracts'
+import { getDb } from '../db/connection.js'
+import { appSettings } from '../db/schema.js'
+import { writeSetting } from './appSettings.js'
+import type { AuditActor } from './auditService.js'
+import type { UserRole } from './authPlugin.js'
+import { sendError } from './errors.js'
+
+const levelSchema = z.enum(PERMISSION_LEVELS)
+
+/**
+ * Egy szerep sora. `.strict()`: ismeretlen erőforrás-kulcs 400 (a terv
+ * kikötése). Minden mező OPCIONÁLIS — a hiányzó erőforrás `none`-t jelent
+ * (`levelsFor`), nem alapértéket; így egy későbbi verzióban felvett erőforrás
+ * sem lesz némán engedélyezett.
+ */
+const roleLevelsSchema = z
+  .object(
+    Object.fromEntries(
+      PERMISSION_RESOURCES.map((resource) => [resource, levelSchema.optional()]),
+    ) as Record<PermissionResource, z.ZodOptional<typeof levelSchema>>,
+  )
+  .strict()
+
+/**
+ * A teljes beállítás. `.strict()` a felső szinten is: az `admin` kulcs
+ * (vagy bármi más) ismeretlen mezőként 400-at ad — ez az a szabály, ami
+ * megakadályozza az admin korlátozását.
+ */
+export const rolePermissionsSchema: z.ZodType<RolePermissions> = z
+  .object({
+    operator: roleLevelsSchema,
+    viewer: roleLevelsSchema,
+  })
+  .strict()
+
+/** Minden állítható szerep mindenre `none` — a sérült blob válasza. */
+const DENY_ALL: RolePermissions = { operator: {}, viewer: {} }
+
+/**
+ * A TÁROLT beállítás. Hiányzó sor → alapérték; sérült sor → `DENY_ALL`
+ * (ld. a fájl fejlécének zárva-bukás szabályát).
+ *
+ * ponytail: nincs gyorsítótár. Elsődleges-kulcsos SQLite pont-olvasás kérésenként
+ * (mikroszekundum), az érvénytelenítés viszont a beállítás-mentés és a
+ * több-folyamatos futás miatt valódi kockázat volna. Ha profilban látszik, a
+ * felső korlát az `app_settings.updatedAt`-ra épülő verzió-cache.
+ */
+export function getRolePermissions(log?: FastifyBaseLogger): RolePermissions {
+  let row: { value: string } | undefined
+  try {
+    row = getDb().select().from(appSettings).where(eq(appSettings.key, ROLE_PERMISSIONS_KEY)).get()
+  } catch (err) {
+    // Ha a szabálytár maga nem olvasható (zárt/hibás adatbázis), akkor NEM
+    // tudjuk, ki mit szabad — tehát senki semmit. Ugyanaz a zárva-bukás elv,
+    // mint a sérült blobnál; a `/health` és a `/ready` őrizetlen, tehát egy
+    // valódi adatbázis-kiesés a monitorozásban továbbra is látszik.
+    log?.error({ err }, '[jogosultságok] a beállítás nem olvasható — MINDEN korlátozva (zárva bukás)')
+    return DENY_ALL
+  }
+  if (!row) return DEFAULT_ROLE_PERMISSIONS
+
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(row.value)
+  } catch {
+    log?.error(
+      { key: ROLE_PERMISSIONS_KEY },
+      '[jogosultságok] a tárolt beállítás nem érvényes JSON — MINDEN korlátozva (zárva bukás)',
+    )
+    return DENY_ALL
+  }
+
+  const result = rolePermissionsSchema.safeParse(parsed)
+  if (!result.success) {
+    log?.error(
+      { key: ROLE_PERMISSIONS_KEY },
+      '[jogosultságok] a tárolt beállítás nem felel meg a sémának — MINDEN korlátozva (zárva bukás)',
+    )
+    return DENY_ALL
+  }
+  return result.data
+}
+
+/** A beállítás mentése — Zod-validálás (400), audit és tranzakció a közös úton. */
+export function saveRolePermissions(value: unknown, actor?: AuditActor): RolePermissions {
+  return writeSetting(ROLE_PERMISSIONS_KEY, rolePermissionsSchema, value, actor)
+}
+
+/**
+ * Egy szerep FELOLDOTT szintlistája. Az admin sosem a tárolt beállításból
+ * dolgozik — mindig teljes jogú.
+ */
+export function levelsForRole(role: UserRole | undefined, log?: FastifyBaseLogger): RoleLevels {
+  if (role === 'admin') return fullLevels()
+  if (role === 'operator' || role === 'viewer') {
+    return levelsFor(getRolePermissions(log), role)
+  }
+  // Hiányzó vagy a mátrixban ismeretlen (később felvett) szerep → semmi.
+  return levelsFor(DENY_ALL, 'operator')
+}
+
+/** Egyetlen erőforrás hatályos szintje az adott szerepre. */
+export function levelFor(
+  role: UserRole | undefined,
+  resource: PermissionResource,
+  log?: FastifyBaseLogger,
+): PermissionLevel {
+  return levelsForRole(role, log)[resource]
+}
+
+/**
+ * Route-őr: a szerephez tartozó szint dönt. `none` → 403 mindenre, `read` →
+ * csak GET/HEAD, `write` → minden.
+ *
+ * MINDIG egy auth-őr (`requireAuth` / `requireRole`) UTÁN fut, tömbben:
+ * `{ preHandler: [requireAuth, requirePermission('orders')] }`. Ha az első őr
+ * választ küldött, a Fastify a másodikat már nem futtatja.
+ *
+ * A `need` alapból a HTTP-metódusból jön. Kivételt csak ott adunk meg, ahol a
+ * POST valójában nem ír üzleti adatot (a PDF-generálás olvasás + nyomtatás).
+ */
+export function requirePermission(
+  resource: PermissionResource,
+  need?: 'read' | 'write',
+): preHandlerHookHandler {
+  return async (req, reply) => {
+    const role = req.user?.role
+    const method = req.method.toUpperCase()
+    const required = need ?? (method === 'GET' || method === 'HEAD' ? 'read' : 'write')
+    const level = levelFor(role, resource, req.log)
+    if (!levelAllows(level, required)) {
+      req.log.warn(
+        { url: req.url, userId: req.user?.id, role, resource, level, required },
+        'jogosultság: a szerep-mátrix megtagadta',
+      )
+      return sendError(reply, 'FORBIDDEN', 'Ehhez nincs jogosultságod')
+    }
+  }
+}

@@ -32,6 +32,7 @@ import { documentTemplateInsertSchema, TEMPLATE_CATALOG } from '@produktivpro/co
 import { config } from '../config.js'
 import { auditActorFrom } from '../lib/auditService.js'
 import { requireAuth } from '../lib/authGuards.js'
+import { requirePermission } from '../lib/permissions.js'
 import { ForbiddenError, ValidationError } from '../lib/errors.js'
 import { renderPdf } from '../lib/pdfEngine.js'
 import { ensureSequenceStamped } from '../lib/sequenceStamp.js'
@@ -76,7 +77,7 @@ export function safePdfFilename(raw: string): string {
 }
 
 export async function pdfRoutes(app: FastifyInstance): Promise<void> {
-  app.post('/generate-pdf', { preHandler: requireAuth }, async (req) => {
+  app.post('/generate-pdf', { preHandler: [requireAuth, requirePermission('pdf', 'read')] }, async (req) => {
     const body = parseBody(req.body)
 
     let html: string

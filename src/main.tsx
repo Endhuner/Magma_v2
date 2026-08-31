@@ -30,6 +30,9 @@ import './main.css'
 const FelhasznalokPage = lazy(() =>
   import('./pages/beallitasok/FelhasznalokPage').then((m) => ({ default: m.FelhasznalokPage })),
 )
+const JogosultsagokPage = lazy(() =>
+  import('./pages/beallitasok/JogosultsagokPage').then((m) => ({ default: m.JogosultsagokPage })),
+)
 const LomtarPage = lazy(() =>
   import('./pages/beallitasok/LomtarPage').then((m) => ({ default: m.LomtarPage })),
 )
@@ -78,6 +81,7 @@ function UresOldal({ title }: { title: string }): ReactElement {
  */
 const OLDAL_PATH: Partial<Record<string, ComponentType>> = {
   '/beallitasok/felhasznalok': FelhasznalokPage,
+  '/beallitasok/jogosultsagok': JogosultsagokPage,
   '/beallitasok/lomtar': LomtarPage,
   '/beallitasok/mentett': MentettPage,
   '/beallitasok/munkanaptar': MunkanaptarPage,
@@ -117,7 +121,7 @@ createRoot(host).render(
               key={item.path}
               path={item.path}
               element={
-                <RequireRole allowed={item.roles}>
+                <RequireRole allowed={item.roles} resource={item.resource}>
                   <Suspense fallback={<p className="text-fg-2">Betöltés…</p>}>
                     {Oldal ? <Oldal /> : <UresOldal title={item.label} />}
                   </Suspense>

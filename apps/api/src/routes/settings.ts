@@ -4,6 +4,11 @@
  *
  *   GET /api/v1/settings/:key   — a hatályos érték (hiányzó sornál az alapérték)
  *   PUT /api/v1/settings/:key   — mentés, kulcsonkénti Zod-validálással
+ *   GET /api/v1/permissions/me  — a HÍVÓ hatályos jogosultság-szintjei
+ *
+ * A `permissions/me` azért ITT él, és nem külön modulban: a jogosultság-mátrix
+ * egy beállítás-kulcs (`role-permissions`), a végpont pedig annak az egy
+ * felhasználóra vetített olvasata — egy fájlnyi távolság a forrásától.
  *
  * SZABÁLY (37. döntés + záró kör I3): az ÍRÁS adminjog, az OLVASÁS viszont
  * bármely bejelentkezett felhasználóé. A naptár és a pótlék-szorzók nem
@@ -31,8 +36,15 @@ import {
   saveAttendanceSettings,
   saveWorkCalendar,
 } from '../lib/appSettings.js'
+import { ROLE_PERMISSIONS_KEY } from '@produktivpro/contracts'
 import { type AuditActor, auditActorFrom } from '../lib/auditService.js'
 import { requireAuth, requireRole } from '../lib/authGuards.js'
+import {
+  getRolePermissions,
+  levelsForRole,
+  requirePermission,
+  saveRolePermissions,
+} from '../lib/permissions.js'
 import { broadcast } from '../lib/sseBroadcaster.js'
 import { NotFoundError } from '../lib/errors.js'
 
@@ -46,6 +58,10 @@ const SETTINGS: Record<
 > = {
   [ATTENDANCE_SETTINGS_KEY]: { get: getAttendanceSettings, save: saveAttendanceSettings },
   [WORK_CALENDAR_KEY]: { get: getWorkCalendar, save: saveWorkCalendar },
+  // Szerepenkénti hozzáférés-mátrix (8. terv 3. feladata). Az írás — mint
+  // minden beállításé — adminjog; ismeretlen erőforrás, ismeretlen szint vagy
+  // egy `admin` kulcs 400-at ad (`rolePermissionsSchema`, `.strict()`).
+  [ROLE_PERMISSIONS_KEY]: { get: getRolePermissions, save: saveRolePermissions },
 }
 
 function entryFor(key: string): (typeof SETTINGS)[string] {
@@ -55,15 +71,27 @@ function entryFor(key: string): (typeof SETTINGS)[string] {
 }
 
 export async function settingsRoutes(app: FastifyInstance): Promise<void> {
+  /**
+   * A HÍVÓ saját, hatályos jogosultságai — ebből dolgozik a menü és a
+   * kliens-oldali útvonal-őr, hogy a felület és a szerver ne csúszhasson el.
+   *
+   * SZÁNDÉKOSAN nincs rajta `requirePermission`: mindenki megtudhatja, mihez
+   * van joga. Ez nem ad hozzáférést semmihez, csak megnevezi a korlátokat.
+   */
+  app.get('/permissions/me', { preHandler: requireAuth }, async (req) => ({
+    role: req.user?.role ?? null,
+    levels: levelsForRole(req.user?.role, req.log),
+  }))
+
   app.get<{ Params: { key: string } }>(
     '/settings/:key',
-    { preHandler: requireAuth },
+    { preHandler: [requireAuth, requirePermission('settings')] },
     async (req) => entryFor(req.params.key).get(req.log),
   )
 
   app.put<{ Params: { key: string } }>(
     '/settings/:key',
-    { preHandler: requireRole('admin') },
+    { preHandler: [requireRole('admin'), requirePermission('settings')] },
     async (req) => {
       // A mentés és az audit EGY tranzakcióban (writeSetting); a jelzés a
       // sikeres commit UTÁN megy ki (43. döntés).

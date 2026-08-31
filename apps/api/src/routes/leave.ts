@@ -31,6 +31,7 @@ import { leaveRequests, users } from '../db/schema.js'
 import { getAttendanceSettings, getWorkdayFn } from '../lib/appSettings.js'
 import { auditActorFrom, diffChanges, recordAudit } from '../lib/auditService.js'
 import { requireAuth, requireRole } from '../lib/authGuards.js'
+import { requirePermission } from '../lib/permissions.js'
 import { assertVersionMatches } from '../lib/concurrency.js'
 import { broadcast } from '../lib/sseBroadcaster.js'
 import {
@@ -135,7 +136,7 @@ function frameStatus(
 
 export async function leaveRoutes(app: FastifyInstance): Promise<void> {
   /** Kérelem beadása. A keret túllépése figyelmeztet, de nem tilt. */
-  app.post('/leave', { preHandler: requireAuth }, async (req, reply) => {
+  app.post('/leave', { preHandler: [requireAuth, requirePermission('leave')] }, async (req, reply) => {
     // 38. döntés: `parse` — a ZodError-t a közös hibakezelő fordítja borítékká.
     const body = createBodySchema.parse(req.body)
     const user = req.user
@@ -231,7 +232,7 @@ export async function leaveRoutes(app: FastifyInstance): Promise<void> {
   })
 
   /** Lista `requestedAt` szerint csökkenően. Nem-admin csak a sajátját látja. */
-  app.get('/leave', { preHandler: requireAuth }, async (req) => {
+  app.get('/leave', { preHandler: [requireAuth, requirePermission('leave')] }, async (req) => {
     const query = listQuerySchema.parse(req.query)
     const user = req.user
     if (!user) throw new ForbiddenError('Ehhez nincs jogosultságod.')
@@ -282,7 +283,7 @@ export async function leaveRoutes(app: FastifyInstance): Promise<void> {
   /** Jóváhagyás / elutasítás — adminjog (spec 5.4). */
   app.patch<{ Params: { id: string } }>(
     '/leave/:id',
-    { preHandler: requireRole('admin') },
+    { preHandler: [requireRole('admin'), requirePermission('leave')] },
     async (req) => {
       const body = decideBodySchema.parse(req.body)
       const db = getDb()

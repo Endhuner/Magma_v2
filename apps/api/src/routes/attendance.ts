@@ -70,6 +70,7 @@ import { PUNCH_SOURCES, attendancePunches, leaveRequests, users } from '../db/sc
 import { getAttendanceSettings, getWorkdayFn } from '../lib/appSettings.js'
 import { auditActorFrom, diffChanges, recordAudit } from '../lib/auditService.js'
 import { requireAuth, requireRole } from '../lib/authGuards.js'
+import { requirePermission } from '../lib/permissions.js'
 import { assertVersionMatches } from '../lib/concurrency.js'
 import { likeNeedle } from '../lib/crudFactory.js'
 import { broadcast } from '../lib/sseBroadcaster.js'
@@ -547,7 +548,7 @@ const offlinePunchBodySchema = z.object({
 
 export async function attendanceRoutes(app: FastifyInstance): Promise<void> {
   /** Napi lista — mások munkaideje HR-adat, ezért adminjog (spec 5.5). */
-  app.get('/attendance', { preHandler: requireRole('admin') }, async (req) => {
+  app.get('/attendance', { preHandler: [requireRole('admin'), requirePermission('attendance')] }, async (req) => {
     // 38. döntés: `parse` — a ZodError-t a közös hibakezelő fordítja borítékká.
     return fetchAttendanceList(attendanceListQuerySchema.parse(req.query))
   })
@@ -557,7 +558,7 @@ export async function attendanceRoutes(app: FastifyInstance): Promise<void> {
    * ívét megnézheti (spec 5.5, jóváhagyott lazítás) — a szűkítést a
    * `resolveSheetEmployeeId` végzi.
    */
-  app.get('/attendance/month', { preHandler: requireAuth }, async (req) => {
+  app.get('/attendance/month', { preHandler: [requireAuth, requirePermission('attendance')] }, async (req) => {
     const query = monthQuerySchema.parse(req.query)
     const user = req.user
     if (!user) throw new ForbiddenError('Ehhez nincs jogosultságod.')
@@ -578,7 +579,7 @@ export async function attendanceRoutes(app: FastifyInstance): Promise<void> {
    */
   app.patch<{ Params: { id: string } }>(
     '/attendance/:id',
-    { preHandler: requireRole('admin') },
+    { preHandler: [requireRole('admin'), requirePermission('attendance')] },
     async (req) => {
       const body = patchBodySchema.parse(req.body)
       const db = getDb()
@@ -669,7 +670,7 @@ export async function attendanceRoutes(app: FastifyInstance): Promise<void> {
    */
   app.delete<{ Params: { id: string } }>(
     '/attendance/:id',
-    { preHandler: requireRole('admin') },
+    { preHandler: [requireRole('admin'), requirePermission('attendance')] },
     async (req) => {
       const item = withBusyRetry(() =>
         moveToTrash({
@@ -780,7 +781,7 @@ export async function attendanceRoutes(app: FastifyInstance): Promise<void> {
    * forrást ír — a Napi listán látszik, hogy a sáv utólag, ellenőrizetlen
    * PIN-nel érkezett.
    */
-  app.post('/attendance/offline-punch', { preHandler: requireRole('admin', 'operator') }, async (req, reply) => {
+  app.post('/attendance/offline-punch', { preHandler: [requireRole('admin', 'operator'), requirePermission('attendance')] }, async (req, reply) => {
     const body = offlinePunchBodySchema.parse(req.body)
     const db = getDb()
     const sqlite = getSqlite()

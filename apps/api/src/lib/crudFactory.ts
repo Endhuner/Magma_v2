@@ -28,6 +28,11 @@
  * auth (`tryAuth`) itt SOHA nem alapértelmezés — az RBAC kemény invariáns, egy
  * elfelejtett `permissions` blokk nem tehet nyilvánossá egy resource-ot.
  *
+ * SZABÁLY (8. terv 3. feladata): MINDEN útvonal két őrön megy át — a kódolt
+ * szerep-listán (`permissions`) ÉS az admin által állítható erőforrás-mátrixon
+ * (`permissionResource`, ld. `lib/permissions.ts`). A mátrix csak SZŰKÍT: amit
+ * a kódolt lista tilt, azt egyetlen beállítás sem nyithatja meg.
+ *
  * SZABÁLY (38. döntés): a route-ok (itt: ez a gyár) `schema.parse(req.body)`-t
  * hívnak, a dobott Zod-hibát a KÖZPONTI `setErrorHandler` fordítja borítékká —
  * nincs `safeParse` + kézzel épített `fields`-térkép.
@@ -55,6 +60,8 @@ import { z, type ZodTypeAny } from 'zod'
 import { getDb, getSqlite } from '../db/connection.js'
 import { requireAuth, requireRole } from './authGuards.js'
 import type { UserRole } from './authPlugin.js'
+import { requirePermission } from './permissions.js'
+import { PERMISSION_RESOURCES, type PermissionResource } from '@produktivpro/contracts'
 import { type AuditActor, auditActorFrom, diffChanges, recordAudit } from './auditService.js'
 import type { AuditEntityType } from './auditLabels.js'
 import { assertVersionMatches } from './concurrency.js'
@@ -99,13 +106,26 @@ export interface CrudOptions<TInsert extends ZodTypeAny, TUpdate extends ZodType
   sortable?: readonly string[]
   /** Alapértelmezett rendezés (`mezo` vagy `-mezo`). */
   defaultSort?: string
-  /** Szerep-mátrix. Ami nincs megadva, ahhoz bejelentkezés kell (`requireAuth`). */
+  /**
+   * KÓDOLT szerep-lista műveletenként. Ami nincs megadva, ahhoz bejelentkezés
+   * kell (`requireAuth`). Ez az ALSÓ KORLÁT: az admin által állítható
+   * jogosultság-mátrix (`permissionResource`) e FÖLÖTT szűkít, feloldani nem
+   * tudja (ÉS-kapcsolat, ld. `lib/permissions.ts`).
+   */
   permissions?: {
     read?: readonly UserRole[]
     create?: readonly UserRole[]
     update?: readonly UserRole[]
     delete?: readonly UserRole[]
   }
+  /**
+   * Melyik erőforrás-sorra hivatkozik az állítható jogosultság-mátrix.
+   * Alapból maga a `resource` — csak akkor kell megadni, ha több URL-szegmens
+   * egy fogalomhoz tartozik (`document-templates` + `template-bindings` →
+   * `templates`). Ismeretlen név REGISZTRÁCIÓKOR dob: elgépelt erőforrás nem
+   * kapcsolhatja ki némán az ellenőrzést.
+   */
+  permissionResource?: PermissionResource
   /** Kimenő szűrés (pl. a `pinHash` eltávolítása). Listánál soronként fut. */
   redactOutput?: (row: Row) => Row
   /**
@@ -254,6 +274,7 @@ export function registerCrudRoutes<TInsert extends ZodTypeAny, TUpdate extends Z
     sortable = [],
     defaultSort,
     permissions,
+    permissionResource,
     redactOutput = (row) => row,
     beforeCreate,
     beforeUpdate,
@@ -287,10 +308,25 @@ export function registerCrudRoutes<TInsert extends ZodTypeAny, TUpdate extends Z
     return typeof value === 'string' && value !== '' ? value : String(row.id ?? '')
   }
 
-  /** Csak szerep-lista esetén szűkítünk; alapból bejelentkezés kell. */
-  const guardFor = (op: 'read' | 'create' | 'update' | 'delete'): preHandlerHookHandler => {
+  // Az állítható mátrix sora. Elgépelt/ismeretlen név INDULÁSKOR dob — így nem
+  // fordulhat elő, hogy egy resource-ot senki nem véd, mert a név nem talált.
+  const permResource = permissionResource ?? (resource as PermissionResource)
+  if (!PERMISSION_RESOURCES.includes(permResource)) {
+    throw new TypeError(
+      `A(z) '${resource}' CRUD-hoz nincs jogosultság-erőforrás: a '${permResource}' nem szerepel a PERMISSION_RESOURCES listában (add meg a 'permissionResource' opciót).`,
+    )
+  }
+
+  /**
+   * Két réteg, ÉS-kapcsolatban: előbb a kódolt szerep-lista (vagy legalább
+   * bejelentkezés), utána az admin által állítható mátrix. A Fastify a tömb
+   * elemeit sorban futtatja, és megáll, amint az egyik választ küldött —
+   * a 401 tehát a 403 elé kerül, és nem megy ki két válasz.
+   */
+  const guardFor = (op: 'read' | 'create' | 'update' | 'delete'): preHandlerHookHandler[] => {
     const allowed = permissions?.[op]
-    return allowed && allowed.length > 0 ? requireRole(...allowed) : requireAuth
+    const roleGuard = allowed && allowed.length > 0 ? requireRole(...allowed) : requireAuth
+    return [roleGuard, requirePermission(permResource, op === 'read' ? 'read' : 'write')]
   }
 
   const toClient = (row: Row, req: FastifyRequest): Row => {
