@@ -15,6 +15,15 @@
  * bejelentkezve. A hívás session nélkül is működik; az oldal MOST az autholt
  * héjban fut (admin/operátor nézi), de a punch-hívás ettől független.
  *
+ * SZABÁLY (offline): ha nincs kapcsolat, a rögzítés a helyi sorba megy
+ * (`@/lib/offlineQueue`) — a beírt PIN-t a sor NEM tárolja, itt dobjuk el.
+ * A kapcsolat a `ConnectionBanner` EGYETLEN állapotgépéből jön (35. döntés),
+ * nem külön figyelőből. A visszajátszás a `POST /attendance/offline-punch`
+ * végponton megy, ami `admin|operator` munkamenetet kér: a tablet a bejelentkezett
+ * héjban áll, tehát van munkamenete. Ha az mégis lejárna, a visszajátszás
+ * 401-et kap → a művelet a „Sikertelen műveletek" panelbe kerül (nem vész el),
+ * és újrabejelentkezés után az „Újra" gombbal visszatehető a sorba.
+ *
  * A query-kulcs `keys.resource('attendance')`-ből származik, mert az
  * SSE-kliens a resource NEVÉRE invalidál (`@/lib/sse`) — enélkül a rács nem
  * frissülne más tableten vagy az admin felületén történt módosításra.
@@ -37,8 +46,11 @@ import { SignIn, SignOut } from '@phosphor-icons/react'
 import { useEffect, useMemo, useState, type ReactElement } from 'react'
 import { toast } from 'sonner'
 import { dayMinutes, formatMinutes, openPunch, type PunchTimes } from '@produktivpro/contracts'
+import { useKapcsolat } from '@/components/ConnectionBanner'
+import { FailedOperationsPanel } from '@/components/FailedOperationsPanel'
 import { KioszkPinPad } from '@/components/KioszkPinPad'
 import { ApiError, apiFetch } from '@/lib/apiFetch'
+import { enqueue, useOfflineQueue, visszajatszasHaLehet } from '@/lib/offlineQueue'
 import { keys } from '@/lib/queries'
 
 // ---------------------------------------------------------------------------
@@ -131,12 +143,21 @@ const HU_DATUM = new Intl.DateTimeFormat('hu-HU', {
 
 export function KioszkPage(): ReactElement {
   const queryClient = useQueryClient()
+  const { online } = useKapcsolat()
+  const { sor } = useOfflineQueue()
 
   /** A nyitott sávok összege percenként nő — enélkül állna a „Bent” számláló. */
   const [most, setMost] = useState(() => new Date())
   useEffect(() => {
     const id = window.setInterval(() => setMost(new Date()), 30_000)
     return () => window.clearInterval(id)
+  }, [])
+
+  // Egy tablet-újratöltés után a sorban maradt rögzítések azonnal mennek fel.
+  // A KÉSŐBBI visszatérésre nem itt figyelünk: arra az `offlineQueue`
+  // modul-szintű feliratkozása való (35. döntés), ami a többi oldalon is él.
+  useEffect(() => {
+    void visszajatszasHaLehet()
   }, [])
 
   const { data, isLoading, isError, error } = useQuery({
@@ -159,6 +180,23 @@ export function KioszkPage(): ReactElement {
     setZarolas(null)
   }
 
+  /**
+   * A rögzítés a HELYI SORBA. A beírt PIN itt dobódik el: offline nem
+   * ellenőrizhető, tárolni pedig tilos (l. `offlineQueue.ts` fejléce). A
+   * mozdulat ettől ugyanaz marad — a panel akkor is kéri a PIN-t.
+   */
+  const sorbaTesz = (dolgozo: { id: string; name: string; nyitott: boolean }): void => {
+    enqueue({
+      employeeId: dolgozo.id,
+      employeeName: dolgozo.name,
+      tipus: dolgozo.nyitott ? 'out' : 'in',
+    })
+    panelBezar()
+    toast.success(
+      `${dolgozo.nyitott ? 'Távozás' : 'Érkezés'} a helyi sorban — feltöltjük, amint visszajön a kapcsolat.`,
+    )
+  }
+
   const rogzites = useMutation({
     mutationFn: (input: { employeeId: string; pin: string }) =>
       apiFetch<{ action: 'in' | 'out'; message: string }>('/attendance/punch', {
@@ -174,6 +212,12 @@ export function KioszkPage(): ReactElement {
       await queryClient.invalidateQueries({ queryKey: keys.resource('attendance') })
     },
     onError: (err) => {
+      // A kapcsolat MOST szakadt meg (a sáv pingje 15 másodpercig régi lehet):
+      // a rögzítés nem veszhet el hibaüzenetben, megy a helyi sorba.
+      if (err instanceof ApiError && err.status === 0 && pinDolgozo) {
+        sorbaTesz(pinDolgozo)
+        return
+      }
       // 401 (hibás PIN) és 429 (zárolás) is a panelen BELÜL látszik — a
       // dolgozó ott áll a tabletnél, és rögtön újra tud próbálkozni.
       if (err instanceof ApiError) {
@@ -189,6 +233,11 @@ export function KioszkPage(): ReactElement {
   const pinBekuldes = (pin: string): void => {
     if (!pinDolgozo) return
     setPinHiba(null)
+    // Offline a PIN nem ellenőrizhető: a `pin` itt szándékosan elfelejtődik.
+    if (!online) {
+      sorbaTesz(pinDolgozo)
+      return
+    }
     rogzites.mutate({ employeeId: pinDolgozo.id, pin })
   }
 
@@ -196,14 +245,28 @@ export function KioszkPage(): ReactElement {
   const dolgozok = useMemo(() => {
     const lista = data?.employees ?? []
     return lista.map((d) => {
-      const allapot = allapotaDolgozonak(d.onLeave, d.punches)
+      const szerverAllapot = allapotaDolgozonak(d.onLeave, d.punches)
+      // A sorban álló rögzítés a kártyán is látszik. Enélkül a dolgozó
+      // másodszor is megnyomná az „Érkezés”-t (a szerver még nem tud róla), és
+      // a visszajátszás 409-cel a Sikertelen panelbe tenné a másodikat.
+      const varakozo = sor.filter((m) => m.employeeId === d.id)
+      const utolso = varakozo.at(-1)
+      const allapot: Allapot =
+        szerverAllapot === 'szabadsag' || !utolso
+          ? szerverAllapot
+          : utolso.tipus === 'in'
+            ? 'bent'
+            : 'vegzett'
       return {
         ...d,
         allapot,
+        varakozo: varakozo.length,
+        // A sorban álló perceket NEM számoljuk bele: az idő a szerveren lesz
+        // igaz, amint a művelet felment.
         percek: allapot === 'szabadsag' ? 0 : dayMinutes(d.punches, most),
       }
     })
-  }, [data, most])
+  }, [data, most, sor])
 
   const bentSzam = dolgozok.filter((d) => d.allapot === 'bent').length
   const osszPerc = dolgozok.reduce((s, d) => s + d.percek, 0)
@@ -265,6 +328,14 @@ export function KioszkPage(): ReactElement {
               >
                 {ALLAPOT_CIMKE[d.allapot]}
               </span>
+              {d.varakozo > 0 && (
+                <span
+                  className="num rounded-full bg-warn-soft px-[9px] py-[3px] text-[12px] font-medium text-warn"
+                  title="Feltöltésre vár a helyi sorban"
+                >
+                  {d.varakozo} sorban
+                </span>
+              )}
               <span
                 className={`num ml-auto text-[14px] font-medium ${
                   d.allapot === 'bent' ? 'text-ok' : 'text-fg'
@@ -285,9 +356,13 @@ export function KioszkPage(): ReactElement {
             {d.allapot !== 'szabadsag' && (
               <button
                 type="button"
-                onClick={() =>
+                onClick={() => {
+                  // Az előző dolgozó hibája és zárolása nem öröklődhet át:
+                  // a következő ember piros üzenettel nyitná a panelt.
+                  setPinHiba(null)
+                  setZarolas(null)
                   setPinDolgozo({ id: d.id, name: d.name, nyitott: d.allapot === 'bent' })
-                }
+                }}
                 className={
                   d.allapot === 'bent'
                     ? 'flex h-[var(--btn)] w-full items-center justify-center gap-[9px] rounded-[10px] border border-border-2 bg-surface text-[15px] font-semibold'
@@ -301,6 +376,10 @@ export function KioszkPage(): ReactElement {
           </article>
         ))}
       </div>
+
+      {/* A visszajátszáskor véglegesen elutasított rögzítések — soha nem
+          tűnhetnek el némán (hiba-taxonómia, „Hálózati / offline hiba”). */}
+      <FailedOperationsPanel />
 
       {pinDolgozo && (
         <div

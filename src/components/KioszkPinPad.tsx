@@ -143,7 +143,7 @@ export function KioszkPinPad({
         <button
           type="button"
           onClick={onCancel}
-          className="h-[46px] flex-1 rounded-[10px] border border-border-2 bg-surface font-medium"
+          className="h-[var(--btn)] flex-1 rounded-[10px] border border-border-2 bg-surface font-medium"
         >
           Mégse
         </button>
@@ -151,7 +151,7 @@ export function KioszkPinPad({
           type="button"
           disabled={!kuldheto}
           onClick={kuldes}
-          className="h-[46px] flex-1 rounded-[10px] border border-brand bg-brand font-medium text-brand-fg disabled:opacity-50"
+          className="h-[var(--btn)] flex-1 rounded-[10px] border border-brand bg-brand font-medium text-brand-fg disabled:opacity-50"
         >
           {pending ? `${actionLabel}…` : actionLabel}
         </button>

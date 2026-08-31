@@ -1,0 +1,203 @@
+/**
+ * Az offline sor KÖTELEZŐ tesztjei (spec 5.4 + hiba-taxonómia „Hálózati /
+ * offline hiba"):
+ *
+ *  1. A sor SEHOL nem tartalmaz PIN-t — sem a memóriában, sem a tárolt
+ *     JSON-ban, akkor sem, ha valaki erőszakkal beírja.
+ *  2. A visszajátszáskor véglegesen elutasított (4xx) művelet a „Sikertelen
+ *     műveletek" panelbe kerül, nem vész el és nem megy a konzolba.
+ *
+ * A modul állapota modul-szintű, ezért minden teszt előtt tiszta lappal
+ * indulunk (`resetModules` + a tárhely ürítése).
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const SOR_KULCS = 'pp-kioszk-sor'
+const SIKERTELEN_KULCS = 'pp-kioszk-sikertelen'
+
+/** Minimális localStorage a Node-futáshoz (jsdom nélkül is fut a teszt). */
+function tarhelyet_ad(): Map<string, string> {
+  const map = new Map<string, string>()
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (k: string) => map.get(k) ?? null,
+      setItem: (k: string, v: string) => void map.set(k, v),
+      removeItem: (k: string) => void map.delete(k),
+      clear: () => map.clear(),
+    },
+  })
+  return map
+}
+
+let tarhely: Map<string, string>
+
+async function betoltModul() {
+  return await import('./offlineQueue.js')
+}
+
+beforeEach(() => {
+  vi.resetModules()
+  tarhely = tarhelyet_ad()
+})
+
+describe('offline sor — a PIN sosem kerül tárolásra', () => {
+  it('a sorba tett művelet nem tartalmaz PIN-mezőt', async () => {
+    const { enqueue, listaSor } = await betoltModul()
+
+    enqueue({ employeeId: 'u-1', employeeName: 'Kovács Ádám', tipus: 'in' })
+
+    const [muvelet] = listaSor()
+    expect(muvelet.employeeId).toBe('u-1')
+    expect(Object.keys(muvelet).sort()).toEqual([
+      'at',
+      'employeeId',
+      'employeeName',
+      'id',
+      'probalkozas',
+      'tipus',
+    ])
+    expect('pin' in muvelet).toBe(false)
+  })
+
+  it('a tárolt JSON-ban sincs PIN, még erőszakkal átadott mezővel sem', async () => {
+    const { enqueue } = await betoltModul()
+
+    // Típusszinten ez hiba; futásidőben kikényszerítjük, hogy a mezőnkénti
+    // újraépítés bizonyítottan kiszűrje.
+    const beszurt = { employeeId: 'u-1', employeeName: 'Kovács Ádám', tipus: 'in', pin: '4821' }
+    enqueue(beszurt as Parameters<typeof enqueue>[0])
+
+    const tarolt = tarhely.get(SOR_KULCS) ?? ''
+    expect(tarolt).not.toContain('4821')
+    expect(tarolt).not.toContain('pin')
+  })
+
+  it('a betöltés is kiszűri a kézzel a tárhelyre írt PIN-t', async () => {
+    tarhely.set(
+      SOR_KULCS,
+      JSON.stringify([
+        {
+          id: 'o-1',
+          employeeId: 'u-1',
+          employeeName: 'Kovács Ádám',
+          tipus: 'in',
+          at: '2026-08-29T05:00:00.000Z',
+          probalkozas: 0,
+          pin: '4821',
+        },
+      ]),
+    )
+
+    const { listaSor } = await betoltModul()
+    const [muvelet] = listaSor()
+
+    expect(muvelet.id).toBe('o-1')
+    expect('pin' in muvelet).toBe(false)
+    expect(JSON.stringify(listaSor())).not.toContain('4821')
+  })
+})
+
+describe('visszajátszás — a 4xx a Sikertelen műveletek panelbe kerül', () => {
+  it('a véglegesen elutasított művelet nem vész el', async () => {
+    const { enqueue, replayAll, listaSor, listaSikertelen } = await betoltModul()
+
+    enqueue({ employeeId: 'u-1', employeeName: 'Kovács Ádám', tipus: 'in' })
+
+    const eredmeny = await replayAll(async () => {
+      throw Object.assign(new Error('Ennek a dolgozónak már van nyitott munkaidő-sávja'), {
+        status: 409,
+      })
+    })
+
+    expect(eredmeny).toEqual({ sikeres: 0, sikertelen: 1, maradt: 0 })
+    expect(listaSor()).toHaveLength(0)
+
+    const [hibas] = listaSikertelen()
+    expect(hibas.status).toBe(409)
+    expect(hibas.message).toBe('Ennek a dolgozónak már van nyitott munkaidő-sávja')
+    expect(hibas.employeeName).toBe('Kovács Ádám')
+
+    // A panel tartalma túléli az újratöltést is.
+    expect(tarhely.get(SIKERTELEN_KULCS) ?? '').toContain('409')
+  })
+
+  it('az átmeneti hiba a sorban tartja a műveletet, és megőrzi a sorrendet', async () => {
+    const { enqueue, replayAll, listaSor, listaSikertelen } = await betoltModul()
+
+    enqueue({ employeeId: 'u-1', employeeName: 'Kovács Ádám', tipus: 'in' })
+    enqueue({ employeeId: 'u-1', employeeName: 'Kovács Ádám', tipus: 'out' })
+
+    const eredmeny = await replayAll(async () => {
+      throw Object.assign(new Error('Nem érhető el a szerver'), { status: 503 })
+    })
+
+    expect(eredmeny).toEqual({ sikeres: 0, sikertelen: 0, maradt: 2 })
+    expect(listaSikertelen()).toHaveLength(0)
+    // A „távozás" nem előzheti meg a saját „érkezését".
+    expect(listaSor().map((m) => m.tipus)).toEqual(['in', 'out'])
+    expect(listaSor()[0].probalkozas).toBe(1)
+  })
+
+  it('a végleges elutasítás nem állítja meg a menetet', async () => {
+    const { enqueue, replayAll, listaSor, listaSikertelen } = await betoltModul()
+
+    enqueue({ employeeId: 'u-1', employeeName: 'Kovács Ádám', tipus: 'in' })
+    enqueue({ employeeId: 'u-2', employeeName: 'Tóth Bence', tipus: 'in' })
+
+    const eredmeny = await replayAll(async (muvelet) => {
+      if (muvelet.employeeId === 'u-1') {
+        throw Object.assign(new Error('Érvénytelen kérés'), { status: 400 })
+      }
+    })
+
+    expect(eredmeny).toEqual({ sikeres: 1, sikertelen: 1, maradt: 0 })
+    expect(listaSor()).toHaveLength(0)
+    expect(listaSikertelen().map((m) => m.employeeId)).toEqual(['u-1'])
+  })
+
+  it('a panelből visszatett művelet újra a sorba kerül', async () => {
+    const { enqueue, replayAll, ujraprobal, eldob, listaSor, listaSikertelen } =
+      await betoltModul()
+
+    enqueue({ employeeId: 'u-1', employeeName: 'Kovács Ádám', tipus: 'in' })
+    await replayAll(async () => {
+      throw Object.assign(new Error('Hibás kérés'), { status: 422 })
+    })
+
+    const [hibas] = listaSikertelen()
+    ujraprobal(hibas.id)
+
+    expect(listaSikertelen()).toHaveLength(0)
+    expect(listaSor()).toHaveLength(1)
+    expect(listaSor()[0].probalkozas).toBe(0)
+    expect(JSON.stringify(listaSor())).not.toContain('status')
+
+    // A második körben eldobjuk — ez az egyetlen út, amin adat eltűnhet, és
+    // az is emberi döntés.
+    await replayAll(async () => {
+      throw Object.assign(new Error('Hibás kérés'), { status: 422 })
+    })
+    eldob(listaSikertelen()[0].id)
+    expect(listaSikertelen()).toHaveLength(0)
+  })
+})
+
+describe('veglegesElutasitas — a besorolás', () => {
+  it('a 4xx végleges, a 408/425/429, az 5xx és a hálózati hiba nem', async () => {
+    const { veglegesElutasitas } = await betoltModul()
+
+    expect(veglegesElutasitas(400)).toBe(true)
+    expect(veglegesElutasitas(401)).toBe(true)
+    expect(veglegesElutasitas(409)).toBe(true)
+    expect(veglegesElutasitas(422)).toBe(true)
+    expect(veglegesElutasitas(428)).toBe(true)
+
+    expect(veglegesElutasitas(408)).toBe(false)
+    expect(veglegesElutasitas(425)).toBe(false)
+    expect(veglegesElutasitas(429)).toBe(false)
+    expect(veglegesElutasitas(500)).toBe(false)
+    expect(veglegesElutasitas(503)).toBe(false)
+    expect(veglegesElutasitas(0)).toBe(false)
+  })
+})
