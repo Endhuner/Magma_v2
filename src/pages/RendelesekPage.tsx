@@ -40,6 +40,7 @@ import {
   Trash,
   Warning,
 } from '@phosphor-icons/react'
+import { KeresoValaszto, type KeresoElem } from '@/components/KeresoValaszto'
 import { OldalsavPanel } from '@/components/OldalsavPanel'
 import { TablaAllapotSor } from '@/components/TablaAllapotSor'
 import { BTN, BTN2, FLD, TD, TH } from '@/components/tabla'
@@ -180,9 +181,18 @@ function urlapRendelesbol(sor: Rendeles): RendelesUrlap {
   }
 }
 
+/**
+ * Űrlap-mező felirattal.
+ *
+ * A `min-w-0` a 3. pont javítása: enélkül a mező tartalmának saját
+ * minimum-szélessége (a `number` input és a hosszú felirat) szétfeszíti a
+ * sort, és a „Bruttó súly (kg)" kilóg belőle. A többmezős sorok ezért
+ * `grid grid-cols-2` rácsot használnak — ott a sáv `minmax(0, 1fr)`, tehát
+ * a mezők egyenlő szélesek, és a harmadik mező a következő sorba kerül.
+ */
 function Mezo({ label, children }: { label: string; children: ReactNode }): ReactElement {
   return (
-    <label className="flex flex-1 flex-col gap-[6px] text-[13px] font-medium text-fg-2">
+    <label className="flex min-w-0 flex-1 flex-col gap-[6px] text-[13px] font-medium text-fg-2">
       {label}
       {children}
     </label>
@@ -430,6 +440,19 @@ export function RendelesekPage(): ReactElement {
   }
 
   const termekOpciok = termekLista.filter((t) => t.customerId === urlap.customerId)
+
+  const vevoElemek: KeresoElem[] = vevoLista.map((v) => ({ id: v.id, cimke: v.name }))
+  // 2. pont: a rajzszám látszódjon és keresni is lehessen rá. A `termekCimke`
+  // a 14 névtelen terméknél MAGÁT a rajzszámot adja fő feliratnak — akkor
+  // nincs mit mellé írni, különben a rajzszám a mellék-felirat.
+  const termekElemek: KeresoElem[] = termekOpciok.map((t) => {
+    const cimke = termekCimke(t)
+    return {
+      id: t.id,
+      cimke,
+      mellek: t.drawingNumber !== '' && t.drawingNumber !== cimke ? t.drawingNumber : '',
+    }
+  })
 
   function mentes(): void {
     // Mindkét hivatkozás NOT NULL a sémában — enélkül a szerver 409-cel
@@ -796,43 +819,36 @@ export function RendelesekPage(): ReactElement {
       >
         <div className="flex flex-col gap-[20px]">
           <Csoport cim="Alapadatok">
+            {/* 1–2. pont: gépeléssel szűkítő választók a natív `<select>` helyett. */}
             <Mezo label="Vevő">
-              <select
-                value={urlap.customerId}
-                onChange={(e) => vevoValtas(e.target.value)}
-                className={FLD}
-              >
-                {urlap.customerId === '' && <option value="">Válassz vevőt…</option>}
-                {vevoLista.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.name}
-                  </option>
-                ))}
-              </select>
+              <KeresoValaszto
+                elemek={vevoElemek}
+                ertek={urlap.customerId}
+                onValaszt={vevoValtas}
+                ariaLabel="Vevő"
+                placeholder="Válassz vevőt — gépelj a kereséshez…"
+                uresSzoveg="Nincs ilyen nevű vevő."
+              />
             </Mezo>
             <Mezo label="Termék">
-              <select
-                value={urlap.productId}
-                onChange={(e) => {
+              <KeresoValaszto
+                elemek={termekElemek}
+                ertek={urlap.productId}
+                onValaszt={(id) => {
                   setTermekUrult(false)
-                  setUrlap({ ...urlap, productId: e.target.value })
+                  setUrlap({ ...urlap, productId: id })
                 }}
                 disabled={urlap.customerId === ''}
-                className={FLD}
-              >
-                <option value="">
-                  {urlap.customerId === ''
+                ariaLabel="Termék"
+                placeholder={
+                  urlap.customerId === ''
                     ? 'Előbb válassz vevőt…'
-                    : termekOpciok.length === 0
+                    : termekElemek.length === 0
                       ? 'Ehhez a vevőhöz nincs termék'
-                      : 'Válassz terméket…'}
-                </option>
-                {termekOpciok.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {termekCimke(t)}
-                  </option>
-                ))}
-              </select>
+                      : 'Válassz terméket — név vagy rajzszám…'
+                }
+                uresSzoveg="Nincs ilyen termék — próbáld a rajzszámmal."
+              />
             </Mezo>
             {termekUrult && (
               <p
@@ -850,7 +866,7 @@ export function RendelesekPage(): ReactElement {
                 className={FLD}
               />
             </Mezo>
-            <div className="flex gap-[10px]">
+            <div className="grid grid-cols-2 gap-[10px]">
               <Mezo label="Saját rendelési szám">
                 <input
                   value={urlap.ownOrderNumber}
@@ -876,7 +892,7 @@ export function RendelesekPage(): ReactElement {
           </Csoport>
 
           <Csoport cim="Mennyiség és határidő">
-            <div className="flex gap-[10px]">
+            <div className="grid grid-cols-2 gap-[10px]">
               <Mezo label="Mennyiség (db)">
                 <input
                   type="number"
@@ -894,7 +910,7 @@ export function RendelesekPage(): ReactElement {
                 />
               </Mezo>
             </div>
-            <div className="flex gap-[10px]">
+            <div className="grid grid-cols-2 gap-[10px]">
               <Mezo label="Határidő">
                 <input
                   type="date"
@@ -923,7 +939,7 @@ export function RendelesekPage(): ReactElement {
           </Csoport>
 
           <Csoport cim="Csomagolás">
-            <div className="flex gap-[10px]">
+            <div className="grid grid-cols-2 gap-[10px]">
               <Mezo label="Dobozok">
                 <input
                   type="number"
@@ -952,7 +968,7 @@ export function RendelesekPage(): ReactElement {
           </Csoport>
 
           <Csoport cim="Gyártás">
-            <div className="flex gap-[10px]">
+            <div className="grid grid-cols-2 gap-[10px]">
               <Mezo label="Tervezett óra">
                 <input
                   type="number"
