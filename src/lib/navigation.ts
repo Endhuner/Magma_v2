@@ -122,9 +122,10 @@ export const NAV: NavGroup[] = [
     icon: Files,
     roles: AO,
     items: [
-      { path: '/dokumentumok/szallitolevel', label: 'Szállítólevél / CMR', roles: A, resource: 'pdf' },
-      { path: '/dokumentumok/etikett', label: 'Etikett', roles: AO, resource: 'pdf' },
-      { path: '/dokumentumok/urlapok', label: 'Kitöltendő űrlapok', roles: A, resource: 'pdf' },
+      { path: '/dokumentumok/szallitolevel', label: 'Szállítólevél / CMR', roles: A, resource: 'pdf-document' },
+      // Az etikett a MŰHELYÉ — saját erőforrás, ami nem nyitja meg a listákat.
+      { path: '/dokumentumok/etikett', label: 'Etikett', roles: AO, resource: 'pdf-label' },
+      { path: '/dokumentumok/urlapok', label: 'Kitöltendő űrlapok', roles: A, resource: 'pdf-document' },
     ],
   },
   {

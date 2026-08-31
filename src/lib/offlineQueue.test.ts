@@ -295,3 +295,65 @@ describe('tárhely — írási hiba (privát mód, tele kvóta)', () => {
     expect(map.size).toBe(0)
   })
 })
+
+describe('kioszk-eszközkód (F4) — a tablet saját azonossága', () => {
+  const ESZKOZKOD_KULCS = 'pp-kioszk-eszkozkod'
+
+  it('a kód NEM a sorban él — a sor tartalma tőle változatlan', async () => {
+    const { setEszkozkod, enqueue, listaSor } = await betoltModul()
+    setEszkozkod('titkos-eszkozkod')
+    enqueue({ employeeId: 'u-1', employeeName: 'Kovács Ádám', tipus: 'in' })
+
+    // Külön kulcson van, és a sor JSON-jában nyoma sincs.
+    expect(tarhely.get(ESZKOZKOD_KULCS)).toBe('titkos-eszkozkod')
+    expect(tarhely.get(SOR_KULCS)).not.toContain('titkos-eszkozkod')
+    expect(Object.keys(listaSor()[0]).sort()).toEqual([
+      'at',
+      'employeeId',
+      'employeeName',
+      'id',
+      'probalkozas',
+      'tipus',
+    ])
+  })
+
+  it('üres érték = törlés erről a gépről', async () => {
+    const { setEszkozkod, getEszkozkod } = await betoltModul()
+    setEszkozkod('valami')
+    expect(getEszkozkod()).toBe('valami')
+    setEszkozkod('')
+    expect(getEszkozkod()).toBeNull()
+  })
+
+  it('a kód a `x-kiosk-token` FEJLÉCBE megy, nem a törzsbe — kód nélkül fejléc sincs', async () => {
+    // A `visszajatszasHaLehet` a valódi küldőt hívja, az pedig az `apiFetch`-et.
+    const hivasok: Array<{ path: string; opts: { headers?: Record<string, string>; body?: unknown } }> = []
+    vi.doMock('@/lib/apiFetch', () => ({
+      ApiError: class extends Error {},
+      apiFetch: (path: string, opts: { headers?: Record<string, string>; body?: unknown }) => {
+        hivasok.push({ path, opts })
+        return Promise.resolve(undefined)
+      },
+    }))
+    vi.doMock('@/components/ConnectionBanner', () => ({
+      getKapcsolat: () => ({ online: true }),
+      subscribeKapcsolat: () => () => {},
+    }))
+    vi.doMock('@/lib/queryClient', () => ({
+      queryClient: { invalidateQueries: () => Promise.resolve() },
+    }))
+
+    const { enqueue, setEszkozkod, visszajatszasHaLehet } = await betoltModul()
+
+    enqueue({ employeeId: 'u-1', employeeName: 'Kovács Ádám', tipus: 'in' })
+    await visszajatszasHaLehet()
+    expect(hivasok[0].path).toBe('/attendance/offline-punch')
+    expect(hivasok[0].opts.headers).toBeUndefined()
+    expect(JSON.stringify(hivasok[0].opts.body)).not.toContain('kiosk')
+
+    setEszkozkod('titkos-eszkozkod')
+    enqueue({ employeeId: 'u-2', employeeName: 'Nagy Béla', tipus: 'in' })
+    await visszajatszasHaLehet()
+    expect(hivasok[1].opts.headers).toEqual({ 'x-kiosk-token': 'titkos-eszkozkod' })
+  })
+})

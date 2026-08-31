@@ -157,14 +157,20 @@ describe('POST /generate-pdf { kind, entityId }', () => {
   })
 })
 
+
 /**
- * A PDF-út JOGOSULTSÁGI tesztjei (biztonsági vizsgálat, F1 + F2).
+ * A PDF-út JOGOSULTSÁGI tesztjei (F1 + F2, majd a 2. kör KETTÉOSZTÁSA).
  *
- * A `pdf` szint önmagában CSAK a nyomtatás-képességet nyitja meg; a betöltő
- * ezen felül rendeléseket, vevőket, termékeket és sablonokat OLVAS, a
- * szállítójegy első nyomtatása pedig ÍR (sorszám-pecsét). Ezért a hívónak
- * mindkettőre kell joga — ez a két describe azt méri, hogy a `pdf: read`
- * önmagában semmit nem ad ki és semmit nem ír.
+ * A mérendő szabály fajtánként MÁS, és pont ez a lényeg:
+ *
+ *   címke  → `pdf-label` ÖNMAGÁBAN elég (képesség-jog). Se `orders`, se
+ *            `products`, se `customers`, se `templates` nem kell hozzá —
+ *            különben a műhely a saját címkéjét sem tudná kinyomtatni anélkül,
+ *            hogy megnyitnánk neki a teljes vevő- és rendelés-listát.
+ *   jegy   → `pdf-document` **és** `orders` **és** `customers` **és**
+ *            `templates` — a papíron a vevő teljes címe és adószáma van.
+ *
+ * A sorszám-pecsét szabálya (F2) érintetlen: az ÍRÁS, tehát `orders: write`.
  */
 const MINDEN_OLVASAS = {
   ...DEFAULT_ROLE_PERMISSIONS.operator,
@@ -172,9 +178,10 @@ const MINDEN_OLVASAS = {
   customers: 'read',
   products: 'read',
   templates: 'read',
+  'pdf-document': 'read',
 } as const
 
-describe('POST /generate-pdf — a hívónak a betöltött ERŐFORRÁSOKRA is kell joga (F1)', () => {
+describe('POST /generate-pdf — fajtánként más jog-lista (F1 + kettéosztás)', () => {
   let app: Awaited<ReturnType<typeof buildTestApp>>
   let admin: Record<string, string>
   let operator: Record<string, string>
@@ -200,21 +207,93 @@ describe('POST /generate-pdf — a hívónak a betöltött ERŐFORRÁSOKRA is ke
     return (JSON.parse(row.o) as string[])[0]
   }
 
-  it("szállítólevél `orders: none` mellett 403 — az alapértelmezett operátor pont ilyen", async () => {
+  /** Doboz- és raklap-sablon default kötéssel (a címke-út enélkül 404-et adna). */
+  function seedLabelTemplates(): void {
+    const s = getSqlite()
+    for (const [kind, body] of [
+      ['box-label', '<div>{{drawingNumber}} {{customer}}</div>'],
+      ['pallet-label', '<div>{{customerName}} {{customerCity}}</div>'],
+    ] as const) {
+      const id = randomUUID()
+      s.prepare(`INSERT INTO document_templates (id, kind, name, body) VALUES (?, ?, ?, ?)`).run(id, kind, kind, body)
+      s.prepare(`INSERT INTO template_bindings (id, kind, scope, scope_id, template_id) VALUES (?, ?, 'default', NULL, ?)`)
+        .run(randomUUID(), kind, id)
+    }
+  }
+
+  // --- A címke KÉPESSÉG-jog ------------------------------------------------
+
+  it('ALAPÉRTELMEZETT operátor: a doboz-etikett 200 — ezért létezik a `pdf-label`', async () => {
     const { noteId } = seedPrintable()
-    // Alapértelmezés: pdf 'read', orders/customers/templates 'none'.
+    seedLabelTemplates()
+    // Semmi mátrix-mentés: a gyári alapérték (pdf-label: read, minden lista: none).
     const res = await app.inject({
+      method: 'POST', url: '/api/v1/generate-pdf', cookies: operator,
+      payload: { kind: 'box-label', entityId: orderIdOf(noteId) },
+    })
+    expect(res.statusCode).toBe(200)
+    expect((res.json() as { sequenceNumber: string | null }).sequenceNumber).toBeNull()
+  })
+
+  it('ALAPÉRTELMEZETT operátor: a szállítólevél és a CMR viszont 403', async () => {
+    const { noteId } = seedPrintable()
+    const szl = await app.inject({
       method: 'POST', url: '/api/v1/generate-pdf', cookies: operator,
       payload: { kind: 'delivery', entityId: noteId },
     })
-    expect(res.statusCode).toBe(403)
-    expect(res.json().error.code).toBe('FORBIDDEN')
+    expect(szl.statusCode).toBe(403)
+    expect(szl.json().error.code).toBe('FORBIDDEN')
     // …és tényleg nem is pecsételt: a 403 nem „majdnem sikerült".
     const row = getSqlite().prepare('SELECT sequence_number AS s FROM delivery_notes WHERE id = ?').get(noteId) as { s: string }
     expect(row.s).toBe('')
+
+    const cmr = await app.inject({
+      method: 'POST', url: '/api/v1/generate-pdf', cookies: operator,
+      payload: { kind: 'cmr', entityId: noteId },
+    })
+    expect(cmr.statusCode).toBe(403)
   })
 
-  it('szállítólevél `customers: none` mellett is 403 (a vevő címe és adószáma a papíron van)', async () => {
+  it('`pdf-label` MELLETT `orders/products/customers/templates: none` — a címke akkor is 200', async () => {
+    const { noteId } = seedPrintable()
+    seedLabelTemplates()
+    const orderId = orderIdOf(noteId)
+    await matrix({
+      ...DEFAULT_ROLE_PERMISSIONS.operator,
+      orders: 'none', products: 'none', customers: 'none', templates: 'none',
+      'pdf-label': 'read',
+    })
+
+    for (const kind of ['box-label', 'pallet-label'] as const) {
+      const res = await app.inject({
+        method: 'POST', url: '/api/v1/generate-pdf', cookies: operator,
+        payload: { kind, entityId: orderId },
+      })
+      expect(res.statusCode, kind).toBe(200)
+    }
+
+    // …a szállítólevél viszont ettől NEM nyílik meg.
+    const szl = await app.inject({
+      method: 'POST', url: '/api/v1/generate-pdf', cookies: operator,
+      payload: { kind: 'delivery', entityId: noteId },
+    })
+    expect(szl.statusCode).toBe(403)
+  })
+
+  it('`pdf-label: none` — a címke 403, akkor is, ha MINDEN lista olvasható', async () => {
+    const { noteId } = seedPrintable()
+    seedLabelTemplates()
+    await matrix({ ...MINDEN_OLVASAS, 'pdf-label': 'none' })
+    const res = await app.inject({
+      method: 'POST', url: '/api/v1/generate-pdf', cookies: operator,
+      payload: { kind: 'box-label', entityId: orderIdOf(noteId) },
+    })
+    expect(res.statusCode).toBe(403)
+  })
+
+  // --- A dokumentum SZIGORÚ marad ------------------------------------------
+
+  it('`pdf-document` MELLETT `customers: none` — 403 (a cím és az adószám a papíron van)', async () => {
     const { noteId } = seedPrintable()
     await matrix({ ...MINDEN_OLVASAS, customers: 'none' })
     const res = await app.inject({
@@ -224,22 +303,17 @@ describe('POST /generate-pdf — a hívónak a betöltött ERŐFORRÁSOKRA is ke
     expect(res.statusCode).toBe(403)
   })
 
-  it('doboz-etikett `products: none` mellett 403 (a rajzszám és a termék-megjegyzés a címkén van)', async () => {
+  it('`pdf-document` MELLETT `orders: none` — 403', async () => {
     const { noteId } = seedPrintable()
-    const s = getSqlite()
-    const tBox = randomUUID()
-    s.prepare(`INSERT INTO document_templates (id, kind, name, body) VALUES (?, 'box-label', 'Doboz', '<div>{{drawingNumber}} {{customer}}</div>')`).run(tBox)
-    s.prepare(`INSERT INTO template_bindings (id, kind, scope, scope_id, template_id) VALUES (?, 'box-label', 'default', NULL, ?)`).run(randomUUID(), tBox)
-    await matrix({ ...MINDEN_OLVASAS, products: 'none' })
-
+    await matrix({ ...MINDEN_OLVASAS, orders: 'none' })
     const res = await app.inject({
       method: 'POST', url: '/api/v1/generate-pdf', cookies: operator,
-      payload: { kind: 'box-label', entityId: orderIdOf(noteId) },
+      payload: { kind: 'delivery', entityId: noteId },
     })
     expect(res.statusCode).toBe(403)
   })
 
-  it("minden fajta `templates: none` mellett 403 — a sablon TÖRZSE is kiadott adat", async () => {
+  it('`templates: none` mellett is 403 — a sablon TÖRZSE is kiadott adat', async () => {
     const { noteId } = seedPrintable()
     await matrix({ ...MINDEN_OLVASAS, templates: 'none' })
     const res = await app.inject({
@@ -249,15 +323,79 @@ describe('POST /generate-pdf — a hívónak a betöltött ERŐFORRÁSOKRA is ke
     expect(res.statusCode).toBe(403)
   })
 
-  it('a `pdf: none` továbbra is a KÜLSŐ kapu — a többi szint sem nyitja meg', async () => {
+  it('`pdf-document: none` — minden lista olvasható, a jegy mégis 403', async () => {
     const { noteId } = seedPrintable()
-    await matrix({ ...MINDEN_OLVASAS, orders: 'write', pdf: 'none' })
+    await matrix({ ...MINDEN_OLVASAS, orders: 'write', 'pdf-document': 'none' })
     const res = await app.inject({
       method: 'POST', url: '/api/v1/generate-pdf', cookies: operator,
       payload: { kind: 'delivery', entityId: noteId },
     })
     expect(res.statusCode).toBe(403)
   })
+
+  // --- Örökölt `pdf` kulcs (verziófrissítés) --------------------------------
+
+  it('a RÉGI, egyetlen `pdf: read` kulcs → címke megy, szállítólevél nem', async () => {
+    const { noteId } = seedPrintable()
+    seedLabelTemplates()
+    // Ahogy egy frissítés ELŐTT mentett sor néz ki: `pdf`, új kulcsok nélkül.
+    // Kézzel a DB-be, mert a mai végpont (helyesen) 400-zal utasítaná el.
+    getSqlite()
+      .prepare(`INSERT INTO app_settings (key, value, updated_at) VALUES ('role-permissions', ?, '')`)
+      .run(JSON.stringify({
+        operator: { orders: 'read', customers: 'read', products: 'read', templates: 'read', pdf: 'read' },
+        viewer: { pdf: 'none' },
+      }))
+
+    const cimke = await app.inject({
+      method: 'POST', url: '/api/v1/generate-pdf', cookies: operator,
+      payload: { kind: 'box-label', entityId: orderIdOf(noteId) },
+    })
+    expect(cimke.statusCode).toBe(200)
+
+    // A `pdf-document` NEM jár automatikusan — ez a biztonságosabb olvasat.
+    const szl = await app.inject({
+      method: 'POST', url: '/api/v1/generate-pdf', cookies: operator,
+      payload: { kind: 'delivery', entityId: noteId },
+    })
+    expect(szl.statusCode).toBe(403)
+  })
+
+  it('ISMERETLEN (nem `pdf`) kulcs → zárva bukás, nem összeomlás', async () => {
+    const { noteId } = seedPrintable()
+    seedLabelTemplates()
+    getSqlite()
+      .prepare(`INSERT INTO app_settings (key, value, updated_at) VALUES ('role-permissions', ?, '')`)
+      .run(JSON.stringify({ operator: { kitalalt: 'write', 'pdf-label': 'read' }, viewer: {} }))
+
+    const res = await app.inject({
+      method: 'POST', url: '/api/v1/generate-pdf', cookies: operator,
+      payload: { kind: 'box-label', entityId: orderIdOf(noteId) },
+    })
+    expect(res.statusCode).toBe(403)
+  })
+
+  it('SÉRÜLT blob → zárva bukás, nem összeomlás', async () => {
+    const { noteId } = seedPrintable()
+    seedLabelTemplates()
+    getSqlite()
+      .prepare(`INSERT INTO app_settings (key, value, updated_at) VALUES ('role-permissions', '{ ez nem json', '')`)
+      .run()
+
+    const res = await app.inject({
+      method: 'POST', url: '/api/v1/generate-pdf', cookies: operator,
+      payload: { kind: 'box-label', entityId: orderIdOf(noteId) },
+    })
+    expect(res.statusCode).toBe(403)
+    // Az admin ettől nem esik ki: ő sosem a tárolt mátrixból dolgozik.
+    const adminRes = await app.inject({
+      method: 'POST', url: '/api/v1/generate-pdf', cookies: admin,
+      payload: { kind: 'box-label', entityId: orderIdOf(noteId) },
+    })
+    expect(adminRes.statusCode).toBe(200)
+  })
+
+  // --- A sorszám-pecsét ÍRÁS (F2) — VÁLTOZATLAN ----------------------------
 
   describe('a sorszám-pecsét ÍRÁS, nem olvasás (F2)', () => {
     it('csak olvasó jogokkal az ELSŐ nyomtatás 403 — és a számláló nem mozdul', async () => {
@@ -279,7 +417,6 @@ describe('POST /generate-pdf — a hívónak a betöltött ERŐFORRÁSOKRA is ke
 
     it('ÚJRANYOMTATÁS viszont olvasó joggal is megy — az nem foglal semmit', async () => {
       const { noteId } = seedPrintable()
-      // Az első (pecsételő) nyomtatás adminnal — innentől a jegynek VAN száma.
       const elso = await app.inject({
         method: 'POST', url: '/api/v1/generate-pdf', cookies: admin,
         payload: { kind: 'delivery', entityId: noteId },
@@ -307,14 +444,10 @@ describe('POST /generate-pdf — a hívónak a betöltött ERŐFORRÁSOKRA is ke
       expect((res.json() as { sequenceNumber: string }).sequenceNumber).toMatch(/^SZL\d{4,}$/)
     })
 
-    it('a címke-út olvasó joggal megy — ott nincs mit foglalni', async () => {
+    it('a címke-út `orders: none` mellett is megy — ott nincs mit foglalni', async () => {
       const { noteId } = seedPrintable()
-      const s = getSqlite()
-      const tBox = randomUUID()
-      s.prepare(`INSERT INTO document_templates (id, kind, name, body) VALUES (?, 'box-label', 'Doboz', '<div>{{drawingNumber}}</div>')`).run(tBox)
-      s.prepare(`INSERT INTO template_bindings (id, kind, scope, scope_id, template_id) VALUES (?, 'box-label', 'default', NULL, ?)`).run(randomUUID(), tBox)
-      await matrix(MINDEN_OLVASAS)
-
+      seedLabelTemplates()
+      await matrix({ ...DEFAULT_ROLE_PERMISSIONS.operator, orders: 'none' })
       const res = await app.inject({
         method: 'POST', url: '/api/v1/generate-pdf', cookies: operator,
         payload: { kind: 'box-label', entityId: orderIdOf(noteId) },

@@ -114,6 +114,17 @@ interface ApiHibaSzeru {
 const SOR_KULCS = 'pp-kioszk-sor'
 const SIKERTELEN_KULCS = 'pp-kioszk-sikertelen'
 
+/**
+ * A KIOSZK-ESZKÖZKÓD tárkulcsa (F4).
+ *
+ * KÜLÖN kulcs, szándékosan: a kód az ESZKÖZÉ, nem egy emberé, és NEM a sor
+ * eleme. A sor PIN-tilalma ettől érintetlen marad — a `tisztitMuvelet`
+ * továbbra is mezőnként épít, tehát ez az érték se tud beszivárogni egy
+ * műveletbe, se onnan kiszivárogni. Egy ellopott tablet kockázata ugyanaz,
+ * mint egy ellopott, bejelentkezett tableté: az admin visszavonja a kódot.
+ */
+const ESZKOZKOD_KULCS = 'pp-kioszk-eszkozkod'
+
 // ---------------------------------------------------------------------------
 // Tárolás
 // ---------------------------------------------------------------------------
@@ -440,16 +451,50 @@ export async function replayAll(kuldo: Kuldo): Promise<VisszajatszasEredmeny> {
 // A valódi visszajátszás (kapcsolat + végpont)
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Eszközkód (a tablet saját azonossága)
+// ---------------------------------------------------------------------------
+
+/** A tárolt eszközkód, vagy `null`. Nem hibázik, ha nincs tárhely. */
+export function getEszkozkod(): string | null {
+  const ertek = olvas(ESZKOZKOD_KULCS)
+  return ertek === null || ertek === '' ? null : ertek
+}
+
+/**
+ * Eszközkód beállítása (a Kioszk oldal beállító paneljéből). Üres szöveg =
+ * törlés erről a gépről; a szerveren tárolt kód ettől él tovább.
+ *
+ * ponytail: NEM közli a `figyelok`-kal. A kód nem az `OfflineAllapot` része
+ * (a sorral semmi dolga), a beállító panel pedig a saját `useState`-jéből
+ * rajzol — egy értesítés itt úgysem indítana újrarajzolást, mert a
+ * `getSnapshot` referenciája változatlan maradna.
+ */
+export function setEszkozkod(kod: string): void {
+  ir(ESZKOZKOD_KULCS, kod.trim())
+}
+
 /**
  * A `POST /attendance/offline-punch` küldője.
  *
- * PIN nincs a törzsben — nem is lehet. A végpont ezért `admin|operator`
- * munkamenet mögött áll: a sor a SZÁNDÉKOT tárolja (ki, merre, mikor), a
- * jogosultságot a tablet bejelentkezett munkamenete adja.
+ * PIN nincs a törzsben — nem is lehet. Az AZONOSSÁG kétféle lehet (F4):
+ *
+ *   - a műhelyi tablet az `x-kiosk-token` fejlécben küldi az ESZKÖZKÓDOT, és
+ *     ezzel bárkinek visszajátszhatja a bélyegzését (ez a kioszk létoka);
+ *   - kód nélkül a bejelentkezett munkamenet marad, és a szerver kizárólag a
+ *     SAJÁT bélyegzést fogadja el (adminnak bárkiét).
+ *
+ * Kód nélkül tehát a kioszk nem áll le: a bejelentkezett ember a saját
+ * érkezését/távozását offline is rögzítheti. Ami idegen dolgozóra megy, azt a
+ * szerver 403-mal utasítja el, és a `veglegesElutasitas` szerint a művelet a
+ * LÁTHATÓ „Sikertelen műveletek" panelbe kerül a szerver magyar üzenetével —
+ * ami megmondja, hogy a tabletet be kell állítani. Némán semmi nem vész el.
  */
 const valodiKuldo: Kuldo = async (muvelet) => {
+  const kod = getEszkozkod()
   await apiFetch('/attendance/offline-punch', {
     method: 'POST',
+    ...(kod === null ? {} : { headers: { 'x-kiosk-token': kod } }),
     body: { employeeId: muvelet.employeeId, tipus: muvelet.tipus, at: muvelet.at },
   })
 }

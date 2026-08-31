@@ -24,17 +24,17 @@
  * `TablaAllapotSor`-ral — ugyanaz a minta, mint a `SablonokPage`/
  * `NapiListaPage`.
  */
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { Fragment, useState } from 'react'
 import type { ReactElement } from 'react'
-import { Key, PencilSimple, Plus, Trash } from '@phosphor-icons/react'
+import { DeviceTabletCamera, Key, PencilSimple, Plus, Trash } from '@phosphor-icons/react'
 import { toast } from 'sonner'
 import { TablaAllapotSor } from '@/components/TablaAllapotSor'
 import { BTN, FLD, TD, TH } from '@/components/tabla'
 import { ApiError, apiFetch } from '@/lib/apiFetch'
 import { type UserRole } from '@/lib/auth'
 import { formatHuDateTime } from '@/lib/formatDate'
-import { useCreate, useList, useRemove, useUpdate, type Versioned } from '@/lib/queries'
+import { keys, useCreate, useList, useRemove, useUpdate, type Versioned } from '@/lib/queries'
 
 // ---------------------------------------------------------------------------
 // Szerver-alak — a `users` crudFactory redaktált sora (`pinHash` nélkül).
@@ -172,6 +172,8 @@ export function FelhasznalokPage(): ReactElement {
 
   return (
     <div className="flex flex-col gap-[14px]">
+      <KioszkEszkozkod />
+
       <div className="flex flex-wrap items-center gap-[10px]">
         <div className="flex-1" />
         <span className="text-[13px] text-fg-2">{data ? `${data.total} felhasználó` : ''}</span>
@@ -406,5 +408,128 @@ export function FelhasznalokPage(): ReactElement {
         </table>
       </div>
     </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Kioszk-eszközkód (biztonsági vizsgálat, F4)
+// ---------------------------------------------------------------------------
+
+/**
+ * A műhelyi tablet saját azonossága.
+ *
+ * MIÉRT ITT: a kód azt dönti el, KI bélyegezhet KINEK — ez ugyanaz a kérdés,
+ * mint a PIN-é, tehát ugyanaz a képernyő. Külön „Kioszk" menüpont egy darab
+ * gombért nem érné meg.
+ *
+ * KEMÉNY SZABÁLY: a nyílt kód EGYETLEN egyszer, a generálás válaszában
+ * létezik. A szerver csak bcrypt-hasht tárol, és semmilyen végpont nem adja
+ * vissza többé — ezt a panel ki is mondja. Elveszett kód esetén nincs
+ * „megnézem", csak „generálok újat" (amivel a régi azonnal érvénytelen).
+ *
+ * A kód nem kerül toastba és nem naplózódik: csak ebben a helyi állapotban él,
+ * amíg az admin be nem zárja a panelt.
+ */
+function KioszkEszkozkod(): ReactElement {
+  const [nyitva, setNyitva] = useState(false)
+  const [ujKod, setUjKod] = useState<string | null>(null)
+
+  const allapot = useQuery({
+    queryKey: keys.item('settings', 'kiosk-token'),
+    queryFn: () => apiFetch<{ configured: boolean; createdAt: string | null }>('/kiosk-token'),
+    enabled: nyitva,
+  })
+
+  const generalas = useMutation({
+    mutationFn: () => apiFetch<{ token: string; createdAt: string }>('/kiosk-token', { method: 'POST' }),
+    onSuccess: async (valasz) => {
+      setUjKod(valasz.token)
+      await allapot.refetch()
+    },
+  })
+
+  const visszavonas = useMutation({
+    mutationFn: () => apiFetch('/kiosk-token', { method: 'DELETE' }),
+    onSuccess: async () => {
+      setUjKod(null)
+      toast.success('A kioszk-eszközkód visszavonva.')
+      await allapot.refetch()
+    },
+  })
+
+  const beallitva = allapot.data?.configured === true
+
+  return (
+    <section className="flex flex-col gap-[10px] rounded-[var(--radius-lg)] border border-border bg-surface p-[14px]">
+      <div className="flex flex-wrap items-center gap-[10px]">
+        <DeviceTabletCamera size={17} className="flex-none text-fg-2" />
+        <h3 className="font-serif text-[16px] font-semibold">Kioszk-eszközkód</h3>
+        <div className="flex-1" />
+        <button type="button" onClick={() => setNyitva(!nyitva)} className={BTNSM}>
+          {nyitva ? 'Bezár' : 'Megnyit'}
+        </button>
+      </div>
+
+      {nyitva && (
+        <>
+          <p className="text-[12.5px] leading-[1.55] text-fg-2">
+            Ez adja a műhelyi tablet SAJÁT azonosságát. Csak ezzel lehet az offline sorból MÁS
+            dolgozó bélyegzését visszajátszani — enélkül mindenki csak a sajátját küldheti fel. A
+            kód semmi máshoz nem ad jogot: nem munkamenet, és egyetlen másik végponton sem számít.
+          </p>
+          <p className="text-[13px]">
+            Állapot:{' '}
+            <strong className="font-medium">
+              {allapot.isPending
+                ? 'betöltés…'
+                : beallitva
+                  ? `beállítva (${formatHuDateTime(allapot.data?.createdAt ?? '')})`
+                  : 'nincs beállítva'}
+            </strong>
+          </p>
+
+          {ujKod !== null && (
+            <div className="flex flex-col gap-[6px] rounded-[var(--radius)] border border-warn bg-warn-soft p-[11px]">
+              <span className="text-[12.5px] font-medium text-warn">
+                Másold ki MOST — ez a kód többé nem lesz megjeleníthető.
+              </span>
+              <code className="break-all rounded-[7px] border border-border-2 bg-panel px-[10px] py-[7px] text-[13px] select-all">
+                {ujKod}
+              </code>
+              <span className="text-[12px] text-fg-2">
+                A tableten: Jelenlét → Kioszk → „Eszközkód" gomb, majd beilleszt és Mentés.
+              </span>
+            </div>
+          )}
+
+          <div className="flex flex-wrap gap-[8px]">
+            <button
+              type="button"
+              disabled={generalas.isPending}
+              onClick={() => generalas.mutate()}
+              className={BTN}
+            >
+              <Key size={16} />
+              {beallitva ? 'Új kód generálása (a régi érvénytelen lesz)' : 'Kód generálása'}
+            </button>
+            {beallitva && (
+              <button
+                type="button"
+                disabled={visszavonas.isPending}
+                onClick={() => {
+                  if (window.confirm('Biztosan visszavonod? A tablet ettől csak a bejelentkezett ember saját bélyegzését tudja felküldeni.')) {
+                    visszavonas.mutate()
+                  }
+                }}
+                className={BTNSM}
+              >
+                <Trash size={14} />
+                Visszavonás
+              </button>
+            )}
+          </div>
+        </>
+      )}
+    </section>
   )
 }

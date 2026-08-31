@@ -19,10 +19,21 @@
  * (`@/lib/offlineQueue`) — a beírt PIN-t a sor NEM tárolja, itt dobjuk el.
  * A kapcsolat a `ConnectionBanner` EGYETLEN állapotgépéből jön (35. döntés),
  * nem külön figyelőből. A visszajátszás a `POST /attendance/offline-punch`
- * végponton megy, ami `admin|operator` munkamenetet kér: a tablet a bejelentkezett
- * héjban áll, tehát van munkamenete. Ha az mégis lejárna, a 401 ÁTMENETI hiba
+ * végponton megy. Ha az munkamenet lejárna, a 401 ÁTMENETI hiba
  * (l. `veglegesElutasitas`) — a művelet a sorban vár, és a következő
  * bejelentkezés után magától felmegy.
+ *
+ * SZABÁLY (ESZKÖZKÓD, F4): a MÁS NEVÉBEN történő offline visszajátszáshoz a
+ * tabletnek saját azonosság kell — egy eszközkód, amit az admin generál a
+ * Felhasználók képernyőn, és ide, a fejléc „Eszközkód" gombjával kell egyszer
+ * beilleszteni. Enélkül az oldal MŰKÖDIK, csak az offline sorból kizárólag a
+ * BEJELENTKEZETT ember saját bélyegzése megy fel; a többit a szerver 403-mal
+ * utasítja el, és a művelet a látható „Sikertelen műveletek" panelbe kerül a
+ * teendőt megmondó üzenettel. Ez szándékos: enélkül bármelyik operátor a
+ * telefonjáról hamisíthatott volna bérszámfejtési adatot bárkinek.
+ *
+ * Az eszközkód a tablet localStorage-ában él, nem a sorban — a sor
+ * PIN-tilalma ettől érintetlen (`offlineQueue.ts`).
  *
  * A „Sikertelen műveletek" panel NEM itt van, hanem az `AppShell`-ben: a
  * visszajátszás minden oldalon fut, a hibának is mindenhol látszania kell.
@@ -45,7 +56,7 @@
  * vált, MÉRVE: mindkét út 464,92 kB-ot ad.)
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { SignIn, SignOut } from '@phosphor-icons/react'
+import { DeviceTabletCamera, SignIn, SignOut } from '@phosphor-icons/react'
 import { useEffect, useMemo, useState, type ReactElement } from 'react'
 import { toast } from 'sonner'
 import { dayMinutes, formatMinutes, openPunch, type PunchTimes } from '@produktivpro/contracts'
@@ -53,7 +64,7 @@ import { useKapcsolat } from '@/components/ConnectionBanner'
 import { KioszkPinPad } from '@/components/KioszkPinPad'
 import { ApiError, apiFetch } from '@/lib/apiFetch'
 import { formatHuTime } from '@/lib/formatDate'
-import { enqueue, useOfflineQueue } from '@/lib/offlineQueue'
+import { enqueue, getEszkozkod, setEszkozkod, useOfflineQueue } from '@/lib/offlineQueue'
 import { keys } from '@/lib/queries'
 
 // ---------------------------------------------------------------------------
@@ -152,6 +163,22 @@ export function KioszkPage(): ReactElement {
     queryKey: KIOSK_QUERY_KEY,
     queryFn: () => apiFetch<KioszkValasz>('/attendance/kiosk'),
   })
+
+  // --- Eszközkód (egyszeri tablet-beállítás, F4) --------------------------
+  const [eszkozkodVan, setEszkozkodVan] = useState(() => getEszkozkod() !== null)
+  const [eszkozkodNyitva, setEszkozkodNyitva] = useState(false)
+  const [eszkozkodMezo, setEszkozkodMezo] = useState('')
+
+  const eszkozkodMentes = (): void => {
+    // Üres mező = törlés erről a gépről. A kód SEHOL nem naplózódik és nem
+    // kerül toastba — csak a tárhelyre megy.
+    const trimmelt = eszkozkodMezo.trim()
+    setEszkozkod(trimmelt)
+    setEszkozkodVan(trimmelt !== '')
+    setEszkozkodMezo('')
+    setEszkozkodNyitva(false)
+    toast.success(trimmelt === '' ? 'Eszközkód törölve erről a gépről.' : 'Eszközkód beállítva.')
+  }
 
   // --- PIN-panel ---------------------------------------------------------
   const [pinDolgozo, setPinDolgozo] = useState<{
@@ -275,11 +302,57 @@ export function KioszkPage(): ReactElement {
 
         <div className="flex-1" />
 
-        <div className="flex gap-[10px]">
+        <div className="flex items-center gap-[10px]">
+          <button
+            type="button"
+            onClick={() => setEszkozkodNyitva((v) => !v)}
+            title={
+              eszkozkodVan
+                ? 'Ez a gép be van állítva műhelyi kioszknak.'
+                : 'Nincs eszközkód: az offline sorból csak a saját bélyegzésed megy fel.'
+            }
+            className={`inline-flex h-9 items-center gap-[7px] rounded-[10px] border px-[11px] text-[12.5px] font-medium ${
+              eszkozkodVan ? 'border-border-2 text-fg-2' : 'border-warn bg-warn-soft text-warn'
+            }`}
+          >
+            <DeviceTabletCamera size={16} />
+            {eszkozkodVan ? 'Eszközkód beállítva' : 'Eszközkód'}
+          </button>
           <Jelzo cimke="Bent" ertek={`${bentSzam} fő`} kiemelt />
           <Jelzo cimke="Ma összesen" ertek={formatMinutes(osszPerc)} />
         </div>
       </header>
+
+      {eszkozkodNyitva && (
+        <section className="flex flex-col gap-[10px] rounded-[var(--radius-lg)] border border-border bg-surface p-[var(--cardpad)]">
+          <h3 className="font-serif text-[16px] font-semibold">Kioszk-eszközkód</h3>
+          <p className="text-[12.5px] leading-[1.55] text-fg-2">
+            Ez teszi ezt a gépet műhelyi kioszkká. Nélküle az oldal működik, és a PIN-es rögzítés
+            is megy — de ha megszakad a kapcsolat, a helyi sorból CSAK a bejelentkezett ember saját
+            bélyegzése megy fel; a többit a szerver visszautasítja, és a „Sikertelen műveletek"
+            panelben marad. A kódot admin generálja a Beállítások → Felhasználók képernyőn, és ott
+            EGYETLEN egyszer látszik. A kód ezen a gépen tárolódik; PIN-t továbbra sem tárolunk.
+          </p>
+          <div className="flex flex-wrap items-center gap-[10px]">
+            <input
+              type="password"
+              value={eszkozkodMezo}
+              onChange={(e) => setEszkozkodMezo(e.target.value)}
+              placeholder={eszkozkodVan ? 'Új kód (üresen hagyva: törlés)' : 'Illeszd be a kódot'}
+              aria-label="Kioszk-eszközkód"
+              autoComplete="off"
+              className="h-9 min-w-[280px] flex-1 rounded-[9px] border border-border-2 bg-panel px-[11px] text-[13px]"
+            />
+            <button
+              type="button"
+              onClick={eszkozkodMentes}
+              className="inline-flex h-9 items-center rounded-[10px] border border-brand bg-brand px-[14px] text-[13px] font-semibold text-brand-fg"
+            >
+              Mentés
+            </button>
+          </div>
+        </section>
+      )}
 
       {isError && (
         <p className="rounded-[var(--radius)] border border-bad bg-bad-soft px-4 py-3 text-[13px] text-bad">

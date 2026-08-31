@@ -142,7 +142,7 @@ export interface TemplatePrintJob {
 }
 
 /**
- * Fajtánként az az ERŐFORRÁS-lista, amit a betöltője TÉNYLEGESEN kiolvas.
+ * Fajtánként az a TELJES jog-lista, ami a nyomtatáshoz kell — ÉS-kapcsolatban.
  *
  * Miért itt és nem a route-ban? Mert a lista a betöltő SELECT-jeinek a
  * párja: aki új fajtát vagy új JOIN-t vesz fel, az itt, két sorral lejjebb
@@ -152,21 +152,49 @@ export interface TemplatePrintJob {
  * maradnak, jogosultság-paraméter nélkül (a `templateRender.test.ts` sem
  * kényszerül munkamenetet színlelni).
  *
- * A `templates` mindenhol szerepel: a sablon TÖRZSE is kiadott adat, azt a
- * `resolveTemplate` minden fajtánál beolvassa. A cég saját fejléce
+ * KÉT MODELL, FAJTÁNKÉNT MÁS — ez a 2. kör döntése (az F1 utókövetése):
+ *
+ * 1) CÍMKE = KÉPESSÉG (`pdf-label`, magában). A műhely nyomtatja a doboz- és
+ *    raklapcímkét — ez a munka része, nem kivétel. Az F1 utáni állapotban
+ *    viszont nem tudta: a címkéhez `orders`+`products`+`customers`+
+ *    `templates` olvasás kellett, ami MEGNYITOTTA volna a listákat is. Az
+ *    ár (a teljes vevő- és rendelés-törzs) nagyobb volt, mint a papíron
+ *    lévő adat. Ezért a címke-út belső olvasásait MAGA a művelet engedi meg.
+ *
+ *    Mit ad ki a doboz-címke: megnevezés, rajzszám, db/doboz, anyag,
+ *    rendelésszám, határidő, termék-megjegyzés, doboz-súly és a vevő NEVE.
+ *    A nevet a kezelő amúgy is látja a kioszk-rácson. Cím és adószám NINCS
+ *    rajta.
+ *
+ *    FIGYELEM — a RAKLAP-címke ennél többet ad: a `loadLabelJob` a
+ *    raklapcellákba a vevő `city`/`street`/`postalCode` mezőjét is beírja
+ *    (szállítási cím: ettől talál oda a raklap). Adószám ott sincs. Ez
+ *    tudatos: a raklapcímkét a műhely ragasztja fel, tehát a kezelő a
+ *    papíron úgyis olvassa. Aki ezt nem akarja megadni, annak a
+ *    `pdf-label`-t kell `none`-ra tennie — nincs félút.
+ *
+ * 2) DOKUMENTUM = KÉPESSÉG **ÉS** LISTA-JOG (`pdf-document` + `orders` +
+ *    `customers` + `templates`). A szállítólevélen és a CMR-en a vevő
+ *    TELJES CÍME és ADÓSZÁMA szerepel — az az adat, amiért az F1 egyáltalán
+ *    megszületett. Itt semmi nem lazul.
+ *
+ * A `templates` a dokumentum-ágon marad: a sablon TÖRZSE is kiadott adat,
+ * azt a `resolveTemplate` minden fajtánál beolvassa. A cég saját fejléce
  * (`companyInfo`, app_settings) szándékosan nincs a listán — az a feladó
  * saját adata, nem harmadik félé.
  */
 export const KIND_READS: Record<TemplateKind, readonly PermissionResource[]> = {
-  // loadNoteJob: delivery_notes → orders → customers
-  delivery: ['orders', 'customers', 'templates'],
-  cmr: ['orders', 'customers', 'templates'],
-  // loadLabelJob: orders → products → customers (a címkén vevőnév és -cím van)
-  'box-label': ['orders', 'products', 'customers', 'templates'],
-  'pallet-label': ['orders', 'products', 'customers', 'templates'],
+  // loadNoteJob: delivery_notes → orders → customers (cím + adószám a papíron)
+  delivery: ['pdf-document', 'orders', 'customers', 'templates'],
+  cmr: ['pdf-document', 'orders', 'customers', 'templates'],
+  // loadLabelJob: orders → products → customers — a KÉPESSÉG engedi (ld. fent)
+  'box-label': ['pdf-label'],
+  'pallet-label': ['pdf-label'],
   // Betöltője még nincs (400-zal elszáll), de zárva bukunk: ha megszületik,
-  // a jog már megvan hozzá, nem utólag kell észbe kapni.
-  quote: ['orders', 'customers', 'templates'],
+  // a jog már megvan hozzá, nem utólag kell észbe kapni. Az árajánlat
+  // kereskedelmi papír (vevő + ár), tehát a DOKUMENTUM-ág szabálya alá esik —
+  // nem a címkéé.
+  quote: ['pdf-document', 'orders', 'customers', 'templates'],
 }
 
 export function loadTemplateJob(kind: TemplateKind, entityId: string): TemplatePrintJob {

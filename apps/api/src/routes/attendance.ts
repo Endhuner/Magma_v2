@@ -6,7 +6,9 @@
  *   DELETE /api/v1/attendance/:id             — sáv törlése ID alapján (admin)
  *   GET    /api/v1/attendance/month           — Havi ív adatai
  *   GET    /api/v1/attendance/kiosk           — kioszk-rács (session nélkül)
- *   POST   /api/v1/attendance/offline-punch   — offline sor visszajátszása (requireAuth)
+ *   POST   /api/v1/attendance/offline-punch   — offline sor visszajátszása
+ *                                               (kioszk-eszközkód VAGY munkamenet;
+ *                                                ld. `offlinePunchGuard`)
  *
  * A PIN-es rögzítést NEM ez a fájl végzi: az a `routes/attendancePunch.ts`
  * `POST /api/v1/attendance/punch` végpontja (kioszk, PIN-nel, session nélkül).
@@ -33,7 +35,12 @@
  * tranzakcióban auditál. A törlés a közös `moveToTrash`-en megy, ami a
  * lomtárazást, a törlést és az audit-írást egyben végzi.
  */
-import type { FastifyBaseLogger, FastifyInstance } from 'fastify'
+import type {
+  FastifyBaseLogger,
+  FastifyInstance,
+  FastifyRequest,
+  preHandlerAsyncHookHandler,
+} from 'fastify'
 import { randomUUID } from 'node:crypto'
 import {
   and,
@@ -68,9 +75,11 @@ import {
 import { getDb, getSqlite } from '../db/connection.js'
 import { PUNCH_SOURCES, attendancePunches, leaveRequests, users } from '../db/schema.js'
 import { getAttendanceSettings, getWorkdayFn } from '../lib/appSettings.js'
-import { auditActorFrom, diffChanges, recordAudit } from '../lib/auditService.js'
+import { auditActorFrom, diffChanges, recordAudit, type AuditActor } from '../lib/auditService.js'
 import { requireAuth, requireRole } from '../lib/authGuards.js'
+import { hasKioskTokenHeader, verifyKioskToken } from '../lib/kioskToken.js'
 import { requirePermission } from '../lib/permissions.js'
+import { getRequestId } from '../lib/requestContext.js'
 import { assertVersionMatches } from '../lib/concurrency.js'
 import { likeNeedle } from '../lib/crudFactory.js'
 import { broadcast } from '../lib/sseBroadcaster.js'
@@ -546,6 +555,51 @@ const offlinePunchBodySchema = z.object({
   at: isoInstantField,
 })
 
+/**
+ * Az offline-punch őre — az EGYETLEN végpont, amit a kioszk-eszközkód nyit.
+ *
+ * KÉT, egymást kizáró út:
+ *
+ *  1. ESZKÖZKÓD (`x-kiosk-token`). Ha a fejléc ott van, KIZÁRÓLAG az dönt:
+ *     érvényes → tovább (a handler bárkinek engedi a bélyegzést), rossz → 403
+ *     beszédes üzenettel. A rossz kódot SZÁNDÉKOSAN nem ejtjük vissza a
+ *     munkamenet-útra: ha a tablet be van állítva, de a kódja elavult, azt meg
+ *     kell mondani — különben a műhely csak annyit lát, hogy „nem megy", és a
+ *     bélyegzés némán elveszne.
+ *     A kód NEM tölti ki a `req.user`-t: munkamenet nem lesz belőle.
+ *
+ *  2. MUNKAMENET. A szokásos páros: `requireAuth` + a szerep-mátrix
+ *     `attendance` szintje. Kódolt szerep-korlát itt már nincs — az
+ *     alapértelmezett `viewer`-nek `attendance: 'none'` jár, tehát ugyanúgy
+ *     403-at kap, csak most a mátrixtól (ami az admin által állítható igazság)
+ *     és nem egy külön szerep-listától. A CÉLPONTOT ezután a handler szűkíti
+ *     a saját azonosítóra.
+ */
+const KIOSK_DEVICE_FLAG = Symbol.for('produktivpro.kioskDevice')
+
+/** Eszközkóddal jött-e a kérés (a guard jelöli meg). */
+function isKioskDevice(req: FastifyRequest): boolean {
+  return (req as unknown as Record<symbol, unknown>)[KIOSK_DEVICE_FLAG] === true
+}
+
+// `function`, nem nyíl: a Fastify hook-típusa `this`-t köt (a példányt), és a
+// két beágyazott őrt ezzel a `this`-szel kell továbbhívni.
+const offlinePunchGuard: preHandlerAsyncHookHandler = async function (req, reply) {
+  if (hasKioskTokenHeader(req)) {
+    if (verifyKioskToken(req)) {
+      ;(req as unknown as Record<symbol, unknown>)[KIOSK_DEVICE_FLAG] = true
+      return
+    }
+    req.log.warn({ ip: req.ip }, 'kioszk: érvénytelen eszközkód az offline visszajátszáson')
+    throw new ForbiddenError(
+      'A kioszk-eszközkód érvénytelen vagy visszavont. Az admin generáljon újat a Felhasználók képernyőn, és állítsd be a tableten.',
+    )
+  }
+  const denied = await requireAuth.call(this, req, reply)
+  if (denied) return denied
+  return requirePermission('attendance').call(this, req, reply)
+}
+
 export async function attendanceRoutes(app: FastifyInstance): Promise<void> {
   /** Napi lista — mások munkaideje HR-adat, ezért adminjog (spec 5.5). */
   app.get('/attendance', { preHandler: [requireRole('admin'), requirePermission('attendance')] }, async (req) => {
@@ -773,16 +827,40 @@ export async function attendanceRoutes(app: FastifyInstance): Promise<void> {
 
   /**
    * Az offline sor visszajátszása (37. rés). PIN-t nem kér (az a rögzítéskor
-   * elveszett, ld. KioszkPage), de nyilvános végpontként bárki bárkinek
-   * írhatna sávot. A 37. rés szövege `requireAuth`-ot mondott — ezt
-   * spec-elnézésként szűkítjük `admin|operator`-ra: a szerep-mátrix szerint a
-   * `viewer` csak olvas, jelenléti sávot írni nem. A szerver a rögzítés
-   * VALÓDI idejét (`at`) fogadja el, nem a beérkezését, és `kiosk-offline`
-   * forrást ír — a Napi listán látszik, hogy a sáv utólag, ellenőrizetlen
-   * PIN-nel érkezett.
+   * elveszett, ld. KioszkPage). A szerver a rögzítés VALÓDI idejét (`at`)
+   * fogadja el, nem a beérkezését, és `kiosk-offline` forrást ír — a Napi
+   * listán látszik, hogy a sáv utólag, ellenőrizetlen PIN-nel érkezett.
+   *
+   * KI KINEK BÉLYEGEZHET (F4, 2. kör). Az őr (`offlinePunchGuard`) után itt
+   * dől el a CÉLPONT:
+   *
+   *   eszközkóddal (a műhelyi tablet) → bárkinek — ez a kioszk létoka
+   *   admin-munkamenettel            → bárkinek
+   *   egyéb munkamenettel            → KIZÁRÓLAG magának
+   *
+   * Az utolsó sor a lyuk, amit betöm: a tablet operátorként áll bejelentkezve,
+   * tehát eddig BÁRMELYIK operátor elküldhette ugyanezt a kérést a saját
+   * telefonjáról, más nevében és tetszőleges időponttal.
    */
-  app.post('/attendance/offline-punch', { preHandler: [requireRole('admin', 'operator'), requirePermission('attendance')] }, async (req, reply) => {
+  app.post('/attendance/offline-punch', { preHandler: offlinePunchGuard }, async (req, reply) => {
     const body = offlinePunchBodySchema.parse(req.body)
+    const eszkoz = isKioskDevice(req)
+    if (!eszkoz && req.user?.role !== 'admin' && body.employeeId !== req.user?.id) {
+      req.log.warn(
+        { userId: req.user?.id, role: req.user?.role, employeeId: body.employeeId },
+        'jelenlét: idegen dolgozó offline bélyegzése eszközkód nélkül — megtagadva',
+      )
+      throw new ForbiddenError(
+        'Csak a saját bélyegzésedet küldheted fel. A műhelyi tabletnek ehhez kioszk-eszközkód kell: az admin a Felhasználók képernyőn generálja le, és a Kioszk oldal „Eszközkód" gombjával kell beállítani.',
+      )
+    }
+    // Az audit-szerző eszközkódos úton MAGA A TABLET: munkamenet nincs, tehát
+    // az `auditActorFrom` a rendszer-nevet írná, ami elfedné, hogy a sáv a
+    // műhelyi kioszkról jött. Üres szerző így sem kerül a naplóba.
+    const actor: AuditActor = eszkoz
+      ? { userId: null, userName: 'Kioszk (eszközkód)', requestId: getRequestId(req) }
+      : auditActorFrom(req)
+
     const db = getDb()
     const sqlite = getSqlite()
 
@@ -822,7 +900,7 @@ export async function attendanceRoutes(app: FastifyInstance): Promise<void> {
             entityName: `${employee.name} — ${punch.workDate}`,
             action: 'punchIn',
             notes: 'Offline sorból visszajátszva.',
-            actor: auditActorFrom(req),
+            actor,
           },
           sqlite,
         )
@@ -864,7 +942,7 @@ export async function attendanceRoutes(app: FastifyInstance): Promise<void> {
           action: 'punchOut',
           changes: diffChanges('attendancePunch', open, after),
           notes: 'Offline sorból visszajátszva.',
-          actor: auditActorFrom(req),
+          actor,
         },
         sqlite,
       )

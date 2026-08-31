@@ -18,14 +18,24 @@
  *     esetén sorszám-pecsételéssel (50. döntés: a szám az entitásé — foglalás
  *     és pecsét EGY tranzakcióban, a render előtt; újranyomtatás nem foglal).
  *
- * JOGOSULTSÁG (biztonsági vizsgálat, F1+F2). A `pdf` szint a KÜLSŐ kapu: azt
- * mondja meg, nyomtathat-e egyáltalán a szerep. Önmagában viszont SEMMIT nem
- * ad ki: a betöltő rendeléseket, vevőket, termékeket és sablonokat OLVAS,
- * ezért a hívónak azokra is kell `read` (fajtánként: `KIND_READS`,
- * `lib/templateRender.ts`). A szállítójegy ELSŐ nyomtatása ráadásul ÍR is
- * (sorszám-foglalás), ahhoz `orders: write` kell — újranyomtatáshoz nem.
- * Enélkül egy `pdf: read`-es operátor a rendelés-lista 403-a mellett is
- * kiolvashatta a rajzszámot, a vevő címét és adószámát egy PDF-en keresztül.
+ * JOGOSULTSÁG (F1+F2, majd a 2. kör kettéosztása). NINCS külön „külső kapu":
+ * a fajta TELJES jog-listája egy helyen áll (`KIND_READS`,
+ * `lib/templateRender.ts`), és a route azt kéri számon — mind ÉS-kapcsolatban.
+ *
+ *   címke (box/pallet)  → `pdf-label`  ÖNMAGÁBAN (képesség-jog: a belső
+ *                         olvasásokat maga a művelet engedi meg)
+ *   szállítólevél / CMR → `pdf-document` + `orders` + `customers` + `templates`
+ *
+ * Miért nem ugyanaz a kettő? Mert a szállítólevélen a vevő TELJES CÍME és
+ * ADÓSZÁMA szerepel, a doboz-címkén viszont csak a neve — amit a kezelő a
+ * kioszk-rácson amúgy is lát. Az egységes szabály azt jelentette, hogy a
+ * műhely a saját címkéjét sem tudta kinyomtatni, hacsak nem nyitjuk meg neki
+ * a teljes vevő- és rendelés-listát. Az indoklás hosszabb változata a
+ * `KIND_READS` fölött áll.
+ *
+ * A szállítójegy ELSŐ nyomtatása ráadásul ÍR is (sorszám-foglalás), ahhoz
+ * `orders: write` kell — újranyomtatáshoz nem. A címke nem pecsétel, tehát
+ * ez az ág rá nem vonatkozik.
  *
  *   { html, filename } — TARTÓS hibakereső-út, CSAK admin: normál folyamatbeli
  *     fogyasztója nincs (a szerkesztő előnézete kliens-oldali `fillTemplate`,
@@ -46,7 +56,7 @@ import {
 import { config } from '../config.js'
 import { auditActorFrom } from '../lib/auditService.js'
 import { requireAuth } from '../lib/authGuards.js'
-import { levelsForRole, requirePermission } from '../lib/permissions.js'
+import { levelsForRole } from '../lib/permissions.js'
 import { ForbiddenError, ValidationError } from '../lib/errors.js'
 import { renderPdf } from '../lib/pdfEngine.js'
 import { ensureSequenceStamped } from '../lib/sequenceStamp.js'
@@ -91,7 +101,8 @@ export function safePdfFilename(raw: string): string {
 }
 
 /**
- * A fajta által OLVASOTT erőforrások ellenőrzése a hívó szintjein.
+ * A fajta TELJES jog-listájának ellenőrzése a hívó szintjein — ez az EGYETLEN
+ * kapu az entitás-úton (`pdf-label` / `pdf-document` is a listában van).
  *
  * A hiányzó jogot NEM soroljuk fel a válaszban: az önmagában is információ
  * arról, mi létezik. A napló viszont pontos — ott kell látszania.
@@ -111,7 +122,11 @@ function assertReadsAllowed(
 }
 
 export async function pdfRoutes(app: FastifyInstance): Promise<void> {
-  app.post('/generate-pdf', { preHandler: [requireAuth, requirePermission('pdf', 'read')] }, async (req) => {
+  // Az őr CSAK munkamenetet kér: a fajta-szintű jogot az `assertReadsAllowed`
+  // dönti el (`KIND_READS`), a nyers HTML-ág pedig admin-only a handlerben.
+  // Egy erőforrás-nevet ide beírni MA hazugság volna — a címke és a
+  // szállítólevél két KÜLÖNBÖZŐ erőforráshoz tartozik.
+  app.post('/generate-pdf', { preHandler: [requireAuth] }, async (req) => {
     const body = parseBody(req.body)
     // A hívó hatályos szintjei EGYSZER — a döntés itt, a bizalmi határon
     // születik meg, nem a betöltőkben (ld. `KIND_READS` megjegyzését).

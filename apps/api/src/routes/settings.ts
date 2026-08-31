@@ -2,9 +2,17 @@
  * Beállítások (37. rés): a Beállítások képernyő és a jelenlét-oldalak
  * kulcs-szintű olvasó/író végpontja.
  *
- *   GET /api/v1/settings/:key   — a hatályos érték (hiányzó sornál az alapérték)
- *   PUT /api/v1/settings/:key   — mentés, kulcsonkénti Zod-validálással
- *   GET /api/v1/permissions/me  — a HÍVÓ hatályos jogosultság-szintjei
+ *   GET    /api/v1/settings/:key   — a hatályos érték (hiányzó sornál az alapérték)
+ *   PUT    /api/v1/settings/:key   — mentés, kulcsonkénti Zod-validálással
+ *   GET    /api/v1/permissions/me  — a HÍVÓ hatályos jogosultság-szintjei
+ *   GET    /api/v1/kiosk-token     — VAN-e kioszk-eszközkód (a kódot SOHA)
+ *   POST   /api/v1/kiosk-token     — új kód; a nyílt érték EGYSZER jön vissza
+ *   DELETE /api/v1/kiosk-token     — visszavonás
+ *
+ * A kioszk-eszközkód SZÁNDÉKOSAN nem a `/settings/:key` úton megy, pedig
+ * `app_settings` sorban él: azon az úton egy `settings: read` szintű
+ * felhasználó kiolvashatná a tárolt blobot, abban pedig a hash áll. Saját,
+ * admin-only végpontok, saját válasz-alakkal (`lib/kioskToken.ts`).
  *
  * A `permissions/me` azért ITT él, és nem külön modulban: a jogosultság-mátrix
  * egy beállítás-kulcs (`role-permissions`), a végpont pedig annak az egy
@@ -39,6 +47,11 @@ import {
 import { ROLE_PERMISSIONS_KEY } from '@produktivpro/contracts'
 import { type AuditActor, auditActorFrom } from '../lib/auditService.js'
 import { requireAuth, requireRole } from '../lib/authGuards.js'
+import {
+  generateKioskToken,
+  kioskTokenStatus,
+  revokeKioskToken,
+} from '../lib/kioskToken.js'
 import {
   getRolePermissions,
   levelsForRole,
@@ -82,6 +95,33 @@ export async function settingsRoutes(app: FastifyInstance): Promise<void> {
     role: req.user?.role ?? null,
     levels: levelsForRole(req.user?.role, req.log),
   }))
+
+  /**
+   * A kioszk-eszközkód ÁLLAPOTA — van-e és mióta. A kódot NEM adja vissza:
+   * az egyetlen alkalom a generálás válasza volt.
+   */
+  app.get('/kiosk-token', { preHandler: requireRole('admin') }, async (req) =>
+    kioskTokenStatus(req.log),
+  )
+
+  /**
+   * Új eszközkód. A válasz `token` mezője a NYÍLT kód — utoljára látszik.
+   * A régi kód ettől érvénytelen, tehát ez egyben az „elveszett tablet"
+   * válasza is: generálj újat, a régi azonnal halott.
+   */
+  app.post('/kiosk-token', { preHandler: requireRole('admin') }, async (req, reply) => {
+    const created = generateKioskToken(auditActorFrom(req))
+    req.log.warn({ userId: req.user?.id }, 'kioszk: ÚJ eszközkód generálva (a régi érvénytelen)')
+    void reply.status(201)
+    return created
+  })
+
+  /** Visszavonás. Innentől a tablet csak a bejelentkezett ember sajátját küldheti fel. */
+  app.delete('/kiosk-token', { preHandler: requireRole('admin') }, async (req, reply) => {
+    revokeKioskToken(auditActorFrom(req))
+    req.log.warn({ userId: req.user?.id }, 'kioszk: az eszközkód visszavonva')
+    return reply.status(204).send()
+  })
 
   app.get<{ Params: { key: string } }>(
     '/settings/:key',

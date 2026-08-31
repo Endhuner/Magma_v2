@@ -158,8 +158,16 @@ describe('kézzel írt route-ok ugyanazt a segédfüggvényt hívják', () => {
     expect(res.statusCode).toBe(403)
   })
 
-  it("a PDF-generálás 403, ha az operátor `pdf` szintje 'none'", async () => {
-    await operatorSzint('pdf', 'none')
+  it("a címke-nyomtatás 403, ha az operátor `pdf-label` szintje 'none'", async () => {
+    await operatorSzint('pdf-label', 'none')
+    const res = await app.inject({
+      method: 'POST', url: '/api/v1/generate-pdf', cookies: operator,
+      payload: { kind: 'box-label', entityId: 'nincs-ilyen' },
+    })
+    expect(res.statusCode).toBe(403)
+  })
+
+  it("a szállítólevél 403 az alapértelmezett operátornak (`pdf-document: none`)", async () => {
     const res = await app.inject({
       method: 'POST', url: '/api/v1/generate-pdf', cookies: operator,
       payload: { kind: 'delivery', entityId: 'nincs-ilyen' },

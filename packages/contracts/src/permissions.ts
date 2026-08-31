@@ -29,7 +29,11 @@ export const PERMISSION_RESOURCES = [
   'attendance',
   'leave',
   'settings',
-  'pdf',
+  // A nyomtatás KÉT erőforrás, nem egy (2. kör, F1 utókövetése). Ld. a
+  // `KIND_READS` táblát (`apps/api/src/lib/templateRender.ts`) a pontos
+  // szabályért fajtánként.
+  'pdf-label',
+  'pdf-document',
 ] as const
 
 export type PermissionResource = (typeof PERMISSION_RESOURCES)[number]
@@ -76,17 +80,15 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<ConfigurableRole, RoleLevels> = {
     leave: 'write',
     // A naptár és a pótlék-szorzók üzemi közismeret (ld. routes/settings.ts).
     settings: 'read',
-    // Etikett-nyomtatás (a NAV Dokumentumok csoportja operátornak is látszik).
-    //
-    // FIGYELEM (biztonsági vizsgálat, F1): ez CSAK a nyomtatás-képesség — a
-    // `pdf` szint önmagában semmit nem ad ki. A dokumentum tartalmát az
-    // adja, amit a hívó amúgy is olvashat: a szerver a fajta által olvasott
-    // erőforrásokra is kér `read`-et (`apps/api/src/routes/pdf.ts`), ezért az
-    // alapértelmezett operátor MA egyetlen fajtát sem tud legenerálni. Ha
-    // kell neki az etikett, az admin adja meg hozzá az `orders`, `products`,
-    // `customers` és `templates` olvasást — tudva, hogy azzal a listákat is
-    // megnyitja. Ez szándékos: a papír kiadja azok tartalmát.
-    pdf: 'read',
+    // Etikett-nyomtatás — a műhely MA IS ezt csinálja, a doboz- és
+    // raklapcímkét ott nyomtatják, ahol a dobozt lezárják. Ez KÉPESSÉG-jog:
+    // a címke-út belső olvasásait MAGA a művelet engedi meg, nem kell
+    // mellé `orders`/`products`/`customers` lista-jog (ld. `KIND_READS`).
+    'pdf-label': 'read',
+    // Szállítólevél és CMR: a vevő TELJES CÍME és ADÓSZÁMA van rajtuk.
+    // Marad a szigorú szabály — `pdf-document` ÉS `orders` ÉS `customers`
+    // olvasás —, és alapból egyik sincs meg az operátornak.
+    'pdf-document': 'none',
   },
   viewer: {
     // A Rendelések képernyő a vevő- és termékválasztóhoz mindkét listát kéri.
@@ -98,8 +100,54 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<ConfigurableRole, RoleLevels> = {
     attendance: 'none',
     leave: 'none',
     settings: 'read',
-    pdf: 'none',
+    'pdf-label': 'none',
+    'pdf-document': 'none',
   },
+}
+
+/**
+ * ÖRÖKÖLT KULCS-LEKÉPZÉS — a régi, egyetlen `pdf` erőforrás átvezetése.
+ *
+ * A `pdf` erőforrás kettévált (`pdf-label` + `pdf-document`). Egy korábban
+ * elmentett mátrixban viszont még `pdf` áll, amit az új séma `.strict()`-je
+ * ismeretlen kulcsként 400-zal dobna — a szerver oldalon ez ZÁRVA BUKÁST
+ * (mindenre `none`) jelentene, vagyis egy verziófrissítés némán elvenné az
+ * operátortól a címke-nyomtatást is.
+ *
+ * A LEKÉPZÉS a BIZTONSÁGOSABB olvasat, nem a kényelmesebb:
+ *
+ *     pdf: 'read' | 'write'  →  pdf-label: ugyanaz,  pdf-document: 'none'
+ *     pdf: 'none'            →  pdf-label: 'none',   pdf-document: 'none'
+ *
+ * Indoklás: a régi `pdf: 'read'` a KÜLSŐ kapu volt, a tényleges kiadást a
+ * mellé kért `orders`/`customers` olvasás döntötte el. Az új `pdf-document`
+ * viszont már ÖNMAGÁBAN is jogot ad a szigorú páros mellett — ezért azt nem
+ * osztjuk ki automatikusan, csak az admin kézzel. A címke ellenben pont az,
+ * amiért a `pdf` be volt kapcsolva.
+ *
+ * A KIFEJEZETTEN megadott új kulcs mindig nyer: ha a tárolt sorban már van
+ * `pdf-label`, a `pdf` értéke nem írja felül.
+ *
+ * Tiszta függvény (nincs I/O), hogy a leképzés önmagában is mérhető legyen.
+ */
+export function migrateLegacyPdfKey(stored: unknown): unknown {
+  if (typeof stored !== 'object' || stored === null || Array.isArray(stored)) return stored
+  const out: Record<string, unknown> = {}
+  for (const [role, raw] of Object.entries(stored as Record<string, unknown>)) {
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw) || !('pdf' in raw)) {
+      out[role] = raw
+      continue
+    }
+    const { pdf, ...tobbi } = raw as Record<string, unknown>
+    out[role] = {
+      ...tobbi,
+      // Csak akkor lépünk, ha a régi érték értelmezhető szint — különben a
+      // séma amúgy is elutasítja, és a zárva bukás a helyes válasz.
+      'pdf-label': tobbi['pdf-label'] ?? (pdf === 'read' || pdf === 'write' ? pdf : 'none'),
+      'pdf-document': tobbi['pdf-document'] ?? 'none',
+    }
+  }
+  return out
 }
 
 /** Magyar feliratok a beállító képernyőnek — egy helyen, a listával együtt. */
@@ -115,7 +163,14 @@ export const PERMISSION_RESOURCE_LABELS: Record<
   attendance: { label: 'Jelenlét', hint: 'Havi ív, offline bélyegzés, export (a Napi lista adminjog)' },
   leave: { label: 'Szabadságok', hint: 'Kérelmek listája és beadása (a döntés adminjog)' },
   settings: { label: 'Beállítások', hint: 'Munkanaptár és pótlék-szorzók (írás mindig adminjog)' },
-  pdf: { label: 'Dokumentum-nyomtatás', hint: 'Szállítólevél, CMR, etikett PDF-generálása' },
+  'pdf-label': {
+    label: 'Etikett-nyomtatás',
+    hint: 'Doboz- és raklapcímke. Önmagában elég hozzá — a lista-jogokat NEM nyitja meg.',
+  },
+  'pdf-document': {
+    label: 'Szállítólevél / CMR',
+    hint: 'A vevő teljes címével és adószámával. Mellé „Rendelések" és „Vevők" olvasás is kell.',
+  },
 }
 
 /**

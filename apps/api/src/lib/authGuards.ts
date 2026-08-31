@@ -10,7 +10,7 @@
  * két különböző Fastify-életciklus ugyanabban a rétegben. A return nélküli ág
  * után a hook befejeződik és a handler is lefuthat.
  */
-import type { FastifyReply, FastifyRequest, preHandlerHookHandler } from 'fastify'
+import type { FastifyReply, FastifyRequest, preHandlerAsyncHookHandler } from 'fastify'
 import { config } from '../config.js'
 import { sendError } from './errors.js'
 import type { CurrentUser, UserRole } from './authPlugin.js'
@@ -50,13 +50,13 @@ async function ensureSession(
 }
 
 /** Érvényes munkamenetet követel. 401 → a kliens a PIN-belépőre vált. */
-export const requireAuth: preHandlerHookHandler = async (req, reply) => {
+export const requireAuth: preHandlerAsyncHookHandler = async (req, reply) => {
   const denied = await ensureSession(req, reply)
   if (denied) return denied
 }
 
 /** Érvényes munkamenetet ÉS szerep-egyezést követel. 401 vagy 403. */
-export function requireRole(...allowed: UserRole[]): preHandlerHookHandler {
+export function requireRole(...allowed: UserRole[]): preHandlerAsyncHookHandler {
   return async (req, reply) => {
     const denied = await ensureSession(req, reply)
     if (denied) return denied
@@ -74,7 +74,7 @@ export function requireRole(...allowed: UserRole[]): preHandlerHookHandler {
  * továbbenged. Csak olyan végponton használható, ahol a hiányzó felhasználó
  * nem jelent jogosultsági kockázatot (pl. audit-userId kitöltése).
  */
-export const tryAuth: preHandlerHookHandler = async (req, _reply) => {
+export const tryAuth: preHandlerAsyncHookHandler = async (req, _reply) => {
   if (config.devAuthBypass) {
     applyDevBypass(req)
     return

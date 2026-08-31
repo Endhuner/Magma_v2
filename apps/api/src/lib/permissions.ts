@@ -30,7 +30,7 @@
  * visszavonható a Jogosultságok képernyőn („Vissza az alapértelmezettre").
  */
 import { eq } from 'drizzle-orm'
-import type { FastifyBaseLogger, preHandlerHookHandler } from 'fastify'
+import type { FastifyBaseLogger, preHandlerAsyncHookHandler } from 'fastify'
 import { z } from 'zod'
 import {
   DEFAULT_ROLE_PERMISSIONS,
@@ -40,6 +40,7 @@ import {
   fullLevels,
   levelAllows,
   levelsFor,
+  migrateLegacyPdfKey,
   type PermissionLevel,
   type PermissionResource,
   type RoleLevels,
@@ -117,7 +118,13 @@ export function getRolePermissions(log?: FastifyBaseLogger): RolePermissions {
     return DENY_ALL
   }
 
-  const result = rolePermissionsSchema.safeParse(parsed)
+  // ÖRÖKÖLT KULCS: a régi, egyetlen `pdf` erőforrás átvezetése az új párra
+  // (`migrateLegacyPdfKey`, contracts). Enélkül a `.strict()` séma egy
+  // frissítés előtt mentett mátrixot ismeretlen kulcs miatt elutasítana, és a
+  // zárva bukás némán elvenné a műhelytől a címke-nyomtatást is. A leképzés
+  // csak a `pdf` kulcsot ismeri: minden MÁS ismeretlen kulcs a séma-ágon
+  // marad, tehát továbbra is zárva bukik — nem dob, nem száll el.
+  const result = rolePermissionsSchema.safeParse(migrateLegacyPdfKey(parsed))
   if (!result.success) {
     log?.error(
       { key: ROLE_PERMISSIONS_KEY },
@@ -223,7 +230,7 @@ export function canSeeSseType(
 export function requirePermission(
   resource: PermissionResource,
   need?: 'read' | 'write',
-): preHandlerHookHandler {
+): preHandlerAsyncHookHandler {
   return async (req, reply) => {
     const role = req.user?.role
     const method = req.method.toUpperCase()

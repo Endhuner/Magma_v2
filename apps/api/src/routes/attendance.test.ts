@@ -80,6 +80,7 @@ vi.mock('../lib/authGuards.js', async () => {
 // A `vi.mock` hívásokat a vitest a fájl tetejére emeli, ezért a vizsgált
 // modulok itt már a mockolt függőségeikkel töltődnek be.
 import { getAttendanceSettings, saveAttendanceSettings } from '../lib/appSettings.js'
+import { generateKioskToken, revokeKioskToken } from '../lib/kioskToken.js'
 import { registerErrorHandler } from '../lib/errorHandler.js'
 import { VERSION_HEADER } from '../lib/concurrency.js'
 import { subscribe, type SseEvent } from '../lib/sseBroadcaster.js'
@@ -808,6 +809,150 @@ describe('offline sor visszajátszása (POST /attendance/offline-punch)', () => 
     })
     expect(res.statusCode).toBe(403)
     expect(sqlite.prepare('SELECT COUNT(*) AS n FROM attendance_punches').get()).toEqual({ n: 0 })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// F4 — KIOSZK-ESZKÖZKÓD: ki bélyegezhet KINEK
+// ---------------------------------------------------------------------------
+//
+// A lyuk, amit betöm: a műhelyi tablet operátor-munkamenetben állt, és a
+// kioszk-rács MINDEN dolgozót felsorol — tehát bármelyik operátor elküldhette
+// ugyanezt a kérést a SAJÁT telefonjáról, tetszőleges `employeeId`-vel és
+// tetszőleges időponttal. Ez bérszámfejtési adat hamisítása.
+//
+// A megoldás: a jog az ESZKÖZÉ, nem az emberé. A tablet egy eszközkódot küld
+// (`x-kiosk-token`); csak azzal lehet MÁS nevében visszajátszani.
+
+describe('offline-punch — kioszk-eszközkód (F4)', () => {
+  /** A tesztek egy VALÓDI, generált kódot használnak (bcrypt-hash a DB-ben). */
+  function generaltKod(): string {
+    return generateKioskToken({ userId: null, userName: 'teszt', requestId: null }).token
+  }
+
+  async function kuld(
+    employeeId: string,
+    headers: Record<string, string>,
+    tipus: 'in' | 'out' = 'in',
+  ) {
+    return await app.inject({
+      method: 'POST',
+      url: '/api/v1/attendance/offline-punch',
+      headers,
+      payload: { employeeId, tipus, at: new Date(Date.now() - 60 * 60 * 1000).toISOString() },
+    })
+  }
+
+  it('ÉRVÉNYES eszközkóddal MÁS dolgozó bélyegzése is felmegy — 201, munkamenet nélkül', async () => {
+    const kod = generaltKod()
+    // SEMMILYEN `x-test-user`: a tablet nincs bejelentkezve ebben az esetben.
+    const res = await kuld(OP_A.id, { 'x-kiosk-token': kod })
+    expect(res.statusCode).toBe(201)
+    const sav = sqlite
+      .prepare('SELECT employee_id AS e, source FROM attendance_punches')
+      .get() as { e: string; source: string }
+    expect(sav.e).toBe(OP_A.id)
+    expect(sav.source).toBe('kiosk-offline')
+    // Az audit MEGMONDJA, hogy eszközről jött — nem tűnik el a rendszer-névben.
+    // A kód generálása is auditált — a bélyegzés sorát kell néznünk.
+    const audit = sqlite
+      .prepare(`SELECT user_id AS u, user_name AS n FROM audit_log WHERE entity_type = 'attendancePunch'`)
+      .get() as { u: string | null; n: string }
+    expect(audit.u).toBeNull()
+    expect(audit.n).toBe('Kioszk (eszközkód)')
+  })
+
+  it('ROSSZ eszközkóddal 403 — és a válasz megmondja a teendőt', async () => {
+    generaltKod()
+    const res = await kuld(OP_A.id, { 'x-kiosk-token': 'ez-nem-a-kod' })
+    expect(res.statusCode).toBe(403)
+    expect((res.json() as { error: { message: string } }).error.message).toContain('eszközkód')
+    expect(sqlite.prepare('SELECT COUNT(*) AS n FROM attendance_punches').get()).toEqual({ n: 0 })
+  })
+
+  it('a ROSSZ kód NEM esik vissza a munkamenetre — operátor-sütivel is 403', async () => {
+    generaltKod()
+    // Ha visszaesne, ez a saját azonosítóval 201 lenne — és a műhely sosem
+    // tudná meg, hogy a tablet kódja elavult.
+    const res = await kuld(OP_A.id, { ...asUser(OP_A), 'x-kiosk-token': 'elavult' })
+    expect(res.statusCode).toBe(403)
+  })
+
+  it('VISSZAVONÁS után a korábbi kód is 403', async () => {
+    const kod = generaltKod()
+    revokeKioskToken({ userId: null, userName: 'teszt', requestId: null })
+    expect((await kuld(OP_A.id, { 'x-kiosk-token': kod })).statusCode).toBe(403)
+  })
+
+  it('ÚJRAGENERÁLÁS érvényteleníti a régit — egy tablet, egy kód', async () => {
+    const regi = generaltKod()
+    const uj = generaltKod()
+    expect((await kuld(OP_A.id, { 'x-kiosk-token': regi })).statusCode).toBe(403)
+    expect((await kuld(OP_B.id, { 'x-kiosk-token': uj })).statusCode).toBe(201)
+  })
+
+  it('az eszközkód SEMMI mást nem nyit meg — a Napi lista vele is 401', async () => {
+    const kod = generaltKod()
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/v1/attendance',
+      headers: { 'x-kiosk-token': kod },
+    })
+    // Nincs munkamenet: a kód nem tölti ki a `req.user`-t, nem ad szerepet.
+    expect(res.statusCode).toBe(401)
+  })
+
+  it('a tárolt érték HASH, nem a kód — és semmilyen végpont nem adja vissza', async () => {
+    const kod = generaltKod()
+    const tarolt = (
+      sqlite.prepare(`SELECT value FROM app_settings WHERE key = 'kiosk-token'`).get() as {
+        value: string
+      }
+    ).value
+    expect(tarolt).not.toContain(kod)
+    expect(JSON.parse(tarolt).hash).toMatch(/^\$2[aby]\$/)
+
+    const allapot = await app.inject({
+      method: 'GET',
+      url: '/api/v1/kiosk-token',
+      headers: asUser(ADMIN),
+    })
+    expect(allapot.statusCode).toBe(200)
+    expect(allapot.body).not.toContain(kod)
+    expect((allapot.json() as { configured: boolean }).configured).toBe(true)
+  })
+})
+
+describe('offline-punch — eszközkód NÉLKÜL (a tablet be nem állított állapota)', () => {
+  async function kuld(
+    employeeId: string,
+    user: { id: string; name: string; role: string },
+  ) {
+    return await app.inject({
+      method: 'POST',
+      url: '/api/v1/attendance/offline-punch',
+      headers: asUser(user),
+      payload: {
+        employeeId,
+        tipus: 'in',
+        at: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+      },
+    })
+  }
+
+  it('operátor a SAJÁT azonosítójával 201 — kód nélkül sem áll le a bélyegzés', async () => {
+    expect((await kuld(OP_A.id, OP_A)).statusCode).toBe(201)
+  })
+
+  it('operátor MÁS azonosítójával 403 — ez a hamisítás útja, ezt zártuk', async () => {
+    const res = await kuld(OP_B.id, OP_A)
+    expect(res.statusCode).toBe(403)
+    expect((res.json() as { error: { message: string } }).error.message).toContain('eszközkód')
+    expect(sqlite.prepare('SELECT COUNT(*) AS n FROM attendance_punches').get()).toEqual({ n: 0 })
+  })
+
+  it('admin bárkinek 201 — a Napi lista gazdája eddig is javíthatott', async () => {
+    expect((await kuld(OP_A.id, ADMIN)).statusCode).toBe(201)
   })
 })
 
