@@ -184,20 +184,114 @@ describe('visszajátszás — a 4xx a Sikertelen műveletek panelbe kerül', () 
 })
 
 describe('veglegesElutasitas — a besorolás', () => {
-  it('a 4xx végleges, a 408/425/429, az 5xx és a hálózati hiba nem', async () => {
+  it('a 4xx végleges, a 401/408/425/429, az 5xx és a hálózati hiba nem', async () => {
     const { veglegesElutasitas } = await betoltModul()
 
     expect(veglegesElutasitas(400)).toBe(true)
-    expect(veglegesElutasitas(401)).toBe(true)
+    // A 403 marad végleges: rossz szerep — azon a bejelentkezés sem segít.
+    expect(veglegesElutasitas(403)).toBe(true)
     expect(veglegesElutasitas(409)).toBe(true)
     expect(veglegesElutasitas(422)).toBe(true)
     expect(veglegesElutasitas(428)).toBe(true)
 
+    // A 401-nél a MUNKAMENET a hibás, nem a művelet: újrabejelentkezés után
+    // magától felmegy, ezért nem dobjuk a panelbe (minőségi kör).
+    expect(veglegesElutasitas(401)).toBe(false)
     expect(veglegesElutasitas(408)).toBe(false)
     expect(veglegesElutasitas(425)).toBe(false)
     expect(veglegesElutasitas(429)).toBe(false)
     expect(veglegesElutasitas(500)).toBe(false)
     expect(veglegesElutasitas(503)).toBe(false)
     expect(veglegesElutasitas(0)).toBe(false)
+  })
+})
+
+describe('a beragadt művelet nem blokkolja örökre a sort', () => {
+  it('öt átmeneti hiba után a panelbe kerül, és a mögötte álló felmehet', async () => {
+    const { enqueue, replayAll, listaSor, listaSikertelen } = await betoltModul()
+
+    enqueue({ employeeId: 'u-1', employeeName: 'Kovács Ádám', tipus: 'in' })
+    enqueue({ employeeId: 'u-2', employeeName: 'Tóth Bence', tipus: 'in' })
+
+    // Négy menet: a sor eleje makacsul 401-et kap (halott munkamenet), de a
+    // sorrend miatt senki nem előzheti meg.
+    for (let i = 0; i < 4; i += 1) {
+      const kozben = await replayAll(async () => {
+        throw Object.assign(new Error('A munkamenet lejárt, jelentkezz be újra.'), { status: 401 })
+      })
+      expect(kozben).toEqual({ sikeres: 0, sikertelen: 0, maradt: 2 })
+    }
+    expect(listaSor()[0].probalkozas).toBe(4)
+
+    // Az ötödik menetben félretesszük — enélkül a mögötte álló Tóth Bence
+    // érkezése SOHA nem menne fel.
+    const otodik = await replayAll(async () => {
+      throw Object.assign(new Error('A munkamenet lejárt, jelentkezz be újra.'), { status: 401 })
+    })
+    expect(otodik).toEqual({ sikeres: 0, sikertelen: 1, maradt: 1 })
+    expect(listaSikertelen()[0].message).toContain('Többszöri sikertelen kísérlet')
+    expect(listaSor().map((m) => m.employeeId)).toEqual(['u-2'])
+
+    // A torlódás feloldva: a következő menetben a második művelet felmegy.
+    expect(await replayAll(async () => {})).toEqual({ sikeres: 1, sikertelen: 0, maradt: 0 })
+  })
+})
+
+describe('tárhely — írási hiba (privát mód, tele kvóta)', () => {
+  /** A `getItem` MŰKÖDIK (elavult értéket ad), a `setItem` DOB. */
+  function iroKepetlenTarhely(kezdet: Record<string, string>): Map<string, string> {
+    const map = new Map(Object.entries(kezdet))
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (k: string) => map.get(k) ?? null,
+        setItem: () => {
+          throw new Error('QuotaExceededError')
+        },
+        removeItem: (k: string) => void map.delete(k),
+        clear: () => map.clear(),
+      },
+    })
+    return map
+  }
+
+  it('a sikertelen írás nem üríti ki a Sikertelen panelt', async () => {
+    // A sor tárolt értéke SÉRÜLT: a `betolt` kiírná az üres tömböt, de az
+    // írás dob → innentől a memória preferált. A panel kulcsát viszont a
+    // memória még nem ismeri, ezért ott TOVÁBBRA IS a tárhely az igazság —
+    // különben a véglegesen elutasított rögzítések némán eltűnnének.
+    iroKepetlenTarhely({
+      [SOR_KULCS]: '{ ez nem JSON',
+      [SIKERTELEN_KULCS]: JSON.stringify([
+        {
+          id: 'o-1',
+          employeeId: 'u-1',
+          employeeName: 'Kovács Ádám',
+          tipus: 'in',
+          at: '2026-08-29T05:00:00.000Z',
+          probalkozas: 1,
+          failedAt: '2026-08-29T05:01:00.000Z',
+          status: 409,
+          message: 'Ennek a dolgozónak már van nyitott munkaidő-sávja',
+        },
+      ]),
+    })
+
+    const { listaSor, listaSikertelen } = await betoltModul()
+
+    expect(listaSor()).toHaveLength(0)
+    expect(listaSikertelen()).toHaveLength(1)
+    expect(listaSikertelen()[0].status).toBe(409)
+  })
+
+  it('a rögzítés az írás bukása után is megmarad a munkamenetre', async () => {
+    const map = iroKepetlenTarhely({})
+    const { enqueue, listaSor } = await betoltModul()
+
+    enqueue({ employeeId: 'u-1', employeeName: 'Kovács Ádám', tipus: 'in' })
+
+    expect(listaSor()).toHaveLength(1)
+    // A tárhelyre semmi nem jutott ki — a sor mégis él.
+    expect(map.size).toBe(0)
   })
 })

@@ -121,7 +121,23 @@ const SIKERTELEN_KULCS = 'pp-kioszk-sikertelen'
 /** Ha nincs localStorage (privát mód, teszt Node alatt), memóriában dolgozunk. */
 const memoria = new Map<string, string>()
 
+/**
+ * Igaz, ha a tárhelyre írás egyszer már elbukott.
+ *
+ * Ez NEM ugyanaz, mint a „nincs localStorage" eset. Privát módban és tele
+ * kvótánál a `getItem` MŰKÖDIK — csak elavult értéket ad, mert a `setItem`
+ * dobott. Enélkül a modul a saját, elavult tárolt értékét olvasná vissza,
+ * és a visszajátszás utáni ürítés helyett a MÁR FELMENT sávokat látná
+ * sorban állóként. Az írás hibája után tehát a memória az igazság.
+ */
+let csakMemoria = false
+
 function olvas(kulcs: string): string | null {
+  // A memória CSAK ott nyer, ahol tud is valamit. „Van flag → mindig memória"
+  // az induláskor kiürítené a Sikertelen panelt: a `betolt` a sor sérült
+  // értékére `ir()`-t hív (ami beállítja a flaget), és a MÁSODIK kulcs
+  // olvasásakor a memória még üres — a tárolt panel-tartalom elveszne.
+  if (csakMemoria && memoria.has(kulcs)) return memoria.get(kulcs) ?? null
   try {
     return globalThis.localStorage.getItem(kulcs)
   } catch {
@@ -131,11 +147,17 @@ function olvas(kulcs: string): string | null {
 }
 
 function ir(kulcs: string, ertek: string): void {
+  // A memória MINDIG megkapja: így az írás első bukása után is a teljes,
+  // friss kép van kéznél, nem csak a bukás óta írt fele.
+  memoria.set(kulcs, ertek)
+  if (csakMemoria) return
   try {
     globalThis.localStorage.setItem(kulcs, ertek)
   } catch {
-    // ponytail: szándékos — ld. fent.
-    memoria.set(kulcs, ertek)
+    // ponytail: szándékos — a kivétel MAGA az információ (tele kvóta, privát
+    // mód). Nem toastolunk: a rögzítés a munkamenetre így is megmarad, és a
+    // kioszk-kártya „N sorban" jelzője mutatja, hogy van felküldeni való.
+    csakMemoria = true
   }
 }
 
@@ -193,6 +215,15 @@ function betolt<T>(kulcs: string, tisztito: (nyers: unknown) => T | null): T[] {
 // Állapot és feliratkozás
 // ---------------------------------------------------------------------------
 
+/**
+ * ponytail: az állapot modul-szintű, a feltevés „egy tablet, egy fül".
+ * Két megnyitott fül saját modul-példányt kap, közös localStorage-dzsal: a
+ * sor divergálhat, és ugyanaz a rögzítés kétszer mehetne fel (a második 409-et
+ * kap, tehát a panelben látszik — nem néma). Ha valaha kell a kétfüles
+ * működés, a felfelé vezető út a `storage`-esemény (a böngésző a MÁSIK fülnek
+ * szól, kulccsal és új értékkel) — nem `BroadcastChannel`: az csak az üzenetet
+ * vinné át, a két fül állapotát nem szinkronizálná az `enqueue`-n.
+ */
 let allapot: OfflineAllapot = {
   sor: betolt(SOR_KULCS, tisztitMuvelet),
   sikertelen: betolt(SIKERTELEN_KULCS, tisztitSikertelen),
@@ -305,11 +336,29 @@ export function eldobMind(): void {
  * megy a panelbe. Kivétel a három átmeneti státusz (408 időtúllépés,
  * 425 túl korai, 429 sebességkorlát) és minden 5xx / hálózati hiba (0),
  * mert azok később sikerülhetnek.
+ *
+ * A 401 SZÁNDÉKOSAN átmeneti: ott a MUNKAMENET a hibás, nem a művelet —
+ * újrabejelentkezés után magától felmegy. A 403 viszont marad végleges: az
+ * már valódi elutasítás (rossz szerep), azon a bejelentkezés sem segít.
+ * Hurkot nem okoz, mert a visszajátszás él-alapú (mount + offline→online
+ * átmenet), triggerenként egy kérés. A becsületes plafon: ha a munkamenet
+ * tartósan halott, a műveletek a sorban várnak (a kioszk „N sorban" jelzője
+ * mutatja őket), és `MAX_PROBALKOZAS` kísérlet után a panelbe kerülnek.
  */
 export function veglegesElutasitas(status: number): boolean {
-  if (status === 408 || status === 425 || status === 429) return false
+  if (status === 401 || status === 408 || status === 425 || status === 429) return false
   return status >= 400 && status < 500
 }
+
+/**
+ * Ennyi ÁTMENETI hiba után a művelet a panelbe kerül.
+ *
+ * A `probalkozas` ezért van benne a rekordban. A számláló él-alapú: egy
+ * visszajátszási menet egyet ad hozzá, tehát ez ~5 újracsatlakozás, nem 5
+ * másodperc. Enélkül egy beragadt művelet (halott munkamenet, hiányzó nyitott
+ * sáv) ÖRÖKRE blokkolná a sor elejét — a mögötte állók sem mennének fel soha.
+ */
+const MAX_PROBALKOZAS = 5
 
 function hibaStatusz(err: unknown): number {
   const e = err as ApiHibaSzeru | null
@@ -354,7 +403,8 @@ export async function replayAll(kuldo: Kuldo): Promise<VisszajatszasEredmeny> {
         sikeres += 1
       } catch (err) {
         const status = hibaStatusz(err)
-        if (!veglegesElutasitas(status)) {
+        const beragadt = muvelet.probalkozas >= MAX_PROBALKOZAS
+        if (!veglegesElutasitas(status) && !beragadt) {
           // Átmeneti hiba: a művelet a sor elején marad, a sorrend sértetlen.
           maradek[0] = muvelet
           break
@@ -364,8 +414,13 @@ export async function replayAll(kuldo: Kuldo): Promise<VisszajatszasEredmeny> {
           ...muvelet,
           failedAt: new Date().toISOString(),
           status,
-          message: hibaUzenet(err),
+          message: beragadt
+            ? `Többszöri sikertelen kísérlet (${muvelet.probalkozas}): ${hibaUzenet(err)}`
+            : hibaUzenet(err),
         })
+        // A beragadt művelet félretétele UTÁN megállunk: a sorrendet a
+        // következő menet őrzi tovább, most csak a torlódást oldottuk fel.
+        if (beragadt) break
       }
     }
   } finally {

@@ -10,7 +10,9 @@
  * üres volt, a nem-409 hibák pedig csendben reloadoltak.
  *
  * A panel önmagát rejti el, ha nincs sikertelen művelet — az üres állapot
- * nem foglal helyet a kioszk-tableten.
+ * nem foglal helyet a kioszk-tableten. Ezért állhat az `AppShell`-ben, a
+ * tartalom felett: a visszajátszás minden oldalon fut, tehát a hibának is
+ * minden oldalon látszania kell.
  *
  * Nincs benne toast: a 22. és 34. döntés szerint a látható felület a
  * visszajelzés, a globális `mutationCache.onError` pedig nem érinti ezt az
@@ -37,7 +39,7 @@ export function FailedOperationsPanel(): ReactElement | null {
   return (
     <section
       aria-labelledby="sikertelen-cim"
-      className="rounded-[var(--radius-lg)] border border-bad bg-bad-soft"
+      className="mb-[18px] rounded-[var(--radius-lg)] border border-bad bg-bad-soft"
     >
       <header className="flex flex-wrap items-center gap-2 border-b border-bad/30 px-[var(--cardpad)] py-3">
         <WarningCircle size={18} weight="fill" className="flex-none text-bad" />

@@ -20,9 +20,12 @@
  * A kapcsolat a `ConnectionBanner` EGYETLEN állapotgépéből jön (35. döntés),
  * nem külön figyelőből. A visszajátszás a `POST /attendance/offline-punch`
  * végponton megy, ami `admin|operator` munkamenetet kér: a tablet a bejelentkezett
- * héjban áll, tehát van munkamenete. Ha az mégis lejárna, a visszajátszás
- * 401-et kap → a művelet a „Sikertelen műveletek" panelbe kerül (nem vész el),
- * és újrabejelentkezés után az „Újra" gombbal visszatehető a sorba.
+ * héjban áll, tehát van munkamenete. Ha az mégis lejárna, a 401 ÁTMENETI hiba
+ * (l. `veglegesElutasitas`) — a művelet a sorban vár, és a következő
+ * bejelentkezés után magától felmegy.
+ *
+ * A „Sikertelen műveletek" panel NEM itt van, hanem az `AppShell`-ben: a
+ * visszajátszás minden oldalon fut, a hibának is mindenhol látszania kell.
  *
  * A query-kulcs `keys.resource('attendance')`-ből származik, mert az
  * SSE-kliens a resource NEVÉRE invalidál (`@/lib/sse`) — enélkül a rács nem
@@ -47,10 +50,9 @@ import { useEffect, useMemo, useState, type ReactElement } from 'react'
 import { toast } from 'sonner'
 import { dayMinutes, formatMinutes, openPunch, type PunchTimes } from '@produktivpro/contracts'
 import { useKapcsolat } from '@/components/ConnectionBanner'
-import { FailedOperationsPanel } from '@/components/FailedOperationsPanel'
 import { KioszkPinPad } from '@/components/KioszkPinPad'
 import { ApiError, apiFetch } from '@/lib/apiFetch'
-import { enqueue, useOfflineQueue, visszajatszasHaLehet } from '@/lib/offlineQueue'
+import { enqueue, useOfflineQueue } from '@/lib/offlineQueue'
 import { keys } from '@/lib/queries'
 
 // ---------------------------------------------------------------------------
@@ -151,13 +153,6 @@ export function KioszkPage(): ReactElement {
   useEffect(() => {
     const id = window.setInterval(() => setMost(new Date()), 30_000)
     return () => window.clearInterval(id)
-  }, [])
-
-  // Egy tablet-újratöltés után a sorban maradt rögzítések azonnal mennek fel.
-  // A KÉSŐBBI visszatérésre nem itt figyelünk: arra az `offlineQueue`
-  // modul-szintű feliratkozása való (35. döntés), ami a többi oldalon is él.
-  useEffect(() => {
-    void visszajatszasHaLehet()
   }, [])
 
   const { data, isLoading, isError, error } = useQuery({
@@ -376,10 +371,6 @@ export function KioszkPage(): ReactElement {
           </article>
         ))}
       </div>
-
-      {/* A visszajátszáskor véglegesen elutasított rögzítések — soha nem
-          tűnhetnek el némán (hiba-taxonómia, „Hálózati / offline hiba”). */}
-      <FailedOperationsPanel />
 
       {pinDolgozo && (
         <div
