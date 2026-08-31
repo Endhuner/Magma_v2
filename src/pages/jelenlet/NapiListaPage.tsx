@@ -36,11 +36,12 @@ import {
 import { useMemo, useState } from 'react'
 import type { ReactElement } from 'react'
 import { toast } from 'sonner'
-import { formatMinutes, type PunchSource } from '@produktivpro/contracts'
+import { formatMinutes, isoDate, type PunchSource } from '@produktivpro/contracts'
 import { TablaAllapotSor } from '@/components/TablaAllapotSor'
 import { BTN, BTN2, FLD, TD, TH } from '@/components/tabla'
 import { apiFetch } from '@/lib/apiFetch'
 import { apiUrl } from '@/lib/config'
+import { formatHuTime } from '@/lib/formatDate'
 import { keys, useRemove, useUpdate, type Versioned } from '@/lib/queries'
 
 // ---------------------------------------------------------------------------
@@ -78,9 +79,11 @@ interface NapiValasz {
 /** A backend `attendanceListQuerySchema` értékkészlete — nem `open`/`closed`. */
 type Szuro = 'mind' | 'bent' | 'lezart'
 
+// M8: a felirat az export (attendanceExport.ts SOURCE_LABELS) szövegével
+// EGYEZIK — az export az, amit a felhasználó aláír, a képernyő nem térhet el tőle.
 const FORRAS_CIMKE: Record<PunchSource, string> = {
   kiosk: 'Kioszk',
-  'kiosk-offline': 'Offline',
+  'kiosk-offline': 'Kioszk (offline)',
   manual: 'Kézi',
   import: 'Import',
 }
@@ -103,13 +106,6 @@ function ket(n: number): string {
   return String(n).padStart(2, '0')
 }
 
-/** `HH:MM` helyi idő szerint. */
-function ora(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return '—'
-  return `${ket(d.getHours())}:${ket(d.getMinutes())}`
-}
-
 /** ISO → `<input type="datetime-local">` értéke (helyi idő). */
 export function isoToLocalInput(iso: string | null): string {
   if (!iso) return ''
@@ -125,11 +121,11 @@ export function localInputToIso(ertek: string): string | null {
   return Number.isNaN(d.getTime()) ? null : d.toISOString()
 }
 
-/** A mai dátum `YYYY-MM-DD` alakban, helyi idő szerint. */
+/** A mai dátum ELTOLVA `eltolasNap` nappal, `YYYY-MM-DD` alakban. */
 function maIso(eltolasNap = 0): string {
   const d = new Date()
   d.setDate(d.getDate() + eltolasNap)
-  return `${d.getFullYear()}-${ket(d.getMonth() + 1)}-${ket(d.getDate())}`
+  return isoDate(d)
 }
 
 // ---------------------------------------------------------------------------
@@ -209,8 +205,8 @@ export function NapiListaPage(): ReactElement {
 
   const torlesInditasa = (sor: NapiSor): void => {
     const megerosites = window.confirm(
-      `Biztosan törlöd? ${sor.employeeName} · ${sor.workDate} · ${ora(sor.inAt)}–${
-        sor.outAt === null ? 'nyitott' : ora(sor.outAt)
+      `Biztosan törlöd? ${sor.employeeName} · ${sor.workDate} · ${formatHuTime(sor.inAt)}–${
+        sor.outAt === null ? 'nyitott' : formatHuTime(sor.outAt)
       }\n\nA sáv a Lomtárba kerül, onnan visszaállítható.`,
     )
     if (megerosites) torles.mutate(sor.id)
@@ -349,7 +345,7 @@ export function NapiListaPage(): ReactElement {
                           className={`${FLD} num`}
                         />
                       ) : (
-                        ora(s.inAt)
+                        formatHuTime(s.inAt)
                       )}
                     </td>
 
@@ -376,7 +372,7 @@ export function NapiListaPage(): ReactElement {
                           )}
                         </span>
                       ) : (
-                        <span className="num">{ora(s.outAt as string)}</span>
+                        <span className="num">{formatHuTime(s.outAt as string)}</span>
                       )}
                     </td>
 

@@ -52,6 +52,7 @@ import { dayMinutes, formatMinutes, openPunch, type PunchTimes } from '@produkti
 import { useKapcsolat } from '@/components/ConnectionBanner'
 import { KioszkPinPad } from '@/components/KioszkPinPad'
 import { ApiError, apiFetch } from '@/lib/apiFetch'
+import { formatHuTime } from '@/lib/formatDate'
 import { enqueue, useOfflineQueue } from '@/lib/offlineQueue'
 import { keys } from '@/lib/queries'
 
@@ -111,14 +112,6 @@ export function allapotaDolgozonak(onLeave: boolean, punches: readonly PunchTime
   if (openPunch(punches) !== null) return 'bent'
   if (punches.length > 0) return 'vegzett'
   return 'nem-erkezett'
-}
-
-/** `HH:MM` helyi idő szerint. */
-function ora(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return '—'
-  const p = (n: number): string => String(n).padStart(2, '0')
-  return `${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
 /** A dolgozó monogramja az avatarhoz. */
@@ -344,30 +337,39 @@ export function KioszkPage(): ReactElement {
               {d.punches.length === 0
                 ? '—'
                 : d.punches
-                    .map((s) => `${ora(s.inAt)} – ${s.outAt === null ? 'most' : ora(s.outAt)}`)
+                    .map((s) => `${formatHuTime(s.inAt)} – ${s.outAt === null ? 'most' : formatHuTime(s.outAt)}`)
                     .join('\n')}
             </p>
 
-            {d.allapot !== 'szabadsag' && (
-              <button
-                type="button"
-                onClick={() => {
-                  // Az előző dolgozó hibája és zárolása nem öröklődhet át:
-                  // a következő ember piros üzenettel nyitná a panelt.
-                  setPinHiba(null)
-                  setZarolas(null)
-                  setPinDolgozo({ id: d.id, name: d.name, nyitott: d.allapot === 'bent' })
-                }}
-                className={
-                  d.allapot === 'bent'
-                    ? 'flex h-[var(--btn)] w-full items-center justify-center gap-[9px] rounded-[10px] border border-border-2 bg-surface text-[15px] font-semibold'
-                    : 'flex h-[var(--btn)] w-full items-center justify-center gap-[9px] rounded-[10px] border border-brand bg-brand text-[15px] font-semibold text-brand-fg'
-                }
-              >
-                {d.allapot === 'bent' ? <SignOut size={19} /> : <SignIn size={19} />}
-                {d.allapot === 'bent' ? 'Távozás' : 'Érkezés'}
-              </button>
-            )}
+            {(() => {
+              // M7: szabadságon lévő dolgozónak is maradjon Távozás gombja,
+              // ha VALÓDI nyitott sávja van (pl. elfelejtett kijelentkezés a
+              // szabadság kezdete előtt) — különben azt csak admin tudja
+              // lezárni a Napi listán. Érkezés viszont szabadságon nem jár.
+              const nyitottSavVan = openPunch(d.punches) !== null
+              const tavozas = d.allapot === 'bent' || (d.allapot === 'szabadsag' && nyitottSavVan)
+              if (d.allapot === 'szabadsag' && !nyitottSavVan) return null
+              return (
+                <button
+                  type="button"
+                  onClick={() => {
+                    // Az előző dolgozó hibája és zárolása nem öröklődhet át:
+                    // a következő ember piros üzenettel nyitná a panelt.
+                    setPinHiba(null)
+                    setZarolas(null)
+                    setPinDolgozo({ id: d.id, name: d.name, nyitott: tavozas })
+                  }}
+                  className={
+                    tavozas
+                      ? 'flex h-[var(--btn)] w-full items-center justify-center gap-[9px] rounded-[10px] border border-border-2 bg-surface text-[15px] font-semibold'
+                      : 'flex h-[var(--btn)] w-full items-center justify-center gap-[9px] rounded-[10px] border border-brand bg-brand text-[15px] font-semibold text-brand-fg'
+                  }
+                >
+                  {tavozas ? <SignOut size={19} /> : <SignIn size={19} />}
+                  {tavozas ? 'Távozás' : 'Érkezés'}
+                </button>
+              )
+            })()}
           </article>
         ))}
       </div>

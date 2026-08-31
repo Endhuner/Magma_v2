@@ -27,6 +27,9 @@ import { KioszkPage } from './pages/jelenlet/KioszkPage'
 import { SablonSzerkesztoPage } from './pages/beallitasok/SablonSzerkesztoPage'
 import './main.css'
 
+const FelhasznalokPage = lazy(() =>
+  import('./pages/beallitasok/FelhasznalokPage').then((m) => ({ default: m.FelhasznalokPage })),
+)
 const LomtarPage = lazy(() =>
   import('./pages/beallitasok/LomtarPage').then((m) => ({ default: m.LomtarPage })),
 )
@@ -67,6 +70,7 @@ function UresOldal({ title }: { title: string }): ReactElement {
  * a `NAV` duplikátuma, csak a már megvalósult lapok kivétele alóla.
  */
 const OLDAL_PATH: Partial<Record<string, ComponentType>> = {
+  '/beallitasok/felhasznalok': FelhasznalokPage,
   '/beallitasok/lomtar': LomtarPage,
   '/beallitasok/mentett': MentettPage,
   '/beallitasok/munkanaptar': MunkanaptarPage,

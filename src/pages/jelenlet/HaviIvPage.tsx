@@ -33,14 +33,17 @@ import { Printer, WarningCircle } from '@phosphor-icons/react'
 import { useState } from 'react'
 import type { ReactElement, ReactNode } from 'react'
 import {
+  DEFAULT_ATTENDANCE_SETTINGS,
   DEFAULT_WORK_CALENDAR,
   formatMinutes,
+  type AttendanceSettings,
   type Breakdown,
   type WorkCalendarSettings,
 } from '@produktivpro/contracts'
 import { BTN2, FLD } from '@/components/tabla'
 import { apiFetch } from '@/lib/apiFetch'
 import { useAuth } from '@/lib/auth'
+import { formatHuTime } from '@/lib/formatDate'
 import { keys } from '@/lib/queries'
 
 // ---------------------------------------------------------------------------
@@ -95,14 +98,6 @@ function maiHonap(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
 }
 
-/** `HH:MM` helyi idő szerint. */
-function ora(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return '—'
-  const p = (n: number): string => String(n).padStart(2, '0')
-  return `${p(d.getHours())}:${p(d.getMinutes())}`
-}
-
 /** Helyi hét-nap sorszáma egy `YYYY-MM-DD` dátumra (0 = vasárnap). */
 function hetNap(datum: string): number {
   return new Date(`${datum}T00:00:00`).getDay()
@@ -132,9 +127,32 @@ export function savokSzovege(nap: {
   return nap.punches
     .map(
       (p) =>
-        `${ora(p.inAt)}–${p.outAt === null ? 'nyitott' : ora(p.outAt)}${p.spillsToNextDay ? ' (+1)' : ''}`,
+        `${formatHuTime(p.inAt)}–${p.outAt === null ? 'nyitott' : formatHuTime(p.outAt)}${p.spillsToNextDay ? ' (+1)' : ''}`,
     )
     .join(' · ')
+}
+
+const SZORZO_FORMAZO = new Intl.NumberFormat('hu-HU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+
+/** `9` → `09:00` — csak a jelmagyarázat óra-ablakaihoz. */
+function oraSzam(n: number): string {
+  return `${String(n).padStart(2, '0')}:00`
+}
+
+/**
+ * A pótlék-jelmagyarázat mondata a HATÁLYOS `attendance-settings`-ből (I5) —
+ * korábban be volt égetve „×1,15 / ×1,30 / ×1,50", miközben a szorzók és az
+ * óra-ablakok a Munkanaptár oldalon szerkeszthetők; egy aláírt ív így
+ * ellentmondhatott volna a ténylegesen alkalmazott beállításnak.
+ */
+export function potlekSzoveg(s: AttendanceSettings): string {
+  return (
+    `délutáni (${oraSzam(s.afternoonStartHour)}–${oraSzam(s.nightStartHour)}) ` +
+    `×${SZORZO_FORMAZO.format(s.afternoonMultiplier)} · ` +
+    `éjszakai (${oraSzam(s.nightStartHour)}–${oraSzam(s.nightEndHour)}) ` +
+    `×${SZORZO_FORMAZO.format(s.nightMultiplier)} · ` +
+    `hétvégi és ünnepnap ×${SZORZO_FORMAZO.format(s.weekendMultiplier)}`
+  )
 }
 
 /** A Megjegyzés oszlop: a sávok jegyzetei + a rendszer jelzései. */
@@ -203,6 +221,10 @@ export function HaviIvPage(): ReactElement {
     queryKey: keys.item('settings', 'work-calendar'),
     queryFn: () => apiFetch<WorkCalendarSettings>('/settings/work-calendar'),
   })
+  const potlekBeallitas = useQuery({
+    queryKey: keys.item('settings', 'attendance-settings'),
+    queryFn: () => apiFetch<AttendanceSettings>('/settings/attendance-settings'),
+  })
 
   const munkanapokSzama = data?.days.filter((d) => d.workday).length ?? 0
 
@@ -266,7 +288,12 @@ export function HaviIvPage(): ReactElement {
         <p className="flex items-center gap-2 rounded-[var(--radius)] border border-warn bg-warn-soft px-4 py-2.5 text-[13px] text-warn">
           <WarningCircle size={17} weight="fill" />
           {data.summary.openPunches} nyitott sáv van ebben a hónapban — ezek a percek NEM
-          számítanak bele az összegzésbe. Zárd le őket a Napi listán, mielőtt aláíratod az ívet.
+          számítanak bele az összegzésbe.{' '}
+          {/* M12: a Napi lista admin-only — operátornak 403-at adna, nem
+              útmutatót. Szerep szerint más a teendő. */}
+          {admin
+            ? 'Zárd le őket a Napi listán, mielőtt aláíratod az ívet.'
+            : 'Szólj az irodának a lezárásról.'}
         </p>
       ) : null}
 
@@ -401,9 +428,9 @@ export function HaviIvPage(): ReactElement {
 
           <p className="pt-[9px] text-[11px] leading-[1.55] text-fg-2">
             SZ = jóváhagyott szabadság · SZ? = függő kérelem · (+1) = a sáv a következő napra nyúlik
-            át. Pótlék: délutáni (14:00–22:00) ×1,15 · éjszakai (22:00–06:00) ×1,30 · hétvégi és
-            ünnepnap ×1,50. Egy perc mindig pontosan egy sávba esik, a saját naptári napja és órája
-            szerint. A nyitott sávok nem szerepelnek az összegzésben.
+            át. Pótlék: {potlekSzoveg(potlekBeallitas.data ?? DEFAULT_ATTENDANCE_SETTINGS)}. Egy
+            perc mindig pontosan egy sávba esik, a saját naptári napja és órája szerint. A nyitott
+            sávok nem szerepelnek az összegzésben.
           </p>
 
           {/*

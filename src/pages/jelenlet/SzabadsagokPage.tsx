@@ -40,6 +40,7 @@ import { toast } from 'sonner'
 import {
   DEFAULT_ATTENDANCE_SETTINGS,
   DEFAULT_WORK_CALENDAR,
+  isoDate,
   usedLeaveWorkdays,
   workdayFnFor,
   workdaysBetween,
@@ -106,8 +107,7 @@ const BTNSM = 'inline-flex h-8 items-center gap-[6px] rounded-[8px] border px-[1
 function maIso(eltolasNap = 0): string {
   const d = new Date()
   d.setDate(d.getDate() + eltolasNap)
-  const p = (n: number): string => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+  return isoDate(d)
 }
 
 /**

@@ -3,8 +3,8 @@
  * függvénye. DOM nélkül tesztelhetők.
  */
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_WORK_CALENDAR } from '@produktivpro/contracts'
-import { munkarendSzoveg, savokSzovege } from './HaviIvPage'
+import { DEFAULT_ATTENDANCE_SETTINGS, DEFAULT_WORK_CALENDAR } from '@produktivpro/contracts'
+import { munkarendSzoveg, potlekSzoveg, savokSzovege } from './HaviIvPage'
 
 describe('munkarendSzoveg', () => {
   it('a hétfő–péntek alap-munkarendet folytonos tartományként írja', () => {
@@ -52,5 +52,23 @@ describe('savokSzovege', () => {
       ],
     }
     expect(savokSzovege(nap)).toMatch(/\(\+1\)$/)
+  })
+})
+
+describe('potlekSzoveg', () => {
+  it('az alapértékekből a beégetett szöveggel egyező mondatot ad', () => {
+    expect(potlekSzoveg(DEFAULT_ATTENDANCE_SETTINGS)).toBe(
+      'délutáni (14:00–22:00) ×1,15 · éjszakai (22:00–06:00) ×1,30 · hétvégi és ünnepnap ×1,50',
+    )
+  })
+
+  it('I5: a beállított (nem alapértelmezett) szorzót és órát tükrözi', () => {
+    const szoveg = potlekSzoveg({
+      ...DEFAULT_ATTENDANCE_SETTINGS,
+      afternoonStartHour: 12,
+      weekendMultiplier: 1.75,
+    })
+    expect(szoveg).toContain('délutáni (12:00–22:00)')
+    expect(szoveg).toContain('×1,75')
   })
 })
