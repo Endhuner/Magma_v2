@@ -9,6 +9,7 @@
 import { getSqlite } from '../db/connection.js'
 import {
   fillTemplate,
+  type PermissionResource,
   type TemplateKind,
   type TemplateRenderData,
 } from '@produktivpro/contracts'
@@ -138,6 +139,34 @@ export interface TemplatePrintJob {
   labels: Array<{ fields: Record<string, string | number> }> | null
   /** delivery/cmr: a jegy, aminek sorszám jár (50. döntés). Címkénél null. */
   sequenceEntityId: string | null
+}
+
+/**
+ * Fajtánként az az ERŐFORRÁS-lista, amit a betöltője TÉNYLEGESEN kiolvas.
+ *
+ * Miért itt és nem a route-ban? Mert a lista a betöltő SELECT-jeinek a
+ * párja: aki új fajtát vagy új JOIN-t vesz fel, az itt, két sorral lejjebb
+ * teszi — a route-ban ülő táblázat egy hónap múlva már elcsúszna a
+ * betöltőtől. A DÖNTÉST viszont nem ez hozza: a hívó szintjeit a route
+ * ellenőrzi (`routes/pdf.ts`), így a betöltők tiszta adat-összeállítók
+ * maradnak, jogosultság-paraméter nélkül (a `templateRender.test.ts` sem
+ * kényszerül munkamenetet színlelni).
+ *
+ * A `templates` mindenhol szerepel: a sablon TÖRZSE is kiadott adat, azt a
+ * `resolveTemplate` minden fajtánál beolvassa. A cég saját fejléce
+ * (`companyInfo`, app_settings) szándékosan nincs a listán — az a feladó
+ * saját adata, nem harmadik félé.
+ */
+export const KIND_READS: Record<TemplateKind, readonly PermissionResource[]> = {
+  // loadNoteJob: delivery_notes → orders → customers
+  delivery: ['orders', 'customers', 'templates'],
+  cmr: ['orders', 'customers', 'templates'],
+  // loadLabelJob: orders → products → customers (a címkén vevőnév és -cím van)
+  'box-label': ['orders', 'products', 'customers', 'templates'],
+  'pallet-label': ['orders', 'products', 'customers', 'templates'],
+  // Betöltője még nincs (400-zal elszáll), de zárva bukunk: ha megszületik,
+  // a jog már megvan hozzá, nem utólag kell észbe kapni.
+  quote: ['orders', 'customers', 'templates'],
 }
 
 export function loadTemplateJob(kind: TemplateKind, entityId: string): TemplatePrintJob {

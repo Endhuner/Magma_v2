@@ -77,6 +77,15 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<ConfigurableRole, RoleLevels> = {
     // A naptár és a pótlék-szorzók üzemi közismeret (ld. routes/settings.ts).
     settings: 'read',
     // Etikett-nyomtatás (a NAV Dokumentumok csoportja operátornak is látszik).
+    //
+    // FIGYELEM (biztonsági vizsgálat, F1): ez CSAK a nyomtatás-képesség — a
+    // `pdf` szint önmagában semmit nem ad ki. A dokumentum tartalmát az
+    // adja, amit a hívó amúgy is olvashat: a szerver a fajta által olvasott
+    // erőforrásokra is kér `read`-et (`apps/api/src/routes/pdf.ts`), ezért az
+    // alapértelmezett operátor MA egyetlen fajtát sem tud legenerálni. Ha
+    // kell neki az etikett, az admin adja meg hozzá az `orders`, `products`,
+    // `customers` és `templates` olvasást — tudva, hogy azzal a listákat is
+    // megnyitja. Ez szándékos: a papír kiadja azok tartalmát.
     pdf: 'read',
   },
   viewer: {

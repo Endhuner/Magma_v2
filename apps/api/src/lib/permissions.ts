@@ -156,6 +156,60 @@ export function levelFor(
 }
 
 /**
+ * SSE-esemény-típus → jogosultsági erőforrás (biztonsági vizsgálat, F3).
+ *
+ * A kiadott típus a RESOURCE neve (`sseBroadcaster.ts`), az viszont nem
+ * mindig azonos a jogosultsági erőforrással: a sablonok két resource-ban
+ * élnek, a szállítójegy pedig a rendelésekhez tartozik.
+ *
+ * ZÁRVA BUKÁS: ami nincs a táblában, azt csak az admin kapja meg. Egy
+ * később felvett resource így nem szivárog ki addig, amíg valaki ide be nem
+ * írja — a hiányt a napló mondja meg (`canSeeSseType`).
+ */
+const SSE_TYPE_RESOURCE: Record<string, PermissionResource> = {
+  customers: 'customers',
+  products: 'products',
+  orders: 'orders',
+  // A szállítójegy a rendelés papírja (`order_ids`) — nincs saját erőforrása.
+  'delivery-notes': 'orders',
+  users: 'users',
+  'document-templates': 'templates',
+  'template-bindings': 'templates',
+  attendance: 'attendance',
+  leave: 'leave',
+  settings: 'settings',
+}
+
+/**
+ * Láthatja-e a feliratkozó ezt az esemény-típust.
+ *
+ * A keret csak `{type, action, id}`-t hordoz, de az `id` az a kulcs, amivel a
+ * többi végpont megszólítható: egy `orders/update/<uuid>` keret pont azt adja
+ * a hívó kezébe, amit a rendelés-listától megtagadtunk.
+ *
+ * ponytail: KERETENKÉNT olvassa újra a szinteket. Ez elsődleges-kulcsos
+ * SQLite pont-olvasás (mikroszekundum), cserébe a menet közben állított
+ * mátrix AZONNAL hat — nem kell a folyamot lezárni és a klienst
+ * újracsatlakoztatni, és nincs olyan ablak, amiben egy már elvett jog még
+ * kiszolgálna. Ha valaha másodpercenként több ezer keret menne ki, a felső
+ * korlát egy kapcsolatonkénti, `settings`-eseményre ürített gyorsítótár.
+ */
+export function canSeeSseType(
+  role: UserRole | undefined,
+  type: string,
+  log?: FastifyBaseLogger,
+): boolean {
+  const resource = SSE_TYPE_RESOURCE[type]
+  if (resource === undefined) {
+    // Nem dobunk: egy ismeretlen típus nem buktathat el egy már sikeres
+    // mutációt. Az admin megkapja, mindenki más nem — és a napló szól.
+    log?.warn({ type }, 'sse: ismeretlen esemény-típus — csak az admin kapja meg (zárva bukás)')
+    return role === 'admin'
+  }
+  return levelAllows(levelFor(role, resource, log), 'read')
+}
+
+/**
  * Route-őr: a szerephez tartozó szint dönt. `none` → 403 mindenre, `read` →
  * csak GET/HEAD, `write` → minden.
  *

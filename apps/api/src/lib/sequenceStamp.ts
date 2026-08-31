@@ -3,9 +3,16 @@
  * Első generáláskor foglalás + pecsét EGY tranzakcióban; a render ezután,
  * a tranzakción KÍVÜL fut. Render-hiba nem adja vissza a számot — a
  * dokumentumnak már van száma, csak a PDF nem készült el.
+ *
+ * SZABÁLY (biztonsági vizsgálat, F2): az ELSŐ pecsét VISSZAFORDÍTHATATLAN
+ * ÍRÁS — sorszámot foglal (a számláló nem tekerhető vissza), átírja a jegyet,
+ * auditál és eseményt ad ki. Ezért a `mayAllocate` KÖTELEZŐ paraméter, nem
+ * opció alapértékkel: minden hívónak ki kell mondania, van-e a hívójának
+ * írás-joga. Az ÚJRANYOMTATÁS (már pecsételt jegy) nem foglal semmit, azt a
+ * `mayAllocate: false` is átengedi.
  */
 import { getSqlite } from '../db/connection.js'
-import { NotFoundError, withBusyRetry } from './errors.js'
+import { ForbiddenError, NotFoundError, withBusyRetry } from './errors.js'
 import { allocateSequence, type DocumentSequenceKind } from './sequenceService.js'
 import { recordAudit, diffChanges, type AuditActor } from './auditService.js'
 import { broadcast } from './sseBroadcaster.js'
@@ -14,6 +21,7 @@ export function ensureSequenceStamped(
   noteId: string,
   seqKind: DocumentSequenceKind,
   actor: AuditActor,
+  mayAllocate: boolean,
 ): string {
   const sqlite = getSqlite()
   let stampedNow = false
@@ -23,6 +31,13 @@ export function ensureSequenceStamped(
       .get(noteId) as { id: string; seq: string | null } | undefined
     if (note === undefined) throw new NotFoundError('A szállítójegy nem található.')
     if (note.seq !== null && note.seq !== '') return note.seq // újranyomtatás: nem foglal
+    // Innentől ÍRUNK. A dobás a tranzakciót is visszagörgeti, de ide már
+    // úgysem jutott írás — a lényeg, hogy a számláló ne mozduljon.
+    if (!mayAllocate) {
+      throw new ForbiddenError(
+        'A dokumentum első nyomtatása sorszámot foglal — ehhez a rendelésekre írási jog kell.',
+      )
+    }
 
     const allocated = allocateSequence(seqKind, sqlite)
     sqlite

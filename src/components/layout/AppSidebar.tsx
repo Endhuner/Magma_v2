@@ -4,7 +4,7 @@ import { NavLink, useLocation } from 'react-router-dom'
 import { useAuth } from '@/lib/auth'
 import { useDensity } from '@/lib/density'
 import { type NavGroup, visibleNav } from '@/lib/navigation'
-import { useLevels } from '@/lib/permissions'
+import { SEMMI_SZINT, useLevels } from '@/lib/permissions'
 import { APP_VERSION } from '@/version'
 
 /** Magyar szerepkör-felirat a felhasználó-blokkhoz. */
@@ -99,13 +99,15 @@ function Group({ group, activeInside }: { group: NavGroup & { items: NonNullable
  * A menü tartalmát KIZÁRÓLAG a `visibleNav(role, levels)` adja — nincs második
  * jogosultsági lista (spec 5.5, kétrétegű védés). A `levels` a SZERVERTŐL jön
  * (`/permissions/me`), tehát a menü nem mutathat olyat, amit a szerver tilt.
+ * Amíg a válasz nincs meg (`null`), a menü ZÁRVA BUKIK: az erőforráshoz
+ * kötött pontok rejtve maradnak, nem villannak fel és pattannak vissza (F9).
  */
 export function AppSidebar() {
   const { pathname } = useLocation()
   const auth = useAuth()
   const { density } = useDensity()
   const levels = useLevels()
-  const groups = visibleNav(auth.user?.role ?? null, levels)
+  const groups = visibleNav(auth.user?.role ?? null, levels ?? SEMMI_SZINT)
 
   return (
     <aside className="flex h-full w-[var(--sidebar-w)] flex-none flex-col border-r border-border bg-panel">

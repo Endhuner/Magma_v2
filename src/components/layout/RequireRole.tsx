@@ -18,6 +18,11 @@ import { useLevels } from '@/lib/permissions'
  * adna — ez csak azért van, hogy ne egy üres, hibaüzenetes lap fogadja).
  *
  * Bypass módban (nincs backend, fejlesztői folytatás) minden oldal elérhető.
+ *
+ * SZABÁLY (F9): amíg a szintek meg nem jöttek (`useLevels() === null`), az őr
+ * VÁR, nem irányít át. Az „inkább zárva" itt átirányítás lenne, ami elvenné a
+ * mély linket egy olyan felhasználótól is, akinek van joga hozzá — a tartalom
+ * viszont addig sem jelenik meg.
  */
 export function RequireRole({
   allowed,
@@ -32,10 +37,15 @@ export function RequireRole({
   const levels = useLevels()
 
   if (auth.status !== 'bypass' && auth.user) {
-    const tiltott =
-      !allowed.includes(auth.user.role) ||
-      (resource !== undefined && !levelAllows(levels[resource], 'read'))
-    if (tiltott) return <Navigate to={defaultPathFor(auth.user.role)} replace />
+    if (!allowed.includes(auth.user.role)) {
+      return <Navigate to={defaultPathFor(auth.user.role)} replace />
+    }
+    if (resource !== undefined) {
+      if (levels === null) return <p className="text-fg-2">Betöltés…</p>
+      if (!levelAllows(levels[resource], 'read')) {
+        return <Navigate to={defaultPathFor(auth.user.role)} replace />
+      }
+    }
   }
 
   return <>{children}</>

@@ -9,9 +9,18 @@
  * SZABÁLY: a folyam hitelesítést igényel (`requireAuth`). Az esemény ugyan csak
  * típust, műveletet és azonosítót hordoz, de ebből is kiolvasható a rendszer
  * terhelése és ütemezése — kifelé nem megy.
+ *
+ * SZABÁLY (biztonsági vizsgálat, F3): a folyam FELIRATKOZÓNKÉNT szűr. Az
+ * azonosító nem ártalmatlan metaadat: a rendszerben az az egyetlen kulcs,
+ * amivel egy rekord megszólítható (a UUID-t kitalálni nem lehet). Aki a
+ * rendelés-listától 403-at kap, annak a `orders/update/<uuid>` keretet sem
+ * küldjük ki — a szűrés a hívó HATÁLYOS szintjeire megy
+ * (`canSeeSseType`), keretenként újraolvasva, hogy a menet közben állított
+ * mátrix azonnal hasson.
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { requireAuth } from '../lib/authGuards.js'
+import { canSeeSseType } from '../lib/permissions.js'
 import { formatSseFrame, subscribe, subscriberCount, type SseEvent } from '../lib/sseBroadcaster.js'
 
 /**
@@ -45,6 +54,7 @@ export async function eventsRoutes(app: FastifyInstance): Promise<void> {
     write(`: kapcsolódva ${new Date().toISOString()}\n\n`)
 
     const send = (event: SseEvent): void => {
+      if (!canSeeSseType(req.user?.role, event.type, req.log)) return
       write(formatSseFrame(event))
     }
     const unsubscribe = subscribe(send)

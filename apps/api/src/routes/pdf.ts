@@ -17,7 +17,15 @@
  *     sablon-feloldás (customer > product > default) és kitöltés, delivery/cmr
  *     esetén sorszám-pecsételéssel (50. döntés: a szám az entitásé — foglalás
  *     és pecsét EGY tranzakcióban, a render előtt; újranyomtatás nem foglal).
- *     Bármely bejelentkezett felhasználó hívhatja.
+ *
+ * JOGOSULTSÁG (biztonsági vizsgálat, F1+F2). A `pdf` szint a KÜLSŐ kapu: azt
+ * mondja meg, nyomtathat-e egyáltalán a szerep. Önmagában viszont SEMMIT nem
+ * ad ki: a betöltő rendeléseket, vevőket, termékeket és sablonokat OLVAS,
+ * ezért a hívónak azokra is kell `read` (fajtánként: `KIND_READS`,
+ * `lib/templateRender.ts`). A szállítójegy ELSŐ nyomtatása ráadásul ÍR is
+ * (sorszám-foglalás), ahhoz `orders: write` kell — újranyomtatáshoz nem.
+ * Enélkül egy `pdf: read`-es operátor a rendelés-lista 403-a mellett is
+ * kiolvashatta a rajzszámot, a vevő címét és adószámát egy PDF-en keresztül.
  *
  *   { html, filename } — TARTÓS hibakereső-út, CSAK admin: normál folyamatbeli
  *     fogyasztója nincs (a szerkesztő előnézete kliens-oldali `fillTemplate`,
@@ -26,17 +34,23 @@
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import type { FastifyInstance } from 'fastify'
+import type { FastifyBaseLogger, FastifyInstance } from 'fastify'
 import { z } from 'zod'
-import { documentTemplateInsertSchema, TEMPLATE_CATALOG } from '@produktivpro/contracts'
+import {
+  documentTemplateInsertSchema,
+  levelAllows,
+  TEMPLATE_CATALOG,
+  type RoleLevels,
+  type TemplateKind,
+} from '@produktivpro/contracts'
 import { config } from '../config.js'
 import { auditActorFrom } from '../lib/auditService.js'
 import { requireAuth } from '../lib/authGuards.js'
-import { requirePermission } from '../lib/permissions.js'
+import { levelsForRole, requirePermission } from '../lib/permissions.js'
 import { ForbiddenError, ValidationError } from '../lib/errors.js'
 import { renderPdf } from '../lib/pdfEngine.js'
 import { ensureSequenceStamped } from '../lib/sequenceStamp.js'
-import { loadTemplateJob, renderTemplateHtml } from '../lib/templateRender.js'
+import { KIND_READS, loadTemplateJob, renderTemplateHtml } from '../lib/templateRender.js'
 
 /** A törzs sémái. A Zod-hibát a központi errorHandler alakítja borítékká. */
 const htmlBody = z.object({
@@ -76,9 +90,32 @@ export function safePdfFilename(raw: string): string {
   return name.toLowerCase().endsWith('.pdf') ? name : `${name}.pdf`
 }
 
+/**
+ * A fajta által OLVASOTT erőforrások ellenőrzése a hívó szintjein.
+ *
+ * A hiányzó jogot NEM soroljuk fel a válaszban: az önmagában is információ
+ * arról, mi létezik. A napló viszont pontos — ott kell látszania.
+ */
+function assertReadsAllowed(
+  kind: TemplateKind,
+  levels: RoleLevels,
+  req: { log: FastifyBaseLogger; user?: { id: string; role: string } },
+): void {
+  const hianyzo = KIND_READS[kind].filter((resource) => !levelAllows(levels[resource], 'read'))
+  if (hianyzo.length === 0) return
+  req.log.warn(
+    { kind, userId: req.user?.id, role: req.user?.role, hianyzo },
+    'jogosultság: a PDF-generálás megtagadva — a fajta által olvasott erőforrásra nincs jog',
+  )
+  throw new ForbiddenError('Ehhez a dokumentumhoz nincs jogosultságod.')
+}
+
 export async function pdfRoutes(app: FastifyInstance): Promise<void> {
   app.post('/generate-pdf', { preHandler: [requireAuth, requirePermission('pdf', 'read')] }, async (req) => {
     const body = parseBody(req.body)
+    // A hívó hatályos szintjei EGYSZER — a döntés itt, a bizalmi határon
+    // születik meg, nem a betöltőkben (ld. `KIND_READS` megjegyzését).
+    const levels = levelsForRole(req.user?.role, req.log)
 
     let html: string
     let pdfName: string
@@ -94,6 +131,7 @@ export async function pdfRoutes(app: FastifyInstance): Promise<void> {
       html = body.html
       pdfName = safePdfFilename(body.filename)
     } else {
+      assertReadsAllowed(body.kind, levels, req)
       const job = loadTemplateJob(body.kind, body.entityId)
       if (body.overrides !== undefined) {
         // Csak katalógus-mező írható felül — minden más 400.
@@ -116,6 +154,12 @@ export async function pdfRoutes(app: FastifyInstance): Promise<void> {
           job.sequenceEntityId,
           body.kind === 'cmr' ? 'cmr' : 'delivery',
           auditActorFrom(req),
+          // F2: a foglalás visszafordíthatatlan írás a jegyen. A jegy a
+          // rendelésekhez tartozik (az `order_ids` köti oda, és a
+          // `KIND_READS` is onnan olvassa), ezért az `orders` írás-joga a
+          // becsületes gazdája — nem a `pdf`, ami csak nyomtatás-képesség.
+          // Újranyomtatáskor ez a `false` sem akadály: az nem foglal.
+          levelAllows(levels.orders, 'write'),
         )
         // Az override sosem nyerhet a pecsét ellen: a pecsét ír utoljára.
         job.data.fields.sequenceNumber = sequenceNumber
