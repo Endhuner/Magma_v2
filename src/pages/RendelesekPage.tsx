@@ -29,9 +29,12 @@
  */
 import { useState, type ReactElement, type ReactNode } from 'react'
 import {
+  Archive,
   CaretDown,
   CaretUp,
   CaretUpDown,
+  ChartBar,
+  Columns,
   MagnifyingGlass,
   Plus,
   Trash,
@@ -43,14 +46,28 @@ import { BTN, BTN2, FLD, TD, TH } from '@/components/tabla'
 import { useCreate, useList, useRemove, useUpdate, type Versioned } from '@/lib/queries'
 import { szamMezobe, szamMezobol } from '@/lib/szamMezo'
 import {
+  AKTIV_ALLAPOTOK,
+  ALAP_OSZLOPOK,
+  OSZLOPOK,
   RENDELES_ALLAPOTOK,
+  RENDEZHETO,
+  VEG_ALLAPOTOK,
   allapotokRendezve,
   datumMegjelenit,
+  evTartomany,
+  evekHataridobol,
   hatralek,
   isoDatum,
   nezetIr,
   nezetOlvas,
+  osszesito,
+  oszlopokIr,
+  oszlopokOlvas,
+  oszlopokRendezve,
   termekCimke,
+  valasztottEv,
+  type OszlopId,
+  type OszlopNezet,
   type RendelesAllapot,
   type RendelesNezet,
 } from './rendelesSeged'
@@ -182,22 +199,114 @@ function Csoport({ cim, children }: { cim: string; children: ReactNode }): React
 }
 
 // ---------------------------------------------------------------------------
+// Oszlopok (8. terv, 4. pont)
+// ---------------------------------------------------------------------------
+
+/** Magyar szám-alak. A `null` üres mező marad — a `0` NEM ugyanaz (`szamMezo.ts`). */
+function szam(ertek: number | null | undefined): string {
+  return ertek === null || ertek === undefined ? '—' : ertek.toLocaleString('hu-HU')
+}
+
+/**
+ * Oszlop-azonosító → cella. A `cimke` és a sorrend az `OSZLOPOK`-ból jön; itt
+ * csak az van, amit a séma nem tud megmondani: a cella osztálya és tartalma.
+ */
+const CELLA: Record<OszlopId, { osztaly: string; ertek: (sor: Rendeles) => ReactNode }> = {
+  status: {
+    osztaly: '',
+    ertek: (s) => (
+      <span className="pp-status" data-status={s.status}>
+        {s.status}
+      </span>
+    ),
+  },
+  requiredDate: {
+    osztaly: 'num',
+    ertek: (s) => datumMegjelenit(s.requiredDate),
+  },
+  orderDate: {
+    osztaly: 'num text-fg-2',
+    ertek: (s) => datumMegjelenit(s.orderDate),
+  },
+  pickupDate: {
+    osztaly: 'num text-fg-2',
+    ertek: (s) => datumMegjelenit(s.pickupDate),
+  },
+  customer: {
+    osztaly: 'text-fg-2',
+    ertek: (s) => s.customerNameSnapshot || '—',
+  },
+  product: {
+    osztaly: 'font-medium',
+    ertek: (s) => s.productName || s.designation || '—',
+  },
+  designation: {
+    osztaly: 'max-w-[220px] truncate',
+    ertek: (s) => s.designation || '—',
+  },
+  material: { osztaly: 'text-fg-2', ertek: (s) => s.material || '—' },
+  amountPc: { osztaly: 'num text-right', ertek: (s) => szam(s.amountPc) },
+  boxesCount: { osztaly: 'num text-right', ertek: (s) => szam(s.boxesCount) },
+  palletsCount: {
+    osztaly: 'num text-right',
+    ertek: (s) => szam(s.palletsCount),
+  },
+  grossWeightKg: {
+    osztaly: 'num text-right',
+    ertek: (s) => szam(s.grossWeightKg),
+  },
+  requiredMaterialKg: {
+    osztaly: 'num text-right',
+    ertek: (s) => szam(s.requiredMaterialKg),
+  },
+  plannedProductionHours: {
+    osztaly: 'num text-right',
+    ertek: (s) => szam(s.plannedProductionHours),
+  },
+  ownOrderNumber: {
+    osztaly: 'num text-fg-2',
+    ertek: (s) => s.ownOrderNumber || '—',
+  },
+  orderNumber: { osztaly: 'num text-fg-2', ertek: (s) => s.orderNumber || '—' },
+  deliveryNote: {
+    osztaly: 'num text-fg-2',
+    ertek: (s) => s.deliveryNote || '—',
+  },
+  cmr: { osztaly: 'num text-fg-2', ertek: (s) => s.cmr || '—' },
+  notes: {
+    osztaly: 'max-w-[240px] truncate text-fg-2',
+    ertek: (s) => s.notes || '—',
+  },
+}
+
+// ---------------------------------------------------------------------------
 // Oldal
 // ---------------------------------------------------------------------------
 
 type PanelAllapot = { mod: 'uj' } | { mod: 'szerkesztes'; sor: Rendeles }
 
-type RendezesMezo = 'status' | 'requiredDate' | 'orderNumber'
+/** A legördülő értéke, amikor a látható oszlopok egyik mentett készlettel sem egyeznek. */
+const EGYEDI = 'egyedi'
 
 export function RendelesekPage(): ReactElement {
   // 52. döntés: a nézet az ESZKÖZÖN marad meg. Az első nyitás az aktív
   // állapotokat mutatja (`ALAP_NEZET`), utána azt, amit a felhasználó hagyott.
   const [nezet, setNezet] = useState<RendelesNezet>(nezetOlvas)
+  // Az oszlop-készletek ugyanígy ESZKÖZÖNKÉNT élnek, külön kulcson: a szűrés és
+  // a táblázat alakja két külön döntés, egy elrontott szűrő ne vigye magával a
+  // gondosan összerakott „Alapanyag-kalkuláció" nézetet.
+  const [oszlopNezet, setOszlopNezet] = useState<OszlopNezet>(oszlopokOlvas)
 
   function frissit(patch: Partial<RendelesNezet>): void {
     const kovetkezo = { ...nezet, ...patch }
     nezetIr(kovetkezo)
     setNezet(kovetkezo)
+  }
+
+  function oszlopokFrissit(patch: Partial<OszlopNezet>): void {
+    const kovetkezo = { ...oszlopNezet, ...patch }
+    oszlopokIr(kovetkezo)
+    setOszlopNezet(kovetkezo)
   }
 
   const { data, isPending, isError, error, refetch } = useList<Rendeles>('orders', {
@@ -210,12 +319,36 @@ export function RendelesekPage(): ReactElement {
   })
   const vevok = useList<VevoOpcio>('customers', { sort: 'name', limit: 500 })
   const termekek = useList<TermekOpcio>('products', { sort: 'productName', limit: 500 })
+  // Az év-választó opciói SZŰRETLEN listából jönnek: a fő lekérdezés éppen az
+  // évre szűr, abból a többi év nem látszana, és nem lehetne visszaváltani.
+  // ponytail: külön, szűrő nélküli lekérdezés — a TanStack ugyanazon a kulcson
+  // gyorsítja, 32 sorról beszélünk. 500 fölött ennek is szerver-oldali
+  // „évek" végpont kell.
+  const evekLista = useList<Rendeles>('orders', {
+    sort: 'requiredDate',
+    limit: 500,
+  })
   const vevoLista = vevok.data?.items ?? []
   const termekLista = termekek.data?.items ?? []
+  const evek = evekHataridobol(evekLista.data?.items ?? [])
 
   const items = (data?.items ?? []).filter(
     (sor) => nezet.vevoId === '' || sor.customerId === nezet.vevoId,
   )
+  const oszlopok = oszlopNezet.oszlopok
+  // Az összesítő a LÁTHATÓ, szűrt halmazra számol — ld. `osszesito` fejléce.
+  const osszegzes = osszesito(items, oszlopok)
+  // A legördülő MENTETT készletet mutat, ha a látható oszlopok pontosan egy
+  // készlettel egyeznek. Külön „aktív id"-t nem tárolunk: két érték helyett egy,
+  // és nincs mit szinkronban tartani.
+  const aktivKeszlet =
+    oszlopNezet.keszletek.find((k) => k.oszlopok.join(',') === oszlopok.join(',')) ?? null
+  const keszletErtek =
+    aktivKeszlet?.id ?? (oszlopok.join(',') === ALAP_OSZLOPOK.join(',') ? '' : EGYEDI)
+  const ev = valasztottEv(nezet.from, nezet.to)
+  const csakLezart =
+    nezet.allapotok.length === VEG_ALLAPOTOK.length &&
+    VEG_ALLAPOTOK.every((a) => nezet.allapotok.includes(a))
 
   const letrehoz = useCreate<Rendeles>('orders')
   const modosit = useUpdate<Rendeles>('orders')
@@ -225,12 +358,17 @@ export function RendelesekPage(): ReactElement {
   const [urlap, setUrlap] = useState<RendelesUrlap>(URES_URLAP)
   /** A vevő megváltozott, ezért a termék-mező kiürült — figyelmeztetni kell. */
   const [termekUrult, setTermekUrult] = useState(false)
+  /** Az oszlop-választó panel piszkozata (`null` = zárva). */
+  const [oszlopPanel, setOszlopPanel] = useState<{
+    valasztott: OszlopId[]
+    nev: string
+  } | null>(null)
 
-  function rendezesValt(mezo: RendezesMezo): void {
+  function rendezesValt(mezo: string): void {
     frissit({ sort: nezet.sort === mezo ? `-${mezo}` : mezo })
   }
 
-  function rendezesIkon(mezo: RendezesMezo): ReactElement {
+  function rendezesIkon(mezo: string): ReactElement {
     if (nezet.sort === mezo) return <CaretUp size={12} />
     if (nezet.sort === `-${mezo}`) return <CaretDown size={12} />
     return <CaretUpDown size={12} className="text-fg-2" />
@@ -242,6 +380,35 @@ export function RendelesekPage(): ReactElement {
       ? nezet.allapotok.filter((a) => a !== allapot)
       : [...nezet.allapotok, allapot]
     frissit({ allapotok: allapotokRendezve(kovetkezo) })
+  }
+
+  /** „Lezártak" — a Kiszállítva/Számlázva pár, és vissza az aktív alapnézetre. */
+  function lezartakValt(): void {
+    frissit({ allapotok: [...(csakLezart ? AKTIV_ALLAPOTOK : VEG_ALLAPOTOK)] })
+  }
+
+  function oszlopKeszletValaszt(id: string): void {
+    if (id === EGYEDI) return
+    const keszlet = oszlopNezet.keszletek.find((k) => k.id === id)
+    oszlopokFrissit({
+      oszlopok: keszlet ? keszlet.oszlopok : [...ALAP_OSZLOPOK],
+    })
+  }
+
+  function oszlopPanelMentes(): void {
+    if (oszlopPanel === null || oszlopPanel.valasztott.length === 0) return
+    const nev = oszlopPanel.nev.trim()
+    const oszlopok = oszlopokRendezve(oszlopPanel.valasztott)
+    // Név nélkül csak a látható oszlopok változnak — a készlet-mentés opcionális.
+    const keszletek =
+      nev === ''
+        ? oszlopNezet.keszletek
+        : [
+            ...oszlopNezet.keszletek.filter((k) => k.nev !== nev),
+            { id: `${Date.now()}`, nev, oszlopok },
+          ]
+    oszlopokFrissit({ oszlopok, keszletek })
+    setOszlopPanel(null)
   }
 
   function ujRendelesIndit(): void {
@@ -358,6 +525,21 @@ export function RendelesekPage(): ReactElement {
             </option>
           ))}
         </select>
+        {/* Év-választó: a `?from=&to=` határidő-szűrőt állítja, hogy a SZERVER
+            szűrjön. A kézi tartomány marad mellette. */}
+        <select
+          value={ev}
+          onChange={(e) => frissit(evTartomany(e.target.value))}
+          aria-label="Szűrés év szerint"
+          className={`${FLD} num`}
+        >
+          <option value="">Minden év</option>
+          {evek.map((e) => (
+            <option key={e} value={e}>
+              {e}
+            </option>
+          ))}
+        </select>
         <label className="flex items-center gap-[6px] text-[13px] text-fg-2">
           Határidő
           <input
@@ -406,51 +588,82 @@ export function RendelesekPage(): ReactElement {
         {nezet.allapotok.length === 0 && (
           <span className="text-[12px] text-fg-2">minden állapot</span>
         )}
+        {/* Gyorsgomb a lezárt rendelésekhez: a 32-ből 22 ilyen, és eddig hat
+            kattintás kellett hozzájuk. */}
+        <button
+          type="button"
+          onClick={lezartakValt}
+          aria-pressed={csakLezart}
+          className={`${BTN2} ${csakLezart ? 'border-brand text-brand' : ''}`}
+        >
+          <Archive size={15} />
+          {csakLezart ? 'Vissza az aktívakhoz' : 'Lezártak'}
+        </button>
+
+        <div className="flex-1" />
+
+        {/* Oszlop-készletek (4. pont): a mentettek legördülőben, a szerkesztő
+            az „Oszlopok…" gombon. */}
+        <select
+          value={keszletErtek}
+          onChange={(e) => oszlopKeszletValaszt(e.target.value)}
+          aria-label="Oszlop-készlet"
+          className={FLD}
+        >
+          <option value="">Alap oszlopok</option>
+          {oszlopNezet.keszletek.map((k) => (
+            <option key={k.id} value={k.id}>
+              {k.nev}
+            </option>
+          ))}
+          {keszletErtek === EGYEDI && (
+            <option value={EGYEDI}>Egyedi ({oszlopok.length} oszlop)</option>
+          )}
+        </select>
+        <button
+          type="button"
+          onClick={() =>
+            setOszlopPanel({
+              valasztott: [...oszlopok],
+              nev: aktivKeszlet?.nev ?? '',
+            })
+          }
+          className={BTN2}
+        >
+          <Columns size={15} />
+          Oszlopok…
+        </button>
       </div>
 
       <div className="overflow-x-auto rounded-[var(--radius-lg)] border border-border bg-surface">
         <table className="w-full border-collapse">
           <thead className="bg-panel">
             <tr>
-              <th className={TH}>
-                <button
-                  type="button"
-                  onClick={() => rendezesValt('status')}
-                  className="inline-flex items-center gap-[5px]"
-                >
-                  Állapot {rendezesIkon('status')}
-                </button>
-              </th>
-              <th className={TH}>
-                <button
-                  type="button"
-                  onClick={() => rendezesValt('requiredDate')}
-                  className="inline-flex items-center gap-[5px]"
-                >
-                  Határidő {rendezesIkon('requiredDate')}
-                </button>
-              </th>
-              <th className={TH}>Vevő</th>
-              <th className={TH}>Termék</th>
-              <th className={TH}>Mennyiség</th>
-              <th className={TH}>Saját rend. szám</th>
-              <th className={TH}>
-                <button
-                  type="button"
-                  onClick={() => rendezesValt('orderNumber')}
-                  className="inline-flex items-center gap-[5px]"
-                >
-                  Vevő rend. száma {rendezesIkon('orderNumber')}
-                </button>
-              </th>
-              <th className={TH}>Szállítólevél</th>
-              <th className={TH}>CMR</th>
+              {oszlopok.map((id) => {
+                const cimke = OSZLOPOK.find((o) => o.id === id)?.cimke ?? id
+                // Rendezni csak azon lehet, amit a SZERVER `sortable`-je tud.
+                return (
+                  <th key={id} className={TH}>
+                    {(RENDEZHETO as readonly string[]).includes(id) ? (
+                      <button
+                        type="button"
+                        onClick={() => rendezesValt(id)}
+                        className="inline-flex items-center gap-[5px]"
+                      >
+                        {cimke} {rendezesIkon(id)}
+                      </button>
+                    ) : (
+                      cimke
+                    )}
+                  </th>
+                )
+              })}
             </tr>
           </thead>
           <tbody>
             {isPending || isError || items.length === 0 ? (
               <TablaAllapotSor
-                colSpan={9}
+                colSpan={oszlopok.length}
                 isLoading={isPending}
                 error={error}
                 uresSzoveg={
@@ -461,33 +674,94 @@ export function RendelesekPage(): ReactElement {
                 refetch={refetch}
               />
             ) : (
-              items.map((sor, i) => (
+              // 6. pont: az EGÉSZ sor viseli az állapot színét (`pp-row`,
+              // `tokens.css`) — a csíkozás helyébe lép, mert a kettő együtt
+              // hazudna: a páros/páratlan árnyalat elmosná az állapotot.
+              items.map((sor) => (
                 <tr
                   key={sor.id}
                   onClick={() => szerkesztesIndit(sor)}
-                  className={`cursor-pointer hover:bg-panel ${i % 2 === 1 ? 'bg-panel' : ''}`}
+                  className="pp-row cursor-pointer"
+                  data-status={sor.status}
                 >
-                  <td className={TD}>
-                    <span className="pp-status" data-status={sor.status}>
-                      {sor.status}
-                    </span>
-                  </td>
-                  <td className={`${TD} num`}>{datumMegjelenit(sor.requiredDate)}</td>
-                  <td className={`${TD} text-fg-2`}>{sor.customerNameSnapshot || '—'}</td>
-                  <td className={`${TD} font-medium`}>
-                    {sor.productName || sor.designation || '—'}
-                  </td>
-                  <td className={`${TD} num`}>{sor.amountPc}</td>
-                  <td className={`${TD} num text-fg-2`}>{sor.ownOrderNumber || '—'}</td>
-                  <td className={`${TD} num text-fg-2`}>{sor.orderNumber || '—'}</td>
-                  <td className={`${TD} num text-fg-2`}>{sor.deliveryNote || '—'}</td>
-                  <td className={`${TD} num text-fg-2`}>{sor.cmr || '—'}</td>
+                  {oszlopok.map((id) => (
+                    <td key={id} className={`${TD} ${CELLA[id].osztaly}`}>
+                      {CELLA[id].ertek(sor)}
+                    </td>
+                  ))}
                 </tr>
               ))
             )}
           </tbody>
         </table>
       </div>
+
+      {/* 5. pont: összesítő a lista ALJÁN. Natív `<details>` — összecsukható
+          állapot JavaScript nélkül. */}
+      <details className="rounded-[var(--radius-lg)] border border-border bg-surface">
+        <summary className="flex cursor-pointer items-center gap-[8px] px-[14px] py-[10px] text-[13px]">
+          <ChartBar size={15} className="text-fg-2" />
+          <span className="font-medium">Rendelésállomány összesítő</span>
+          <span className="num text-fg-2">
+            {osszegzes.osszesen.db} rendelés ·{' '}
+            {osszegzes.osszesen.mennyiseg.toLocaleString('hu-HU')} db
+          </span>
+          <span className="text-[12px] text-fg-2">— a szűrt sorokra</span>
+        </summary>
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse">
+            <thead className="bg-panel">
+              <tr>
+                <th className={TH}>Állapot</th>
+                <th className={`${TH} text-right`}>Rendelések</th>
+                <th className={`${TH} text-right`}>Mennyiség (db)</th>
+                {osszegzes.extraOszlopok.map((o) => (
+                  <th key={o.id} className={`${TH} text-right`}>
+                    {o.cimke}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {osszegzes.soronkent.map((sor) => (
+                <tr key={sor.allapot} className="pp-row" data-status={sor.allapot}>
+                  <td className={TD}>
+                    <span className="pp-status" data-status={sor.allapot}>
+                      {sor.allapot}
+                    </span>
+                  </td>
+                  <td className={`${TD} num text-right`}>{sor.db}</td>
+                  <td className={`${TD} num text-right font-medium`}>
+                    {sor.mennyiseg.toLocaleString('hu-HU')}
+                  </td>
+                  {sor.extrak.map((ertek, i) => (
+                    <td key={osszegzes.extraOszlopok[i].id} className={`${TD} num text-right`}>
+                      {ertek.toLocaleString('hu-HU')}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr className="bg-panel font-medium">
+                <td className={TD}>Összesen</td>
+                <td className={`${TD} num text-right`}>{osszegzes.osszesen.db}</td>
+                <td className={`${TD} num text-right text-brand-ink`}>
+                  {osszegzes.osszesen.mennyiseg.toLocaleString('hu-HU')}
+                </td>
+                {osszegzes.osszesen.extrak.map((ertek, i) => (
+                  <td
+                    key={osszegzes.extraOszlopok[i].id}
+                    className={`${TD} num text-right text-brand-ink`}
+                  >
+                    {ertek.toLocaleString('hu-HU')}
+                  </td>
+                ))}
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </details>
 
       <OldalsavPanel
         open={panel !== null}
@@ -725,6 +999,101 @@ export function RendelesekPage(): ReactElement {
             </label>
           </Csoport>
         </div>
+      </OldalsavPanel>
+
+      {/* Oszlop-választó — a ház panelje, ugyanaz, mint a szerkesztőé. */}
+      <OldalsavPanel
+        open={oszlopPanel !== null}
+        onClose={() => setOszlopPanel(null)}
+        title="Oszlopok"
+        footer={
+          <div className="flex items-center gap-[10px]">
+            <button
+              type="button"
+              onClick={() => setOszlopPanel({ valasztott: [...ALAP_OSZLOPOK], nev: '' })}
+              className={BTN2}
+            >
+              Alaphelyzet
+            </button>
+            <div className="flex-1" />
+            <button type="button" onClick={() => setOszlopPanel(null)} className={BTN2}>
+              Mégse
+            </button>
+            <button
+              type="button"
+              onClick={oszlopPanelMentes}
+              disabled={oszlopPanel !== null && oszlopPanel.valasztott.length === 0}
+              className={BTN}
+            >
+              Alkalmaz
+            </button>
+          </div>
+        }
+      >
+        {oszlopPanel !== null && (
+          <div className="flex flex-col gap-[20px]">
+            <Csoport cim="Látható oszlopok">
+              {OSZLOPOK.map((o) => (
+                <label key={o.id} className="flex items-center gap-[9px] text-[14px]">
+                  <input
+                    type="checkbox"
+                    checked={oszlopPanel.valasztott.includes(o.id)}
+                    onChange={() =>
+                      setOszlopPanel({
+                        ...oszlopPanel,
+                        valasztott: oszlopokRendezve(
+                          oszlopPanel.valasztott.includes(o.id)
+                            ? oszlopPanel.valasztott.filter((id) => id !== o.id)
+                            : [...oszlopPanel.valasztott, o.id],
+                        ),
+                      })
+                    }
+                  />
+                  {o.cimke}
+                </label>
+              ))}
+              {oszlopPanel.valasztott.length === 0 && (
+                <p role="status" className="text-[12px] font-medium text-warn">
+                  Legalább egy oszlop kell.
+                </p>
+              )}
+            </Csoport>
+
+            <Csoport cim="Mentés készletként">
+              <Mezo label="Készlet neve">
+                <input
+                  value={oszlopPanel.nev}
+                  onChange={(e) => setOszlopPanel({ ...oszlopPanel, nev: e.target.value })}
+                  placeholder="pl. Alapanyag-kalkuláció"
+                  className={FLD}
+                />
+              </Mezo>
+              <p className="text-[12px] text-fg-2">
+                Név nélkül csak a látható oszlopok változnak. Meglévő névre mentve a készlet
+                felülíródik. A készletek ezen az eszközön maradnak meg.
+              </p>
+              {oszlopNezet.keszletek.map((k) => (
+                <div key={k.id} className="flex items-center gap-[8px] text-[13px]">
+                  <span className="flex-1">
+                    {k.nev} <span className="num text-fg-2">({k.oszlopok.length})</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      oszlopokFrissit({
+                        keszletek: oszlopNezet.keszletek.filter((x) => x.id !== k.id),
+                      })
+                    }
+                    aria-label={`${k.nev} készlet törlése`}
+                    className={BTN2}
+                  >
+                    <Trash size={14} />
+                  </button>
+                </div>
+              ))}
+            </Csoport>
+          </div>
+        )}
       </OldalsavPanel>
     </div>
   )

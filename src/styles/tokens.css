@@ -164,3 +164,59 @@
   color: color-mix(in srgb, var(--ink) 62%, #ffffff);
   background: color-mix(in srgb, var(--ink) 26%, var(--surface));
 }
+
+/* -------------------------------------------------------------------------
+ * Rendelés-SOROK — az egész sor viseli az állapot színét (8. terv 6. pont).
+ *
+ * Ugyanaz a tinta, mint a jelvényé (egy fogalom = egy szín), de a keverési
+ * arány oszloponként külön hangolt: a felület `--fg-2` másodlagos szövege az
+ * EGYETLEN szűk keresztmetszet — világos témában már 12% fölött AA alá esne.
+ * A mért értékek (13 px szöveg, WCAG 4.5 a küszöb):
+ *   világos: fg ≥ 13.9, fg-2 ≥ 4.51 · sötét: fg ≥ 10.5, fg-2 ≥ 4.67
+ *
+ * A `Gyártásban` és a `Kész` KÜLÖN kérés volt: agyag ↔ zöld, ellentétes
+ * árnyalat (ΔE 5.8 világosban, 16.5 sötétben), és a sor bal élén teljes
+ * telítettségű állapot-csík — ott nincs szöveg, tehát nincs kontraszt-ár.
+ * A csík az, ami ránézésre eldönti a kettőt.
+ * ---------------------------------------------------------------------- */
+.pp-row {
+  --ink: var(--fg-2);
+  --row-mix: 6%;
+  --row-mix-hover: 11%;
+
+  background: color-mix(in srgb, var(--ink) var(--row-mix), var(--surface));
+}
+
+.pp-row:hover {
+  background: color-mix(in srgb, var(--ink) var(--row-mix-hover), var(--surface));
+}
+
+/* A hover erősebb tintáján a halvány szöveg már AA alá csúszna — ezért a
+ * mutatott sor MINDEN szövege az elsődleges színre vált. Ez egyben a hover
+ * visszajelzése is. */
+.pp-row:hover td {
+  color: var(--fg);
+}
+
+/* Teljes telítettségű állapot-csík a sor bal élén. `inset box-shadow`, nem
+ * `border-left`: a `border-collapse` mellett sem told el semmit. */
+.pp-row td:first-child {
+  box-shadow: inset 3px 0 0 var(--ink);
+}
+
+.pp-row[data-status='Felvéve'] { --ink: #6e6a60; --row-mix: 5%; --row-mix-hover: 10%; }
+.pp-row[data-status='Gyártásban'] { --ink: #c15f3c; --row-mix: 12%; --row-mix-hover: 18%; }
+.pp-row[data-status='Kész'] { --ink: #4f6f52; --row-mix: 12%; --row-mix-hover: 18%; }
+.pp-row[data-status='Kiszállítva'] { --ink: #4a5c72; --row-mix: 6%; --row-mix-hover: 11%; }
+.pp-row[data-status='Számlázva'] { --ink: #3a4a5e; --row-mix: 11%; --row-mix-hover: 17%; }
+.pp-row[data-status='Szünetel'] { --ink: #7a7060; --row-mix: 9%; --row-mix-hover: 14%; }
+
+/* Sötét téma: KÜLÖN hangolt arányok, nem ugyanazok. A sötét felület elnyeli a
+ * tintát, ezért nagyjából kétszeres keverés kell ugyanahhoz a láthatósághoz —
+ * és itt a `--fg-2` (#a69f91) világosabb, tehát több hely is van rá. */
+.dark .pp-row[data-status='Felvéve'] { --row-mix: 8%; --row-mix-hover: 14%; }
+.dark .pp-row[data-status='Gyártásban'] { --row-mix: 24%; --row-mix-hover: 34%; }
+.dark .pp-row[data-status='Kész'] { --row-mix: 24%; --row-mix-hover: 34%; }
+.dark .pp-row[data-status='Kiszállítva'] { --row-mix: 10%; --row-mix-hover: 18%; }
+.dark .pp-row[data-status='Számlázva'] { --row-mix: 22%; --row-mix-hover: 30%; }
+.dark .pp-row[data-status='Szünetel'] { --row-mix: 14%; --row-mix-hover: 22%; }

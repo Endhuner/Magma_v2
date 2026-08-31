@@ -223,3 +223,274 @@ export function nezetIr(nezet: RendelesNezet): void {
     // Nem tudjuk elmenteni; a felület ettől még pontosan úgy működik.
   }
 }
+
+/* ------------------------------------------------------------------ *
+ * Oszlop-készletek (8. terv, 4. pont)
+ * ------------------------------------------------------------------ */
+
+const OSZLOP_KULCS = 'pp-rendelesek-oszlopok'
+
+/**
+ * A választható oszlopok — MEGJELENÍTÉSI sorrendben.
+ *
+ * Ez a tömb egyszerre három dolog: a lehetséges értékek készlete (a mentett
+ * készletek validálásához), a felület sorrendje (a táblázat mindig eszerint
+ * rajzol, nem a bejelölés sorrendjében) és a fejléc-feliratok forrása.
+ *
+ * Az `id` NEM mindig szerver-mezőnév: a `customer` a `customerNameSnapshot`-ot,
+ * a `product` a `productName`/`designation` párost mutatja. Ahol egyezik
+ * (`requiredDate`, `orderNumber`, `status`, `orderDate`), ott a `RENDEZHETO`
+ * készlettel is metszi egymást — attól lesz az az oszlop rendezhető.
+ */
+export const OSZLOPOK = [
+  { id: 'status', cimke: 'Állapot' },
+  { id: 'requiredDate', cimke: 'Határidő' },
+  { id: 'orderDate', cimke: 'Rendelés dátuma' },
+  { id: 'pickupDate', cimke: 'Átvétel' },
+  { id: 'customer', cimke: 'Vevő' },
+  { id: 'product', cimke: 'Termék' },
+  { id: 'designation', cimke: 'Megnevezés' },
+  { id: 'material', cimke: 'Anyag' },
+  { id: 'amountPc', cimke: 'Mennyiség' },
+  { id: 'boxesCount', cimke: 'Dobozok' },
+  { id: 'palletsCount', cimke: 'Raklapok' },
+  { id: 'grossWeightKg', cimke: 'Bruttó súly (kg)' },
+  { id: 'requiredMaterialKg', cimke: 'Szükséges anyag (kg)' },
+  { id: 'plannedProductionHours', cimke: 'Tervezett óra' },
+  { id: 'ownOrderNumber', cimke: 'Saját rend. szám' },
+  { id: 'orderNumber', cimke: 'Vevő rend. száma' },
+  { id: 'deliveryNote', cimke: 'Szállítólevél' },
+  { id: 'cmr', cimke: 'CMR' },
+  { id: 'notes', cimke: 'Jegyzet' },
+] as const
+
+export type OszlopId = (typeof OSZLOPOK)[number]['id']
+
+/** Az alapértelmezett készlet: pontosan a 7. terv kilenc oszlopa. */
+export const ALAP_OSZLOPOK: readonly OszlopId[] = [
+  'status',
+  'requiredDate',
+  'customer',
+  'product',
+  'amountPc',
+  'ownOrderNumber',
+  'orderNumber',
+  'deliveryNote',
+  'cmr',
+]
+
+function ismertOszlop(ertek: unknown): ertek is OszlopId {
+  return typeof ertek === 'string' && OSZLOPOK.some((o) => o.id === ertek)
+}
+
+/**
+ * Oszlop-lista kanonikus sorrendben, ismétlés és ismeretlen név nélkül.
+ *
+ * Az `allapotokRendezve` párja. Itt sem kozmetika: egy régi verzióból ott
+ * maradt oszlopnév (vagy egy elgépelt kézi bejegyzés) nem rajzolhat üres
+ * fejlécet, és a fejléc-sorrend nem függhet a kattintások sorrendjétől.
+ */
+export function oszlopokRendezve(valasztott: readonly unknown[]): OszlopId[] {
+  const halmaz = new Set(valasztott.filter(ismertOszlop))
+  return OSZLOPOK.map((o) => o.id).filter((id) => halmaz.has(id))
+}
+
+/** Elnevezett, mentett oszlop-készlet (a v3 `OrderColumnFilter` mintája). */
+export interface OszlopKeszlet {
+  id: string
+  nev: string
+  oszlopok: OszlopId[]
+}
+
+export interface OszlopNezet {
+  /** Az ÉPPEN látszó oszlopok. */
+  oszlopok: OszlopId[]
+  /** A névvel elmentett készletek. */
+  keszletek: OszlopKeszlet[]
+}
+
+export const ALAP_OSZLOP_NEZET: OszlopNezet = {
+  oszlopok: [...ALAP_OSZLOPOK],
+  keszletek: [],
+}
+
+function keszletekErvenyes(nyers: unknown): OszlopKeszlet[] {
+  if (!Array.isArray(nyers)) return []
+  const keszletek: OszlopKeszlet[] = []
+  for (const elem of nyers) {
+    if (elem === null || typeof elem !== 'object') continue
+    const k = elem as Record<string, unknown>
+    const id = szoveg(k.id).trim()
+    const nev = szoveg(k.nev).trim()
+    const oszlopok = Array.isArray(k.oszlopok) ? oszlopokRendezve(k.oszlopok) : []
+    // Névtelen vagy oszlop nélküli készlet nem választható — kiesik, nem
+    // „javítjuk” alapértelmezettre: egy üres készletet a felhasználó nem
+    // menthetett, tehát sérült bejegyzés.
+    if (id === '' || nev === '' || oszlopok.length === 0) continue
+    keszletek.push({ id, nev, oszlopok })
+  }
+  return keszletek
+}
+
+/**
+ * A mentett oszlop-nézet, vagy az alapértelmezett.
+ *
+ * A `nezetOlvas` fegyelmét követi: mezőnként ellenőrzünk, a hibás mező az
+ * alapértékére esik vissza, privát módban pedig az alapnézet jön — az oldal
+ * ettől MŰKÖDIK, csak nem emlékszik.
+ */
+export function oszlopokOlvas(): OszlopNezet {
+  let nyers: unknown
+  try {
+    const tarolt = localStorage.getItem(OSZLOP_KULCS)
+    if (tarolt === null) return ALAP_OSZLOP_NEZET
+    nyers = JSON.parse(tarolt)
+  } catch {
+    return ALAP_OSZLOP_NEZET
+  }
+  if (nyers === null || typeof nyers !== 'object') return ALAP_OSZLOP_NEZET
+  const mentett = nyers as Record<string, unknown>
+  const oszlopok = Array.isArray(mentett.oszlopok) ? oszlopokRendezve(mentett.oszlopok) : []
+  return {
+    // Az ÜRES oszlop-lista — az állapotokkal ellentétben — nem érvényes nézet:
+    // oszlop nélkül nincs táblázat. Ilyenkor az alapértelmezett kilenc jön.
+    oszlopok: oszlopok.length === 0 ? [...ALAP_OSZLOPOK] : oszlopok,
+    keszletek: keszletekErvenyes(mentett.keszletek),
+  }
+}
+
+/** Az oszlop-nézet mentése. Privát módban némán elmarad. */
+export function oszlopokIr(nezet: OszlopNezet): void {
+  try {
+    localStorage.setItem(OSZLOP_KULCS, JSON.stringify(nezet))
+  } catch {
+    // Nem tudjuk elmenteni; a felület ettől még pontosan úgy működik.
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * Összesítő (8. terv, 5. pont)
+ * ------------------------------------------------------------------ */
+
+/**
+ * A kalkulációs oszlopok: ha LÁTSZANAK, az összesítő is összegzi őket.
+ *
+ * Ez a 4. pont valódi indoka („nem kalkulálható, mennyi doboz/alapanyag kell") —
+ * az oszlop bekapcsolása és az összegzése egyetlen mozdulat.
+ */
+export const OSSZEGEZHETO = ['boxesCount', 'palletsCount', 'requiredMaterialKg'] as const
+
+export type OsszegezhetoId = (typeof OSSZEGEZHETO)[number]
+
+/** Egy összesítő-sor számai. Az `extrak` az `extraOszlopok` sorrendjét követi. */
+export interface OsszesitoErtekek {
+  /** Rendelések száma. */
+  db: number
+  /** `amountPc` összeg. */
+  mennyiseg: number
+  extrak: number[]
+}
+
+export interface OsszesitoSor extends OsszesitoErtekek {
+  allapot: RendelesAllapot
+}
+
+export interface Osszesito {
+  /** A LÁTHATÓ összegezhető oszlopok, az `OSSZEGEZHETO` sorrendjében. */
+  extraOszlopok: { id: OsszegezhetoId; cimke: string }[]
+  /** Csak azok az állapotok, amelyekre van sor — üres csoport nem foglal helyet. */
+  soronkent: OsszesitoSor[]
+  osszesen: OsszesitoErtekek
+}
+
+/** Az összesítőnek elég ennyit tudni egy rendelésről. */
+export interface OsszesitoSorAdat {
+  status: string
+  amountPc?: number | null
+  boxesCount?: number | null
+  palletsCount?: number | null
+  requiredMaterialKg?: number | null
+}
+
+/**
+ * Két tizedesre kerekít.
+ *
+ * A `requiredMaterialKg` tört szám: 30 sor naiv összeadása lebegőpontos
+ * szemetet ad (`1234.5600000000002`), amit a felület úgy mutatna, ahogy van.
+ */
+function kerekit(szam: number): number {
+  return Math.round(szam * 100) / 100
+}
+
+function osszeg(sorok: readonly OsszesitoSorAdat[], extrak: readonly OsszegezhetoId[]): OsszesitoErtekek {
+  return {
+    db: sorok.length,
+    mennyiseg: kerekit(sorok.reduce((s, sor) => s + (sor.amountPc ?? 0), 0)),
+    extrak: extrak.map((id) => kerekit(sorok.reduce((s, sor) => s + (sor[id] ?? 0), 0))),
+  }
+}
+
+/**
+ * Rendelésállomány-összesítő állapotonként (a v3 `OrdersPanel` mintája).
+ *
+ * FONTOS: a `sorok` a LÁTHATÓ, szűrt halmaz — nem az egész tábla. Az egész
+ * táblára számolva a szűrő értelmét vesztené, a felület fel is írja, hogy a
+ * szűrt sorokra vonatkozik.
+ */
+export function osszesito(
+  sorok: readonly OsszesitoSorAdat[],
+  oszlopok: readonly string[],
+): Osszesito {
+  const extraOszlopok = OSSZEGEZHETO.filter((id) => oszlopok.includes(id)).map((id) => ({
+    id,
+    cimke: OSZLOPOK.find((o) => o.id === id)?.cimke ?? id,
+  }))
+  const extrak = extraOszlopok.map((o) => o.id)
+  return {
+    extraOszlopok,
+    soronkent: RENDELES_ALLAPOTOK.map((allapot) => ({
+      allapot,
+      ...osszeg(
+        sorok.filter((sor) => sor.status === allapot),
+        extrak,
+      ),
+    })).filter((sor) => sor.db > 0),
+    osszesen: osszeg(sorok, extrak),
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * Év-szűrés (8. terv, 7. pont)
+ * ------------------------------------------------------------------ */
+
+/**
+ * A rendelésekben előforduló évek (határidő szerint), csökkenő sorrendben.
+ *
+ * A valós adatban ma egyetlen év (2026) van, de a szerkezet általános: az évek
+ * a rendelésekből jönnek, nem egy beégetett listából.
+ */
+export function evekHataridobol(sorok: readonly { requiredDate?: string | null }[]): string[] {
+  const evek = new Set<string>()
+  for (const sor of sorok) {
+    const iso = isoDatum(sor.requiredDate)
+    if (iso !== '') evek.add(iso.slice(0, 4))
+  }
+  return [...evek].sort().reverse()
+}
+
+/**
+ * Év → a SZERVER `?from=&to=` határidő-tartománya. Üres év = „Minden év".
+ *
+ * Szándékosan a meglévő dátum-szűrőt állítja, nem egy új paramétert: így az
+ * évre szűrés is a szerveren történik, és a kézi tartomány-választás sem tűnik
+ * el a felületről.
+ */
+export function evTartomany(ev: string): { from: string; to: string } {
+  return /^\d{4}$/.test(ev) ? { from: `${ev}-01-01`, to: `${ev}-12-31` } : { from: '', to: '' }
+}
+
+/** A tartományból visszaolvasott év — csak ha PONTOSAN egy teljes évet fed le. */
+export function valasztottEv(from: string, to: string): string {
+  const ev = from.slice(0, 4)
+  return from === `${ev}-01-01` && to === `${ev}-12-31` ? ev : ''
+}

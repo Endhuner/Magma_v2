@@ -10,14 +10,23 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import {
   AKTIV_ALLAPOTOK,
   ALAP_NEZET,
+  ALAP_OSZLOPOK,
+  ALAP_OSZLOP_NEZET,
   RENDELES_ALLAPOTOK,
   allapotokRendezve,
   datumMegjelenit,
+  evTartomany,
+  evekHataridobol,
   hatralek,
   isoDatum,
   nezetIr,
   nezetOlvas,
+  osszesito,
+  oszlopokIr,
+  oszlopokOlvas,
+  oszlopokRendezve,
   termekCimke,
+  valasztottEv,
 } from './rendelesSeged'
 
 /** Működő tárhely. Visszaadja a mögöttes térképet, hogy be lehessen írni. */
@@ -201,5 +210,184 @@ describe('a nézet megjegyzése eszközönként (52. döntés)', () => {
 
     expect(nezetOlvas()).toEqual(ALAP_NEZET)
     expect(() => nezetIr({ ...ALAP_NEZET, q: 'akármi' })).not.toThrow()
+  })
+})
+
+describe('oszlop-készletek (8. terv, 4. pont)', () => {
+  it('kanonikus sorrendbe rakja a bejelölés sorrendjétől függetlenül', () => {
+    expect(oszlopokRendezve(['cmr', 'status', 'amountPc'])).toEqual([
+      'status',
+      'amountPc',
+      'cmr',
+    ])
+  })
+
+  it('ismétlést és ismeretlen oszlopnevet kiejt', () => {
+    expect(oszlopokRendezve(['status', 'status', 'surfaceTreatment', 'pos', 42])).toEqual([
+      'status',
+    ])
+  })
+
+  it('első nyitáskor a mai kilenc oszlop, mentett készlet nélkül', () => {
+    expect(oszlopokOlvas()).toEqual(ALAP_OSZLOP_NEZET)
+    expect(ALAP_OSZLOPOK).toHaveLength(9)
+  })
+
+  it('körbejár: amit kiírunk, azt olvassuk vissza', () => {
+    const nezet = {
+      oszlopok: ['status' as const, 'boxesCount' as const, 'requiredMaterialKg' as const],
+      keszletek: [
+        {
+          id: 'k1',
+          nev: 'Alapanyag-kalkuláció',
+          oszlopok: ['product' as const, 'requiredMaterialKg' as const],
+        },
+      ],
+    }
+    oszlopokIr(nezet)
+    expect(oszlopokOlvas()).toEqual(nezet)
+  })
+
+  it('az ÜRES oszlop-lista nem érvényes nézet — oszlop nélkül nincs táblázat', () => {
+    oszlopokIr({ oszlopok: [], keszletek: [] })
+    expect(oszlopokOlvas().oszlopok).toEqual([...ALAP_OSZLOPOK])
+  })
+
+  it('a látható oszlopokból az ismeretlen kiesik, a többi marad', () => {
+    tarhelyetAd({
+      'pp-rendelesek-oszlopok': JSON.stringify({
+        oszlopok: ['cmr', 'surfaceTreatment', 'status'],
+        keszletek: [],
+      }),
+    })
+    expect(oszlopokOlvas().oszlopok).toEqual(['status', 'cmr'])
+  })
+
+  it('a névtelen, azonosító nélküli és üres készlet kiesik, a jó marad', () => {
+    tarhelyetAd({
+      'pp-rendelesek-oszlopok': JSON.stringify({
+        oszlopok: ['status'],
+        keszletek: [
+          { id: 'a', nev: '  ', oszlopok: ['status'] },
+          { id: '', nev: 'Névtelen id', oszlopok: ['status'] },
+          { id: 'c', nev: 'Csupa ismeretlen', oszlopok: ['pos', 'invoiced'] },
+          { id: 'd', nev: 'Jó', oszlopok: ['cmr', 'status', 'pos'] },
+          'nem is objektum',
+        ],
+      }),
+    })
+    expect(oszlopokOlvas().keszletek).toEqual([
+      { id: 'd', nev: 'Jó', oszlopok: ['status', 'cmr'] },
+    ])
+  })
+
+  it('a nem-tömb készlet-lista üresre esik vissza, nem dob', () => {
+    tarhelyetAd({
+      'pp-rendelesek-oszlopok': JSON.stringify({ oszlopok: ['status'], keszletek: 'egy' }),
+    })
+    expect(oszlopokOlvas()).toEqual({ oszlopok: ['status'], keszletek: [] })
+  })
+
+  it('sérült JSON-ra az alapértelmezett jön, nem hiba', () => {
+    tarhelyetAd({ 'pp-rendelesek-oszlopok': '{{{' })
+    expect(oszlopokOlvas()).toEqual(ALAP_OSZLOP_NEZET)
+  })
+
+  it('privát mód: az olvasás az alapértelmezettet adja, az írás nem dob', () => {
+    tiltottTarhelyetAd()
+    expect(oszlopokOlvas()).toEqual(ALAP_OSZLOP_NEZET)
+    expect(() => oszlopokIr(ALAP_OSZLOP_NEZET)).not.toThrow()
+  })
+})
+
+describe('összesítő (8. terv, 5. pont)', () => {
+  const SOROK = [
+    { status: 'Gyártásban', amountPc: 1000, boxesCount: 4, requiredMaterialKg: 12.1 },
+    { status: 'Gyártásban', amountPc: 250, boxesCount: 1, requiredMaterialKg: 0.2 },
+    { status: 'Kész', amountPc: 500, boxesCount: null, requiredMaterialKg: 3.3 },
+    { status: 'Felvéve', amountPc: 0, boxesCount: 9, requiredMaterialKg: null },
+  ]
+
+  it('állapotonként darabszám és mennyiség, munkafolyamat-sorrendben', () => {
+    const eredmeny = osszesito(SOROK, ALAP_OSZLOPOK)
+    expect(eredmeny.soronkent.map((s) => [s.allapot, s.db, s.mennyiseg])).toEqual([
+      ['Felvéve', 1, 0],
+      ['Gyártásban', 2, 1250],
+      ['Kész', 1, 500],
+    ])
+  })
+
+  it('üres állapot-csoport nem foglal helyet', () => {
+    expect(osszesito(SOROK, ALAP_OSZLOPOK).soronkent.map((s) => s.allapot)).not.toContain(
+      'Számlázva',
+    )
+  })
+
+  it('végösszeg a TELJES átadott halmazra', () => {
+    expect(osszesito(SOROK, ALAP_OSZLOPOK).osszesen).toEqual({
+      db: 4,
+      mennyiseg: 1750,
+      extrak: [],
+    })
+  })
+
+  it('csak a LÁTHATÓ kalkulációs oszlopokat összegzi, azok sorrendjében', () => {
+    const eredmeny = osszesito(SOROK, ['status', 'requiredMaterialKg', 'boxesCount'])
+    expect(eredmeny.extraOszlopok.map((o) => o.id)).toEqual(['boxesCount', 'requiredMaterialKg'])
+    expect(eredmeny.osszesen.extrak).toEqual([14, 15.6])
+  })
+
+  it('a lebegőpontos szemetet levágja (12.1 + 0.2 + 3.3 nem 15.600000000000001)', () => {
+    const kg = osszesito(SOROK, ['requiredMaterialKg']).osszesen.extrak[0]
+    expect(kg).toBe(15.6)
+    expect(String(kg)).toBe('15.6')
+  })
+
+  it('a hiányzó (null) érték nullaként számít, nem NaN-ként', () => {
+    expect(osszesito(SOROK, ['boxesCount']).soronkent[2].extrak).toEqual([0])
+  })
+
+  it('üres — szűrésre nem illő — halmazra nulla, nem hiba', () => {
+    expect(osszesito([], ['boxesCount'])).toEqual({
+      extraOszlopok: [{ id: 'boxesCount', cimke: 'Dobozok' }],
+      soronkent: [],
+      osszesen: { db: 0, mennyiseg: 0, extrak: [0] },
+    })
+  })
+
+  it('a SZŰRT halmazra számol: kevesebb sor → kisebb összeg', () => {
+    const szurt = SOROK.filter((s) => s.status === 'Gyártásban')
+    expect(osszesito(szurt, ALAP_OSZLOPOK).osszesen.mennyiseg).toBe(1250)
+  })
+})
+
+describe('év-szűrés (8. terv, 7. pont)', () => {
+  it('a határidőkből gyűjti az éveket, csökkenő sorrendben, ismétlés nélkül', () => {
+    expect(
+      evekHataridobol([
+        { requiredDate: '2026-05-26' },
+        { requiredDate: '2025/12/01' },
+        { requiredDate: '2026-01-02' },
+      ]),
+    ).toEqual(['2026', '2025'])
+  })
+
+  it('a hiányzó és értelmezhetetlen dátum nem ad évet', () => {
+    expect(evekHataridobol([{ requiredDate: '' }, { requiredDate: null }, {}])).toEqual([])
+  })
+
+  it('az év a SZERVER `?from=&to=` tartományává alakul (jan. 1. – dec. 31.)', () => {
+    expect(evTartomany('2026')).toEqual({ from: '2026-01-01', to: '2026-12-31' })
+  })
+
+  it('a „Minden év" üres tartomány — a szerver ilyenkor nem szűr dátumra', () => {
+    expect(evTartomany('')).toEqual({ from: '', to: '' })
+    expect(evTartomany('idén')).toEqual({ from: '', to: '' })
+  })
+
+  it('a tartományból visszaolvasható az év — de csak ha PONTOSAN egy teljes évet fed', () => {
+    expect(valasztottEv('2026-01-01', '2026-12-31')).toBe('2026')
+    expect(valasztottEv('2026-01-01', '2026-06-30')).toBe('')
+    expect(valasztottEv('', '')).toBe('')
   })
 })
