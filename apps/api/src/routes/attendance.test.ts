@@ -658,6 +658,18 @@ describe('kioszk-rács (GET /attendance/kiosk)', () => {
     expect(nevek).not.toContain('Volt Kolléga')
   })
 
+  it('ADMIN szerep NEM jelenik meg a rácson — az iroda nem bélyegez', async () => {
+    sqlite
+      .prepare("INSERT INTO users (id, name, role, active) VALUES ('iroda', 'Irodai Admin', 'admin', 1)")
+      .run()
+    const res = await app.inject({ method: 'GET', url: '/api/v1/attendance/kiosk' })
+    expect(res.statusCode).toBe(200)
+    const nevek = (res.json() as { employees: Array<{ name: string }> }).employees.map((e) => e.name)
+    expect(nevek).not.toContain('Irodai Admin')
+    // A műhely viszont ott marad — a szűrés csak az adminra vonatkozik.
+    expect(nevek).toContain(OP_A.name)
+  })
+
   it('csak a MAI sávokat és csak a JÓVÁHAGYOTT szabadságot jelzi', async () => {
     const ma = maHelyi()
     const tegnap = maHelyi(-1)

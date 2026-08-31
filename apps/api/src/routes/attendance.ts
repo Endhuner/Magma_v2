@@ -698,10 +698,16 @@ export async function attendanceRoutes(app: FastifyInstance): Promise<void> {
     // A SZERVER helyi napja — nem a tableté (a kliens ezt kapja meg `date`-ben).
     const date = isoDate(now)
 
+    // SZABÁLY (felhasználói döntés, 2026-08-31): az ADMIN szerep NEM jelenik meg
+    // a kioszkon — az iroda nem bélyegez, a rács a műhelyé. Az admin jelenléti
+    // adatát így sem veszítjük el: a PIN-es végpont továbbra is fogadja, és a
+    // Napi listán kézzel is rögzíthető/javítható. Ha valaha kell egy irodai
+    // dolgozó a rácsra, a helyes megoldás NEM a szerep lazítása, hanem egy
+    // felhasználónkénti „megjelenik a kioszkon" kapcsoló.
     const employees = db
       .select({ id: users.id, name: users.name })
       .from(users)
-      .where(eq(users.active, true))
+      .where(and(eq(users.active, true), ne(users.role, 'admin')))
       .orderBy(users.name)
       .all()
 
