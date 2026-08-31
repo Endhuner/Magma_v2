@@ -485,6 +485,22 @@ Ez a kör nem illesztési vizsgálatból, hanem **tervezési körből** születe
 
 **50. Sorszám-szemantika: a szám az entitásé, nem a nyomtatásé.** Első generáláskor `allocateSequence` + a szám a `delivery_notes.sequence_number` mezőre pecsételve, **egy tranzakcióban**; a PDF-render **utána** fut, a tranzakción kívül. Újranyomtatás a már pecsételt számot használja, nem foglal újat — azonos néven felülírja az archív példányt (ugyanannak a papírnak az új változata). Render-hiba nem adja vissza a számot: a dokumentumnak már van száma, csak a PDF nem készült el — a következő próbálkozás ugyanazzal a számmal megy. Címkéknek (doboz, raklap) nincs sorszáma; az árajánlat saját `number` mezőt visel, a sorszám-szolgáltatás készlete (`delivery`, `cmr`) nem bővül.
 
+## 5. kör — kereskedelmi mag (51–54)
+
+Tervezési kör a Vevők / Termékek / Rendelések képernyőkhöz (2026-08-31), a felhasználó döntéseivel.
+
+**51. Szerkesztés: oldalsáv-panel.** A listasorra kattintva jobbról becsúszó panel a teljes űrlappal, a lista közben látszik. Egy rendelésnek ~25 kitölthető mezője van — sorban helyben zsúfolt lenne, külön oldal pedig minden mentés után visszaléptetne. A panel a gyors átkattintást is megőrzi.
+
+**52. Alapnézet: az eszköz megjegyzi az utolsó nézetet.** Szűrők és rendezés eszközönként (localStorage), a sűrűség-beállítás mintájára — nem felhasználónként. Első nyitáskor az aktív rendelések (nem-végállapot) az alapértelmezés, mert a 32-ből 22 már lezárt.
+
+**53. Rendelés-állapotok — ÚJ, hatelemű készlet:** `Felvéve · Gyártásban · Kész · Kiszállítva · Számlázva · Szünetel`. A „Kész" a legyártott, szállításra váró tételt jelenti (a raktárkép miatt), a v3 összevont „Kiszállítva/Számlázva" pedig kettéválik.
+   **Migrációs képzés (az ETL-be):** `Kiszállítva/Számlázva` (22 db) → `Számlázva`; `Felvéve` (8) → változatlan; `Folyamatban` (1) → `Gyártásban`; `Szünetel` (1) → változatlan. Ismeretlen állapot → **400**, nincs néma felülírás (a v3 `.catch('Felvéve')`-je törölve).
+   *Megfigyelés a forrásból:* a `ready` és az `invoiced` mező használatlan (minden soron azonos érték); a tényleges mérföldkő a szállítólevél (17/32) és a CMR (14/32) kiállítása — az állapotot ezek NEM írják át automatikusan, az ember lépteti.
+
+**54. Kézi sorrend (`pos`): nem használjuk.** Csak oszlop szerinti rendezés. A meglévő `pos`-értékek átjönnek az adatbázisba (adatvesztés nincs), de a felület nem jeleníti meg és nem írja. Ha később kell gyártási prioritás-sor, az külön döntés.
+
+---
+
 ## Rögzített kitettség — felhasználó által jóváhagyva
 
 **K1. A kioszk-állapot végpont munkamenet nélkül él.** A `GET /api/v1/attendance/kiosk` a LAN-on bárkinek kiadja az aktív dolgozók nevét, a MAI be/ki időbélyegeit és a jóváhagyott-szabadság jelzőt — ennyi kell a kioszk-rácshoz, és a tablet nem nyit munkamenetet. Szűkítések, amik NEM szivárognak: csak aktív dolgozó, csak a mai nap, csak jóváhagyott szabadság. Olcsó jövőbeli keményítés, ha a LAN megbízhatósága megszűnik: config-kapuzott kioszk-fejléc-token vagy IP-allowlist. *A kitettség tudatos és a felhasználó által JÓVÁHAGYOTT — 2026-08-30, "jó így". A belső üzemi hálózaton ennyi adat kifér; jelszó, PIN és bér nem érintett. Ha a hálózat megbízhatósága valaha megszűnik, az olcsó keményítés a config-kapuzott kioszk-token.*
