@@ -1,0 +1,375 @@
+/**
+ * `/rendelesek/vevok` — Vevők (7. terv 2. feladat).
+ *
+ * Ez az ELSŐ képernyő, ami az oldalsáv-panel mintáját (51. döntés) használja
+ * — a Termékek és a Rendelések (3–4. feladat) ugyanezt az `OldalsavPanel`-t
+ * veszi át. Lista + keresés (`?q=`, a backend a name/city/taxNumber/email
+ * mezőkben keres) + rendezés (név, város) a megszokott `useList`/`useCreate`/
+ * `useUpdate`/`useRemove` hármassal (`@/lib/queries`) — ugyanaz a minta, mint
+ * a `SablonokPage`/`FelhasznalokPage`.
+ *
+ * ÍTÉLET — `fullAddress` (séma-mező, a task-kontextus kérte a felmérését):
+ * a mező a v3 szabadszöveges, denormalizált címe, amit a dokumentum-sablonok
+ * `customerAddress` helyőrzője olvas KÖZVETLENÜL (`templateRender.ts`
+ * `loadNoteJob`) — NEM a négy strukturált mező (utca/irsz/város/ország)
+ * összefűzéséből számol. A valós adaton ellenőrizve TÉNYLEG eltér egy sima
+ * összefűzéstől (más szórend, más nyelvű országnév, dupla szóköz — pl. Elba
+ * Sa: „strada Paul Morand nr 135, Timisoara, Romania, 300538” vs. a
+ * strukturált mezők „Timişoara / 300538 / … / Románia”). Tehát NEM derivált,
+ * és a panel emiatt NEM szerkeszti (a feladat mezőlistája sem tartalmazza) —
+ * de ez azt jelenti, hogy a nyomtatott dokumentum címe SEHOL nem javítható a
+ * felületről. Külön döntés kérdése egy későbbi körben (a jelentésben jelezve).
+ *
+ * ÍTÉLET — `language` (46. döntés vezérli a sablon-fordítást): a szótár
+ * kulcsai kisbetűsek (`hu`/`en`/`de`, `templateCatalog.ts` `fillTemplate`:
+ * `entry?.[language] ?? entry?.hu`). A valós adaton a mező `EN`/`HU`
+ * (nagybetűs) ÉS egy sorban `Magyar` — egyik sem egyezik szótárkulccsal, tehát
+ * MA MINDEN vevőre a `hu` fallback fut, a `language` értékétől függetlenül.
+ * Ez VALÓDI, a felmérésben talált hiba, nem ennek a feladatnak a hatóköre —
+ * a választó a HELYES kisbetűs halmazt kínálja fel mentésre (`nyelvOpciok`),
+ * a rekord eltérő alakú értékét pedig extra opcióként megtartja, hogy egy
+ * érintetlen mentés ne írja felül némán.
+ */
+import { useState, type ReactElement, type ReactNode } from 'react'
+import {
+  CaretDown,
+  CaretUp,
+  CaretUpDown,
+  MagnifyingGlass,
+  Plus,
+  Trash,
+} from '@phosphor-icons/react'
+import { OldalsavPanel } from '@/components/OldalsavPanel'
+import { TablaAllapotSor } from '@/components/TablaAllapotSor'
+import { BTN, BTN2, FLD, TD, TH } from '@/components/tabla'
+import { useCreate, useList, useRemove, useUpdate, type Versioned } from '@/lib/queries'
+
+// ---------------------------------------------------------------------------
+// Szerver-alak és nyelv-katalógus
+// ---------------------------------------------------------------------------
+
+/** A `customers` crudFactory sora (`apps/api/src/routes/customers.ts`) — a
+ * `fullAddress` a válaszban megvan, de a panel nem szerkeszti (ld. fejléc). */
+interface Vevo extends Versioned {
+  name: string
+  language: string
+  city: string
+  postalCode: string
+  street: string
+  country: string
+  taxNumber: string
+  email: string
+}
+
+const NYELV_LABELS: Record<string, string> = { hu: 'Magyar', en: 'Angol', de: 'Német' }
+const NYELV_ERTEKEK = ['hu', 'en', 'de']
+
+/** A választó opciói — a kanonikus (kisbetűs) halmaz, plusz a rekord tényleges
+ * értéke, ha az egyik kanonikushoz sem egyezik (ld. fejléc-ítélet). */
+export function nyelvOpciok(aktualisNyelv: string): string[] {
+  if (aktualisNyelv === '' || NYELV_ERTEKEK.includes(aktualisNyelv)) return NYELV_ERTEKEK
+  return [...NYELV_ERTEKEK, aktualisNyelv]
+}
+
+function nyelvCimke(nyelv: string): string {
+  if (nyelv === '') return '—'
+  return NYELV_LABELS[nyelv] ?? nyelv
+}
+
+// ---------------------------------------------------------------------------
+// Űrlap
+// ---------------------------------------------------------------------------
+
+interface VevoUrlap {
+  name: string
+  country: string
+  postalCode: string
+  city: string
+  street: string
+  taxNumber: string
+  email: string
+  language: string
+}
+
+const URES_URLAP: VevoUrlap = {
+  name: '',
+  country: '',
+  postalCode: '',
+  city: '',
+  street: '',
+  taxNumber: '',
+  email: '',
+  language: 'hu',
+}
+
+function urlapVevobol(sor: Vevo): VevoUrlap {
+  return {
+    name: sor.name,
+    country: sor.country,
+    postalCode: sor.postalCode,
+    city: sor.city,
+    street: sor.street,
+    taxNumber: sor.taxNumber,
+    email: sor.email,
+    language: sor.language,
+  }
+}
+
+function Mezo({ label, children }: { label: string; children: ReactNode }): ReactElement {
+  return (
+    <label className="flex flex-1 flex-col gap-[6px] text-[13px] font-medium text-fg-2">
+      {label}
+      {children}
+    </label>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Oldal
+// ---------------------------------------------------------------------------
+
+type PanelAllapot = { mod: 'uj' } | { mod: 'szerkesztes'; sor: Vevo }
+
+type RendezesMezo = 'name' | 'city'
+
+export function VevokPage(): ReactElement {
+  const [q, setQ] = useState('')
+  const [sort, setSort] = useState<string>('name')
+
+  const { data, isPending, isError, error, refetch } = useList<Vevo>('customers', {
+    q,
+    sort,
+    limit: 500,
+  })
+  const items = data?.items ?? []
+
+  const letrehoz = useCreate<Vevo>('customers')
+  const modosit = useUpdate<Vevo>('customers')
+  const torol = useRemove('customers')
+
+  const [panel, setPanel] = useState<PanelAllapot | null>(null)
+  const [urlap, setUrlap] = useState<VevoUrlap>(URES_URLAP)
+
+  function rendezesValt(mezo: RendezesMezo): void {
+    setSort((elozo) => (elozo === mezo ? `-${mezo}` : mezo))
+  }
+
+  function rendezesIkon(mezo: RendezesMezo): ReactElement {
+    if (sort === mezo) return <CaretUp size={12} />
+    if (sort === `-${mezo}`) return <CaretDown size={12} />
+    return <CaretUpDown size={12} className="text-fg-2" />
+  }
+
+  function ujVevoIndit(): void {
+    setUrlap(URES_URLAP)
+    setPanel({ mod: 'uj' })
+  }
+
+  function szerkesztesIndit(sor: Vevo): void {
+    setUrlap(urlapVevobol(sor))
+    setPanel({ mod: 'szerkesztes', sor })
+  }
+
+  function mentes(): void {
+    if (urlap.name.trim() === '') return
+    const patch: Record<string, unknown> = { ...urlap, name: urlap.name.trim() }
+    if (panel?.mod === 'uj') {
+      letrehoz.mutate(patch, { onSuccess: () => setPanel(null) })
+    } else if (panel?.mod === 'szerkesztes') {
+      modosit.mutate({ alap: panel.sor, patch }, { onSuccess: () => setPanel(null) })
+    }
+  }
+
+  function torlesIndit(sor: Vevo): void {
+    const biztos = window.confirm(`Biztosan törlöd: „${sor.name}"? A vevő a Lomtárba kerül.`)
+    if (!biztos) return
+    torol.mutate(sor.id, { onSuccess: () => setPanel(null) })
+  }
+
+  const mentesTiltva = urlap.name.trim() === '' || letrehoz.isPending || modosit.isPending
+
+  return (
+    <div className="flex flex-col gap-[14px]">
+      <div className="flex flex-wrap items-center gap-[10px]">
+        <div className="relative">
+          <MagnifyingGlass
+            size={15}
+            className="pointer-events-none absolute top-1/2 left-[11px] -translate-y-1/2 text-fg-2"
+          />
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Keresés név, város, adószám vagy e-mail szerint…"
+            aria-label="Vevők keresése"
+            className={`${FLD} min-w-[300px] pl-[32px]`}
+          />
+        </div>
+        <div className="flex-1" />
+        <span className="text-[13px] text-fg-2">{data ? `${data.total} vevő` : ''}</span>
+        <button type="button" onClick={ujVevoIndit} className={BTN}>
+          <Plus size={16} />
+          Új vevő
+        </button>
+      </div>
+
+      <div className="overflow-x-auto rounded-[var(--radius-lg)] border border-border bg-surface">
+        <table className="w-full border-collapse">
+          <thead className="bg-panel">
+            <tr>
+              <th className={TH}>
+                <button
+                  type="button"
+                  onClick={() => rendezesValt('name')}
+                  className="inline-flex items-center gap-[5px]"
+                >
+                  Név {rendezesIkon('name')}
+                </button>
+              </th>
+              <th className={TH}>
+                <button
+                  type="button"
+                  onClick={() => rendezesValt('city')}
+                  className="inline-flex items-center gap-[5px]"
+                >
+                  Város {rendezesIkon('city')}
+                </button>
+              </th>
+              <th className={TH}>Ország</th>
+              <th className={TH}>Adószám</th>
+              <th className={TH}>Nyelv</th>
+              <th className={TH}>E-mail</th>
+            </tr>
+          </thead>
+          <tbody>
+            {isPending || isError || items.length === 0 ? (
+              <TablaAllapotSor
+                colSpan={6}
+                isLoading={isPending}
+                error={error}
+                uresSzoveg={
+                  q === ''
+                    ? 'Még nincs vevő — hozz létre egyet az Új vevő gombbal.'
+                    : 'Nincs a keresésnek megfelelő vevő.'
+                }
+                refetch={refetch}
+              />
+            ) : (
+              items.map((sor, i) => (
+                <tr
+                  key={sor.id}
+                  onClick={() => szerkesztesIndit(sor)}
+                  className={`cursor-pointer hover:bg-panel ${i % 2 === 1 ? 'bg-panel' : ''}`}
+                >
+                  <td className={`${TD} font-medium`}>{sor.name}</td>
+                  <td className={TD}>{sor.city || '—'}</td>
+                  <td className={`${TD} text-fg-2`}>{sor.country || '—'}</td>
+                  <td className={`${TD} num text-fg-2`}>{sor.taxNumber || '—'}</td>
+                  <td className={`${TD} text-fg-2`}>{nyelvCimke(sor.language)}</td>
+                  <td className={`${TD} text-fg-2`}>{sor.email || '—'}</td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      <OldalsavPanel
+        open={panel !== null}
+        onClose={() => setPanel(null)}
+        title={panel?.mod === 'szerkesztes' ? panel.sor.name : 'Új vevő'}
+        footer={
+          <div className="flex items-center gap-[10px]">
+            {panel?.mod === 'szerkesztes' && (
+              <button
+                type="button"
+                onClick={() => panel.mod === 'szerkesztes' && torlesIndit(panel.sor)}
+                disabled={torol.isPending}
+                className={BTN2}
+              >
+                <Trash size={15} />
+                Törlés
+              </button>
+            )}
+            <div className="flex-1" />
+            <button type="button" onClick={() => setPanel(null)} className={BTN2}>
+              Mégse
+            </button>
+            <button type="button" onClick={mentes} disabled={mentesTiltva} className={BTN}>
+              Mentés
+            </button>
+          </div>
+        }
+      >
+        <div className="flex flex-col gap-[14px]">
+          <Mezo label="Név">
+            <input
+              value={urlap.name}
+              onChange={(e) => setUrlap({ ...urlap, name: e.target.value })}
+              className={FLD}
+            />
+          </Mezo>
+          <Mezo label="Ország">
+            <input
+              value={urlap.country}
+              onChange={(e) => setUrlap({ ...urlap, country: e.target.value })}
+              className={FLD}
+            />
+          </Mezo>
+          <div className="flex gap-[10px]">
+            <div className="w-[130px]">
+              <Mezo label="Irányítószám">
+                <input
+                  value={urlap.postalCode}
+                  onChange={(e) => setUrlap({ ...urlap, postalCode: e.target.value })}
+                  className={`${FLD} num`}
+                />
+              </Mezo>
+            </div>
+            <Mezo label="Város">
+              <input
+                value={urlap.city}
+                onChange={(e) => setUrlap({ ...urlap, city: e.target.value })}
+                className={FLD}
+              />
+            </Mezo>
+          </div>
+          <Mezo label="Utca">
+            <input
+              value={urlap.street}
+              onChange={(e) => setUrlap({ ...urlap, street: e.target.value })}
+              className={FLD}
+            />
+          </Mezo>
+          <Mezo label="Adószám">
+            <input
+              value={urlap.taxNumber}
+              onChange={(e) => setUrlap({ ...urlap, taxNumber: e.target.value })}
+              className={`${FLD} num`}
+            />
+          </Mezo>
+          <Mezo label="E-mail">
+            <input
+              type="email"
+              value={urlap.email}
+              onChange={(e) => setUrlap({ ...urlap, email: e.target.value })}
+              className={FLD}
+            />
+          </Mezo>
+          <Mezo label="Nyelv">
+            <select
+              value={urlap.language}
+              onChange={(e) => setUrlap({ ...urlap, language: e.target.value })}
+              className={FLD}
+            >
+              {nyelvOpciok(urlap.language).map((ny) => (
+                <option key={ny} value={ny}>
+                  {nyelvCimke(ny)}
+                </option>
+              ))}
+            </select>
+          </Mezo>
+        </div>
+      </OldalsavPanel>
+    </div>
+  )
+}
