@@ -166,6 +166,44 @@ type Ctx = {
   /** Az összevont duplikátumok elhagyott azonosítói — ezek a sorok nem jönnek át. */
   droppedCustomers: Set<string>
   productIndex: ProductIndex
+  /** `"régi → új"` → hány rendelés képződött így. A riport ebből írja a bontást. */
+  statusCounts: Map<string, number>
+}
+
+/**
+ * v3 rendelés-állapot → v4 (53. döntés).
+ *
+ * A hat megmaradó név önmagára képződik — SZÁNDÉKOSAN ki van írva mind, hogy a
+ * tábla egyben a v3 teljes értékkészletének a listája is legyen. Ami nincs
+ * benne, az séma-panasz lesz, nem tipp.
+ */
+export const ORDER_STATUS_MAP: Record<string, string> = {
+  'Kiszállítva/Számlázva': 'Számlázva',
+  Folyamatban: 'Gyártásban',
+  Elkészült: 'Kész',
+  'Csomagolás alatt': 'Kész',
+  Előkészítve: 'Gyártásban',
+  'Javítás alatt': 'Gyártásban',
+  'Részben szállítva': 'Gyártásban',
+  Felvéve: 'Felvéve',
+  Szünetel: 'Szünetel',
+  Kiszállítva: 'Kiszállítva',
+}
+
+/** `null` = ismeretlen forrás-állapot: kapu-hiba, nem néma átírás. */
+function mapOrderStatus(ctx: Ctx, orderId: string, raw: unknown): string | null {
+  const source = typeof raw === 'string' ? raw.trim() : ''
+  const mapped = ORDER_STATUS_MAP[source]
+  if (mapped === undefined) {
+    ctx.reporter.schemaIssue(
+      `orders.status: ismeretlen v3 állapot ("${source}") — először a(z) ${orderId} rendelésnél. ` +
+        'Nincs néma átírás: vedd fel a képzési táblába (ORDER_STATUS_MAP), vagy javítsd a forrásban.',
+    )
+    return null
+  }
+  const key = `${source} → ${mapped}`
+  ctx.statusCounts.set(key, (ctx.statusCounts.get(key) ?? 0) + 1)
+  return mapped
 }
 
 export type Plan = {
@@ -273,8 +311,11 @@ export const PLANS: Plan[] = [
         })
         return null
       }
-      return { ...resolved, product_id: product.id }
+      const status = mapOrderStatus(ctx, String(row.id), row.status)
+      if (status === null) return null
+      return { ...resolved, product_id: product.id, status }
     },
+    note: 'a status a 53. döntés hat állapotára képződik — a bontás a Megjegyzések közt',
   },
   {
     source: 'inventory_items',
@@ -1279,6 +1320,7 @@ export function main(argv?: string[]): number {
       customerNameById,
       droppedCustomers: merged.dropped,
       productIndex,
+      statusCounts: new Map(),
     }
 
     // Egyetlen tranzakció: vagy minden bekerül, vagy semmi.
@@ -1292,6 +1334,11 @@ export function main(argv?: string[]): number {
       migrateSequences(ctx)
       migrateAttendance(ctx)
     })()
+
+    // Melyik régi állapotból hány sor lett melyik újjá (53. döntés).
+    for (const [key, count] of [...ctx.statusCounts].sort((a, b) => a[0].localeCompare(b[0], 'hu'))) {
+      reporter.note(`orders.status képzés: ${key} — ${count} sor`)
+    }
 
     for (const [table, reason] of Object.entries(SKIPPED_TABLES)) {
       reporter.skippedTable({ table, rows: tableExists(source, table) ? tableCount(source, table) : 0, reason })

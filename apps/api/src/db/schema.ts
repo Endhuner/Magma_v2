@@ -93,22 +93,27 @@ export const PUNCH_SOURCES = ['kiosk', 'kiosk-offline', 'manual', 'import'] as c
 export const LEAVE_STATUSES = ['pending', 'approved', 'rejected'] as const
 
 /**
- * Rendelés-állapotok. A v3 `orderStatusSchema.catch('Felvéve')` TÖRÖLVE: az
- * ismeretlen állapot 400-at ad, nem néma átírást (ld. spec 3.5). A DB-oldali
- * `check` a második védvonal — így a közvetlen SQL-írás sem csempészhet be
- * ismeretlen állapotot.
+ * Rendelés-állapotok (53. döntés). A v3 tíz állapotából HAT maradt — a
+ * valóságban négy fordult elő, a többi soha nem volt használatban.
+ *
+ * A 0003 migráció képzési táblája (a régi értékek egyike sem marad az adatban):
+ *   Kiszállítva/Számlázva → Számlázva      Folyamatban       → Gyártásban
+ *   Elkészült             → Kész           Csomagolás alatt  → Kész
+ *   Előkészítve           → Gyártásban     Javítás alatt     → Gyártásban
+ *   Részben szállítva     → Gyártásban
+ *   Felvéve · Szünetel · Kiszállítva — változatlanul átjön.
+ *
+ * A v3 `orderStatusSchema.catch('Felvéve')` TÖRÖLVE: az ismeretlen állapot
+ * 400-at ad, nem néma átírást (ld. spec 3.5). A DB-oldali `check` a második
+ * védvonal — így a közvetlen SQL-írás sem csempészhet be ismeretlen állapotot.
  */
 export const ORDER_STATUSES = [
   'Felvéve',
-  'Szünetel',
+  'Gyártásban',
+  'Kész',
   'Kiszállítva',
-  'Kiszállítva/Számlázva',
-  'Csomagolás alatt',
-  'Folyamatban',
-  'Előkészítve',
-  'Javítás alatt',
-  'Elkészült',
-  'Részben szállítva',
+  'Számlázva',
+  'Szünetel',
 ] as const
 
 /** Szállítójegy fajtája. */
@@ -586,7 +591,7 @@ export const orders = sqliteTable(
      */
     check(
       'orders_status_check',
-      sql`status IN ('Felvéve','Szünetel','Kiszállítva','Kiszállítva/Számlázva','Csomagolás alatt','Folyamatban','Előkészítve','Javítás alatt','Elkészült','Részben szállítva')`
+      sql`status IN ('Felvéve','Gyártásban','Kész','Kiszállítva','Számlázva','Szünetel')`
     ),
   ]
 )

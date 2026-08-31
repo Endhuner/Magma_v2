@@ -152,16 +152,13 @@
   background: color-mix(in srgb, var(--ink) 13%, var(--surface));
 }
 
+/* A hat rendelés-állapot (53. döntés) — a készletet a schema.ts ORDER_STATUSES őrzi. */
 .pp-status[data-status='Felvéve'] { --ink: #6e6a60; }
-.pp-status[data-status='Előkészítve'] { --ink: #8a6d1f; }
-.pp-status[data-status='Folyamatban'] { --ink: #c15f3c; }
-.pp-status[data-status='Csomagolás alatt'] { --ink: #a9762f; }
-.pp-status[data-status='Elkészült'] { --ink: #4f6f52; }
-.pp-status[data-status='Részben szállítva'] { --ink: #3f6b60; }
+.pp-status[data-status='Gyártásban'] { --ink: #c15f3c; }
+.pp-status[data-status='Kész'] { --ink: #4f6f52; }
 .pp-status[data-status='Kiszállítva'] { --ink: #4a5c72; }
-.pp-status[data-status='Kiszállítva/Számlázva'] { --ink: #3a4a5e; }
+.pp-status[data-status='Számlázva'] { --ink: #3a4a5e; }
 .pp-status[data-status='Szünetel'] { --ink: #7a7060; }
-.pp-status[data-status='Javítás alatt'] { --ink: #a63d2f; }
 
 .dark .pp-status {
   color: color-mix(in srgb, var(--ink) 62%, #ffffff);

@@ -190,6 +190,7 @@ describe('bootstrap() — integráció (valódi mappa, valódi SQLite)', () => {
       '0000_vaz',
       '0001_torzsadat_termeles_sablonok',
       '0002_sablon_verziok',
+      '0003_rendeles_allapotok',
     ])
     expect(result.degraded).toEqual([])
 
@@ -347,6 +348,7 @@ describe('bootstrap() — integráció (valódi mappa, valódi SQLite)', () => {
       '0000_vaz',
       '0001_torzsadat_termeles_sablonok',
       '0002_sablon_verziok',
+      '0003_rendeles_allapotok',
       '0001_teszt_oszlop',
     ])
 
