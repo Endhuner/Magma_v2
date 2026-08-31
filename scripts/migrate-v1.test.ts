@@ -167,12 +167,13 @@ function syntheticSource(extraSql = ''): string {
   return file
 }
 
-function futtat(sourceFile: string): { code: number; report: string } {
+function futtat(sourceFile: string): { code: number; report: string; target: string } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pp-etl-cel-'))
   temps.push(dir)
   const reportFile = path.join(dir, 'migration-report.md')
-  const code = main(['--forras', sourceFile, '--cel', path.join(dir, 'v4.sqlite'), '--riport', reportFile])
-  return { code, report: fs.readFileSync(reportFile, 'utf8') }
+  const target = path.join(dir, 'v4.sqlite')
+  const code = main(['--forras', sourceFile, '--cel', target, '--riport', reportFile])
+  return { code, report: fs.readFileSync(reportFile, 'utf8'), target }
 }
 
 describe('a terveken kívüli forrás-tábla', () => {
@@ -197,6 +198,76 @@ describe('a terveken kívüli forrás-tábla', () => {
   it('a tudatosan kihagyott tábla NEM buktat', () => {
     const source = syntheticSource(`CREATE TABLE employees (id TEXT PRIMARY KEY);`)
     expect(futtat(source).report).toContain('**MEHET**')
+  })
+})
+
+describe('customers.language — kis-nagybetűtől független feloldás (ETL)', () => {
+  it('a valós adaton talált EN/HU/Magyar alakok kanonikus kóddá képződnek, a riport a bontást is közli', () => {
+    const source = syntheticSource(`
+      ALTER TABLE customers ADD COLUMN language TEXT;
+      INSERT INTO customers (id, name, language, created_at, updated_at) VALUES
+        ('c1','Cust EN 1','EN','t','t'),
+        ('c2','Cust EN 2','EN','t','t'),
+        ('c3','Cust HU 1','HU','t','t'),
+        ('c4','Cust HU 2','HU','t','t'),
+        ('c5','Cust Magyar','Magyar','t','t');
+    `)
+    const { code, report, target } = futtat(source)
+    expect(code).toBe(0)
+    expect(report).toContain('**MEHET**')
+    expect(report).toContain('customers.language képzés: EN → en — 2 sor')
+    expect(report).toContain('customers.language képzés: HU → hu — 2 sor')
+    expect(report).toContain('customers.language képzés: Magyar → hu — 1 sor')
+
+    const db = new Database(target, { readonly: true })
+    try {
+      const rows = db.prepare('SELECT id, language FROM customers ORDER BY id').all() as {
+        id: string
+        language: string
+      }[]
+      expect(rows).toEqual([
+        { id: 'c1', language: 'en' },
+        { id: 'c2', language: 'en' },
+        { id: 'c3', language: 'hu' },
+        { id: 'c4', language: 'hu' },
+        { id: 'c5', language: 'hu' },
+      ])
+    } finally {
+      db.close()
+    }
+  })
+
+  it('az üres nyelv üres marad — ez a "nincs beállítva" állapot, nem hiba', () => {
+    const source = syntheticSource(`
+      ALTER TABLE customers ADD COLUMN language TEXT;
+      INSERT INTO customers (id, name, language, created_at, updated_at) VALUES ('c1','Cust','','t','t');
+    `)
+    const { code, report, target } = futtat(source)
+    expect(code).toBe(0)
+    expect(report).toContain('customers.language képzés: (üres) → (üres) — 1 sor')
+    expect(report).not.toContain('Séma-hiba')
+
+    const db = new Database(target, { readonly: true })
+    try {
+      expect((db.prepare('SELECT language FROM customers WHERE id = ?').get('c1') as { language: string }).language).toBe(
+        '',
+      )
+    } finally {
+      db.close()
+    }
+  })
+
+  it('ismeretlen nyelv-kód → séma-panasz névvel, a kapu ELUTASÍTJA, nincs néma hu-ra esés', () => {
+    const source = syntheticSource(`
+      ALTER TABLE customers ADD COLUMN language TEXT;
+      INSERT INTO customers (id, name, language, created_at, updated_at) VALUES ('c1','Cust','Francia','t','t');
+    `)
+    const { code, report } = futtat(source)
+    expect(code).toBe(1)
+    expect(report).toContain('**ELUTASÍTVA**')
+    expect(report).toContain('customers.language')
+    expect(report).toContain('"Francia"')
+    expect(report).toContain('c1')
   })
 })
 

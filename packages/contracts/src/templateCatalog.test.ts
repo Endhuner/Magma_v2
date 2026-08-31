@@ -4,6 +4,7 @@ import {
   deriveSupportsItems,
   extractPlaceholders,
   fillTemplate,
+  normalizeLanguage,
   validateTemplateBody,
 } from './templateCatalog.ts'
 
@@ -120,8 +121,48 @@ describe('deriveSupportsItems', () => {
   })
 })
 
+describe('normalizeLanguage — a valós migrált adat (EN/HU/Magyar, sosem kisbetűs)', () => {
+  it('nagybetűs kanonikus kódot kisbetűsít', () => {
+    expect(normalizeLanguage('EN')).toBe('en')
+    expect(normalizeLanguage('HU')).toBe('hu')
+    expect(normalizeLanguage('DE')).toBe('de')
+  })
+
+  it('a magyar-nyelvű aliasokat kanonikus kódra képezi', () => {
+    expect(normalizeLanguage('Magyar')).toBe('hu')
+    expect(normalizeLanguage('angol')).toBe('en')
+    expect(normalizeLanguage('Német')).toBe('de')
+    expect(normalizeLanguage('nemet')).toBe('de')
+  })
+
+  it('trimmel', () => {
+    expect(normalizeLanguage('  en  ')).toBe('en')
+  })
+
+  it('üres bemenet üres marad — ez a "nincs nyelv beállítva" állapot, nem hiba', () => {
+    expect(normalizeLanguage('')).toBe('')
+    expect(normalizeLanguage('   ')).toBe('')
+  })
+
+  it('ismeretlen kódot változatlanul (kisbetűsen, trimmelve) enged át — a fillTemplate hu-fallbackja fogja meg', () => {
+    expect(normalizeLanguage('Francia')).toBe('francia')
+  })
+})
+
 describe('fillTemplate', () => {
   const translations = { cim: { hu: 'Szállítólevél', en: 'Delivery Note' } }
+
+  it('a valós adaton talált hiba javítva: nagybetűs "EN" is angol szöveget ad, nem hu-fallbacket', () => {
+    expect(fillTemplate('{{t.cim}}', translations, 'EN', { fields: {} })).toBe('Delivery Note')
+  })
+
+  it('a "Magyar" alias is a hu szótárbejegyzést adja', () => {
+    expect(fillTemplate('{{t.cim}}', translations, 'Magyar', { fields: {} })).toBe('Szállítólevél')
+  })
+
+  it('a "HU" nagybetűs is a hu szótárbejegyzést adja', () => {
+    expect(fillTemplate('{{t.cim}}', translations, 'HU', { fields: {} })).toBe('Szállítólevél')
+  })
 
   it('mező, ciklus, index és szótár együtt', () => {
     const body = '<h1>{{t.cim}}</h1>{{#items}}<li>{{index}}: {{productName}} ({{quantity}})</li>{{/items}}<b>{{totalWeight}}</b>'

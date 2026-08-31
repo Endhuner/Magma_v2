@@ -25,7 +25,12 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 
-import { deriveSupportsItems, validateTemplateBody, type TemplateKind } from '@produktivpro/contracts'
+import {
+  deriveSupportsItems,
+  normalizeLanguage,
+  validateTemplateBody,
+  type TemplateKind,
+} from '@produktivpro/contracts'
 import Database from 'better-sqlite3'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator'
@@ -168,6 +173,8 @@ type Ctx = {
   productIndex: ProductIndex
   /** `"régi → új"` → hány rendelés képződött így. A riport ebből írja a bontást. */
   statusCounts: Map<string, number>
+  /** `"régi → új"` → hány vevő nyelve képződött így (ld. `mapCustomerLanguage`). */
+  languageCounts: Map<string, number>
 }
 
 /**
@@ -203,6 +210,33 @@ function mapOrderStatus(ctx: Ctx, orderId: string, raw: unknown): string | null 
   }
   const key = `${source} → ${mapped}`
   ctx.statusCounts.set(key, (ctx.statusCounts.get(key) ?? 0) + 1)
+  return mapped
+}
+
+/** A vevő-nyelv kanonikus, ismert (a szótárban létező) alakjai — az üres is: az "nincs beállítva". */
+const KNOWN_LANGUAGES = new Set(['', 'hu', 'en', 'de'])
+
+/**
+ * v3 `customers.language` → v4 (kis-nagybetűtől független feloldás).
+ *
+ * A valós migrált adaton a mező SOSEM kisbetűs (`EN`/`HU`/`Magyar`) — a
+ * `normalizeLanguage` (ugyanaz a segéd, amit a `templateCatalog.ts`
+ * `fillTemplate`-je is hív) ezt oldja fel. Ami a normalizálás UTÁN sem
+ * `hu`/`en`/`de`/üres, az séma-panasz: nincs néma hu-ra esés, akárcsak a
+ * rendelés-állapotnál.
+ */
+function mapCustomerLanguage(ctx: Ctx, customerId: string, raw: unknown): string | null {
+  const source = typeof raw === 'string' ? raw : ''
+  const mapped = normalizeLanguage(source)
+  if (!KNOWN_LANGUAGES.has(mapped)) {
+    ctx.reporter.schemaIssue(
+      `customers.language: ismeretlen nyelv-kód ("${source}") — először a(z) ${customerId} vevőnél. ` +
+        'Nincs néma hu-ra esés: javítsd a forrásban, vagy vedd fel a normalizeLanguage aliasai közé.',
+    )
+    return null
+  }
+  const key = `${source === '' ? '(üres)' : source} → ${mapped === '' ? '(üres)' : mapped}`
+  ctx.languageCounts.set(key, (ctx.languageCounts.get(key) ?? 0) + 1)
   return mapped
 }
 
@@ -249,7 +283,14 @@ export const PLANS: Plan[] = [
     },
     // Az azonos nevű, minden ÜZLETI mezőjében egyező vevőket összevonjuk:
     // az elhagyott azonosító sorát nem írjuk be (ld. resolveDuplicateCustomers).
-    transform: (row, ctx) => (ctx.droppedCustomers.has(String(row.id)) ? null : {}),
+    transform: (row, ctx) => {
+      if (ctx.droppedCustomers.has(String(row.id))) return null
+      if (!('language' in row)) return {}
+      const language = mapCustomerLanguage(ctx, String(row.id), row.language)
+      if (language === null) return null
+      return { language }
+    },
+    note: 'a language a normalizeLanguage-en megy át (kis-nagybetűtől független feloldás) — a bontás a Megjegyzések közt',
   },
   {
     source: 'machines',
@@ -1321,6 +1362,7 @@ export function main(argv?: string[]): number {
       droppedCustomers: merged.dropped,
       productIndex,
       statusCounts: new Map(),
+      languageCounts: new Map(),
     }
 
     // Egyetlen tranzakció: vagy minden bekerül, vagy semmi.
@@ -1338,6 +1380,10 @@ export function main(argv?: string[]): number {
     // Melyik régi állapotból hány sor lett melyik újjá (53. döntés).
     for (const [key, count] of [...ctx.statusCounts].sort((a, b) => a[0].localeCompare(b[0], 'hu'))) {
       reporter.note(`orders.status képzés: ${key} — ${count} sor`)
+    }
+    // Melyik régi nyelv-alakból hány vevő lett melyik kanonikus kóddá.
+    for (const [key, count] of [...ctx.languageCounts].sort((a, b) => a[0].localeCompare(b[0], 'hu'))) {
+      reporter.note(`customers.language képzés: ${key} — ${count} sor`)
     }
 
     for (const [table, reason] of Object.entries(SKIPPED_TABLES)) {

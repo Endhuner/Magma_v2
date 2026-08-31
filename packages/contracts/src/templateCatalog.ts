@@ -246,6 +246,36 @@ export interface TemplateRenderData {
   items?: Array<Record<string, string | number>>
 }
 
+/** Magyar-nyelvű alias → kanonikus (kisbetűs) nyelvkód. */
+const LANGUAGE_ALIASES: Record<string, string> = {
+  magyar: 'hu',
+  angol: 'en',
+  német: 'de',
+  nemet: 'de',
+}
+
+/**
+ * Nyelvkód normalizálása kis-nagybetűtől függetlenül: trim, kisbetűsítés,
+ * majd a magyar-nyelvű aliasok (`Magyar`/`Angol`/`Német`/`Nemet`) kanonikus
+ * kódra képezése. A valós migrált adaton a `customers.language` SOSEM
+ * kisbetűs (`EN`/`HU`/`Magyar`) — enélkül a `fillTemplate` alábbi kulcs-
+ * keresése mindig hu-ra esett vissza, a nyelvtől függetlenül.
+ *
+ * Üres bemenet üres marad — ez a "nincs nyelv beállítva" állapot, nem hiba;
+ * a `fillTemplate` erre is a hu-fallbackot alkalmazza, akárcsak eddig.
+ * Ismeretlen (nem alias, nem kanonikus) érték változatlanul, csak
+ * normalizálva jön vissza — a szótár-keresés úgyis hu-ra esik, ha a kulcs
+ * nem létezik (az ETL-oldali szigorúbb ellenőrzés a scripts/migrate-v1.ts-ben
+ * van, ez itt egy tiszta, oldalhatás nélküli segédfüggvény).
+ *
+ * Egyetlen forrás: az ETL (scripts/migrate-v1.ts) és a Vevők-panel UI-ja is
+ * ezt hívja — nincs második másolat az alias-listából.
+ */
+export function normalizeLanguage(raw: string): string {
+  const normalized = raw.trim().toLowerCase()
+  return normalized === '' ? '' : (LANGUAGE_ALIASES[normalized] ?? normalized)
+}
+
 /**
  * MINDEN behelyettesített érték ezen megy át. Üres/hiányzó érték kötőjel —
  * a v3 renderelők `|| '-'` konvenciója.
@@ -285,9 +315,10 @@ export function fillTemplate(
   language: string,
   data: TemplateRenderData,
 ): string {
+  const lang = normalizeLanguage(language)
   let html = body.replace(/\{\{\s*t\.([^{}]+)\}\}/g, (_whole, rawKey: string) => {
     const entry = translations[rawKey.trim()]
-    return escapeTemplateValue(entry?.[language] ?? entry?.hu)
+    return escapeTemplateValue(entry?.[lang] ?? entry?.hu)
   })
   html = html.replace(LOOP_RE, (_whole, section: string) =>
     (data.items ?? [])

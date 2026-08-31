@@ -21,14 +21,14 @@
  * felületről. Külön döntés kérdése egy későbbi körben (a jelentésben jelezve).
  *
  * ÍTÉLET — `language` (46. döntés vezérli a sablon-fordítást): a szótár
- * kulcsai kisbetűsek (`hu`/`en`/`de`, `templateCatalog.ts` `fillTemplate`:
- * `entry?.[language] ?? entry?.hu`). A valós adaton a mező `EN`/`HU`
- * (nagybetűs) ÉS egy sorban `Magyar` — egyik sem egyezik szótárkulccsal, tehát
- * MA MINDEN vevőre a `hu` fallback fut, a `language` értékétől függetlenül.
- * Ez VALÓDI, a felmérésben talált hiba, nem ennek a feladatnak a hatóköre —
- * a választó a HELYES kisbetűs halmazt kínálja fel mentésre (`nyelvOpciok`),
- * a rekord eltérő alakú értékét pedig extra opcióként megtartja, hogy egy
- * érintetlen mentés ne írja felül némán.
+ * kulcsai kisbetűsek (`hu`/`en`/`de`). A valós adaton a mező `EN`/`HU`
+ * (nagybetűs) ÉS egy sorban `Magyar` — a `templateCatalog.ts` `fillTemplate`-
+ * je (és az ETL, `scripts/migrate-v1.ts`) mostantól a közös `normalizeLanguage`
+ * segéddel (kis-nagybetűtől függetlenül, alias-feloldással) old fel, ez a
+ * panel viszont a rekord NYERS értékét jeleníti/szerkeszti — a választó a
+ * HELYES kisbetűs halmazt kínálja fel mentésre (`nyelvOpciok`), a rekord
+ * eltérő alakú értékét pedig extra opcióként megtartja, hogy egy érintetlen
+ * mentés ne írja felül némán.
  */
 import { useState, type ReactElement, type ReactNode } from 'react'
 import {
