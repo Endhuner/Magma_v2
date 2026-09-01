@@ -26,6 +26,7 @@ import {
   oszlopokIr,
   oszlopokOlvas,
   oszlopokRendezve,
+  rendelesTermek,
   szarmaztatott,
   termekCimke,
   valasztottEv,
@@ -489,5 +490,38 @@ describe('szarmaztatott — a kalkulált rendelés-mezők (9. terv, 2. pont)', (
     expect(
       szarmaztatott(1000, { piecesPerBox: 100, boxesPerPallet: 3 }).palletsCount,
     ).toBe(4)
+  })
+})
+
+describe('rendelesTermek — meglévő rendelésnél a RÖGZÍTETT db/doboz számol', () => {
+  // A MÉRT hiba (4.3.1): a termék db/doboza 350→700-ra nőtt, a rendelésen a
+  // rögzített érték 350 maradt — az űrlap mégis a MAI 700-ból számolt, ezért a
+  // tárolt 143 dobozt (= felkerekít(50050 ÷ 350)) KÉZI értéknek nézte, és a
+  // 100 000 db-ra átírt rendelésen is 143 doboz maradt állva. A címke közben a
+  // rögzített 350-ből nyomtatott — két külön igazság ugyanarról a papírról.
+  const termek = { piecesPerBox: 700, boxesPerPallet: 72, weightPerPiece: 17 }
+
+  it('a rögzített érték NYER a termék mai értékével szemben — ahogy a címkén is', () => {
+    expect(szarmaztatott(50050, rendelesTermek(termek, 350)).boxesCount).toBe(143)
+    expect(szarmaztatott(100000, rendelesTermek(termek, 350)).boxesCount).toBe(286)
+  })
+
+  it('rögzített érték híján a termék MAI adata a tartalék (a 0005 által üresen hagyott 10 sor)', () => {
+    expect(szarmaztatott(50050, rendelesTermek(termek, null)).boxesCount).toBe(72)
+  })
+
+  it('a többi termékadat (doboz/raklap, darabsúly) érintetlenül átjön', () => {
+    const hatalyos = rendelesTermek(termek, 350)
+    expect(hatalyos?.boxesPerPallet).toBe(72)
+    expect(hatalyos?.weightPerPiece).toBe(17)
+  })
+
+  it('termék nélkül is számolható a doboz, ha a rendelésen ott a rögzített érték', () => {
+    expect(szarmaztatott(700, rendelesTermek(undefined, 350)).boxesCount).toBe(2)
+  })
+
+  it('a 0 vagy negatív rögzített érték nem osztó — a termékre esik vissza', () => {
+    expect(szarmaztatott(1400, rendelesTermek(termek, 0)).boxesCount).toBe(2)
+    expect(szarmaztatott(1400, rendelesTermek(termek, -5)).boxesCount).toBe(2)
   })
 })

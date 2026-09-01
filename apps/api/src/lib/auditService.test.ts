@@ -121,4 +121,9 @@ describe('diffChanges', () => {
     const [change] = diffChanges('customer', { city: 'Győr' }, { city: null })
     expect(change).toEqual({ field: 'city', label: 'Város', before: 'Győr', after: '—' })
   })
+
+  it('a rendelés rögzített db/doboza magyar címkét kap, nem a nyers mezőnevet (4.3.1)', () => {
+    const [change] = diffChanges('order', { piecesPerBox: 350 }, { piecesPerBox: 700 })
+    expect(change?.label).toBe('Db / doboz')
+  })
 })

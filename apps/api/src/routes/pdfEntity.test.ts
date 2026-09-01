@@ -459,6 +459,97 @@ describe('POST /generate-pdf — fajtánként más jog-lista (F1 + kettéosztás
 })
 
 /**
+ * A PECSÉTELT BIZONYLAT ZÁRT (4.3.1, P2). A 4. kör a vevő-adatot fagyasztotta,
+ * de az átnézés HÁROM mért rést talált: a kérés `language` mezője felülírta a
+ * rögzített nyelvet, az `overrides` átírta a mezőket, és a sablon szerkesztése
+ * megváltoztatta az újranyomtatást. Negyedikként: az üres-a-kiállításkor mező
+ * a vevőtörzs KÉSŐBBI kitöltését mutatta vissza. Mind a négy itt van mérve.
+ */
+describe('pecsételt bizonylat — a kérés nem írhatja át', () => {
+  let app: Awaited<ReturnType<typeof buildTestApp>>
+  beforeEach(async () => { app = await buildTestApp() })
+
+  function nyomtat(payload: Record<string, unknown>) {
+    return app.inject({ method: 'POST', url: '/api/v1/generate-pdf', payload })
+  }
+
+  it('a rögzített nyelvű bizonylaton a `language` felülírás 400 — a papír nem vált nyelvet', async () => {
+    const { noteId } = seedPrintable()
+    getSqlite()
+      .prepare(`UPDATE document_templates SET body = ?, translations = ? WHERE kind = 'delivery'`)
+      .run(
+        '<p>{{t.title}} {{customerName}}</p>',
+        JSON.stringify({ title: { hu: 'SZÁLLÍTÓLEVÉL', en: 'DELIVERY NOTE', de: 'LIEFERSCHEIN' } }),
+      )
+    const elso = await nyomtat({ kind: 'delivery', entityId: noteId })
+    expect(elso.statusCode).toBe(200)
+    expect(captured.html).toContain('DELIVERY NOTE') // a vevő nyelve: en
+
+    captured.html = ''
+    const nemet = await nyomtat({ kind: 'delivery', entityId: noteId, language: 'de' })
+    expect(nemet.statusCode).toBe(400)
+    expect(captured.html).not.toContain('LIEFERSCHEIN') // nem is renderelt
+
+    // Az AZONOS nyelv viszont nem hiba — nem változtatna semmin.
+    const ugyanaz = await nyomtat({ kind: 'delivery', entityId: noteId, language: 'en' })
+    expect(ugyanaz.statusCode).toBe(200)
+    expect(captured.html).toContain('DELIVERY NOTE')
+  })
+
+  it('pecsételt bizonylaton az `overrides` 400 — a mezők nem írhatók át utólag', async () => {
+    const { noteId } = seedPrintable()
+    expect((await nyomtat({ kind: 'delivery', entityId: noteId })).statusCode).toBe(200)
+
+    captured.html = ''
+    const res = await nyomtat({
+      kind: 'delivery', entityId: noteId, overrides: { customerName: 'Csaló Kft.' },
+    })
+    expect(res.statusCode).toBe(400)
+    expect(captured.html).not.toContain('Csaló Kft.')
+  })
+
+  it('a sablon KÉSŐBBI szerkesztése nem változtatja meg az újranyomtatást', async () => {
+    const { noteId } = seedPrintable()
+    expect((await nyomtat({ kind: 'delivery', entityId: noteId })).statusCode).toBe(200)
+    expect(captured.html).toContain('Minta GmbH')
+
+    getSqlite()
+      .prepare(`UPDATE document_templates SET body = '<p>ÁTÍRT TÖRZS {{customerName}}</p>' WHERE kind = 'delivery'`)
+      .run()
+
+    const ujra = await nyomtat({ kind: 'delivery', entityId: noteId })
+    expect(ujra.statusCode).toBe(200)
+    expect(captured.html).not.toContain('ÁTÍRT TÖRZS') // a kiállításkori sablon
+    expect(captured.html).toContain('Minta GmbH')
+  })
+
+  it('az ÜRES-a-kiállításkor mező üres marad — a vevőtörzs későbbi kitöltése nem szivárog vissza', async () => {
+    const { noteId } = seedPrintable()
+    const s = getSqlite()
+    s.prepare(`UPDATE document_templates SET body = '<p>{{customerName}} [{{customerCountry}}]</p>' WHERE kind = 'delivery'`).run()
+    s.prepare(`UPDATE customers SET country = ''`).run() // a kiállításkor nincs ország
+
+    expect((await nyomtat({ kind: 'delivery', entityId: noteId })).statusCode).toBe(200)
+
+    s.prepare(`UPDATE customers SET country = 'Németország'`).run() // utólagos kitöltés
+    const ujra = await nyomtat({ kind: 'delivery', entityId: noteId })
+    expect(ujra.statusCode).toBe(200)
+    expect(captured.html).not.toContain('Németország')
+  })
+
+  it('ÖRÖKÖLT (pillanatkép-jelölő nélküli) jegynél a vevőtörzs marad a tartalék', async () => {
+    const { noteId } = seedPrintable()
+    const s = getSqlite()
+    // Egy v3-ból migrált jegy alakja: pecsételt, de pillanatkép és jelölő nélkül.
+    s.prepare(`UPDATE delivery_notes SET sequence_number = 'SZL0022' WHERE id = ?`).run(noteId)
+
+    const res = await nyomtat({ kind: 'delivery', entityId: noteId })
+    expect(res.statusCode).toBe(200)
+    expect(captured.html).toContain('Minta GmbH') // a törzsből — nincs pillanatkép
+  })
+})
+
+/**
  * A VÉGIGJÁTSZOTT eset: kiállítunk egy szállítólevelet, utána a vevő nevet,
  * adószámot és nyelvet vált, majd ugyanazt a bizonylatot újranyomtatjuk.
  * A papírnak a RÉGI adatot kell hoznia — a sorszám ugyanaz.

@@ -167,21 +167,27 @@ export function migrateLegacyPdfKey(stored: unknown): unknown {
 }
 
 /**
- * KÓDOLT FELSŐ KORLÁT — amit a szerveren kézzel írt szerep-őr az ÁLLÍTHATÓ
- * szerepeknek soha nem enged, akárhogy áll a mátrix.
+ * KÓDOLT KORLÁT — ahol a szerveren kézzel írt szerep-őr (`requireRole`) is áll,
+ * és a mátrix ezért nem nyithat meg mindent, akárhogy állítják.
+ *
+ * A `max` a legmagasabb szint, amelyen a mátrix-kapcsoló még AD valamit; a
+ * fölötte lévő szint az állítható szerepeknek semmit nem nyit. A `max: 'write'`
+ * sor (attendance, leave) NEM szint-zár, hanem FELÜLET-korlát: a write is
+ * valódi jogot ad (bélyegzés, kérelem-beadás), de az erőforrás admin-felülete
+ * — a `reason`-ben nevesítve — a mátrix bármely állásában zárva marad.
  *
  * Ez a tábla váltja fel a korábbi (hamis) doksi-mondatot. Két dolgot ad:
  *
- *   1. a Jogosultságok képernyő LETILTOTTAN mutatja a korlát fölötti szinteket
- *      az indoklással — így nem marad néma kapcsoló, ami látszólag nem csinál
- *      semmit (8. visszajelzési pont),
- *   2. az `apps/api/src/lib/permissions.test.ts` `CODED_CAPS` blokkja MINDEN
+ *   1. a Jogosultságok képernyő LETILTOTTAN mutatja a korlát fölötti szinteket,
+ *      és minden cap-soron kiírja az indoklást — így nem marad néma kapcsoló,
+ *      ami látszólag nem csinál semmit (8. visszajelzési pont),
+ *   2. az `apps/api/src/lib/permissions.test.ts` `KAPU_PROBA` blokkja MINDEN
  *      sorát megméri a valódi végpontokon, és teljességet is állít — új sor
  *      teszt nélkül nem kerülhet be, tehát a szabály nem tud némán elrohadni.
  *
  * Ami NINCS a táblában, ott a mátrix az EGYETLEN kapu (`orders`, `customers`,
- * `products`, `pdf-label`, `pdf-document`, `attendance`, `leave`) — ott a
- * kapcsoló valódi jogot ad, és ezt a menü is követi.
+ * `products`, `pdf-label`, `pdf-document`) — ott a kapcsoló valódi jogot ad,
+ * és ezt a menü is követi.
  */
 export const CODED_CAPS: Partial<
   Record<PermissionResource, { max: PermissionLevel; reason: string }>
@@ -199,6 +205,19 @@ export const CODED_CAPS: Partial<
   settings: {
     max: 'read',
     reason: 'A beállítások írása mindig adminjog (PUT /settings/:key).',
+  },
+  // 4.3.1 (P4): korábban ez a két sor HIÁNYZOTT, és a fenti záró mondat
+  // hamisan állította, hogy náluk a mátrix az egyetlen kapu — miközben az
+  // operátor `attendance: write` mellett is 403-at kapott a Napi listára.
+  attendance: {
+    max: 'write',
+    reason:
+      'Az írás a bélyegzésre és a SAJÁT havi ívre szól (a lekérés dolgozónként önmagára szűkül). A Napi lista, a sávok szerkesztése/törlése és az export mindig adminjog (routes/attendance.ts, attendanceExport.ts) — mások munkaideje HR-adat.',
+  },
+  leave: {
+    max: 'write',
+    reason:
+      'Az írás a kérelem beadására és a lista olvasására szól. A döntés (jóváhagyás/elutasítás, PATCH /leave/:id) mindig adminjog (routes/leave.ts).',
   },
 }
 

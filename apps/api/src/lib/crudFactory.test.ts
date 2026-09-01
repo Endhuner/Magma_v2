@@ -148,3 +148,32 @@ describe('crudFactory — kötelező verzióellenőrzés HTTP-szinten', () => {
     }
   })
 })
+
+/**
+ * 4.3.1 (P3): a `?customerId=` egy olyan resource-on, amelynek NINCS
+ * customerId-oszlopa, korábban NÉMÁN a TELJES halmazt adta vissza (mért:
+ * `/customers?customerId=x` → 200, mind a 13 sor). Egy ismeretlen szűrő nem
+ * tágíthat némán — 400 VALIDATION a helyes válasz.
+ */
+describe('crudFactory — a customerId-szűrő nem tágíthat némán', () => {
+  let app: Awaited<ReturnType<typeof buildTestApp>>
+
+  beforeEach(async () => { app = await buildTestApp() })
+
+  it('customerId-oszlop nélküli resource-on a `?customerId=` 400, nem a teljes lista', async () => {
+    await seedCustomer(app, { name: 'Egyik Kft.' })
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/v1/customers?customerId=nincs-ilyen-oszlop',
+    })
+    expect(res.statusCode).toBe(400)
+    expect(res.json().error.code).toBe('VALIDATION')
+  })
+
+  it('customerId-oszlopos resource-on (products) a szűrő továbbra is él', async () => {
+    const { id } = await seedCustomer(app, { name: 'Egyik Kft.' })
+    const res = await app.inject({ method: 'GET', url: `/api/v1/products?customerId=${id}` })
+    expect(res.statusCode).toBe(200)
+    expect(res.json().total).toBe(0)
+  })
+})

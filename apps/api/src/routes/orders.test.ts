@@ -160,6 +160,29 @@ describe('POST/PATCH /orders — a db/doboz befagyasztása', () => {
     expect((res.json() as Rendeles).piecesPerBox).toBe(250)
   })
 
+  it('a rögzített érték KÉZZEL átírható — az űrlap „Db/doboz (rendelésen rögzített)" mezője', async () => {
+    // 4.3.1 (P1): az űrlap mostantól küld piecesPerBox-ot — a szerver
+    // update-útjának ezt tényleg el kell fogadnia (mérés, nem feltételezés).
+    const sor = await ujRendeles({})
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/orders/${sor.id}`,
+      headers: { 'x-if-unmodified-since': sor.updatedAt },
+      payload: { piecesPerBox: 350 },
+    })
+    expect(res.statusCode).toBe(200)
+    expect((res.json() as Rendeles).piecesPerBox).toBe(350)
+    // …és kiüríthető: a 0005 által üresen hagyott sorok viselkedése kérhető vissza.
+    const ures = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/orders/${sor.id}`,
+      headers: { 'x-if-unmodified-since': (res.json() as Rendeles).updatedAt },
+      payload: { piecesPerBox: null },
+    })
+    expect(ures.statusCode).toBe(200)
+    expect((ures.json() as Rendeles).piecesPerBox).toBeNull()
+  })
+
   it('termék-váltás NÉLKÜLI szerkesztés nem nyúl hozzá', async () => {
     const sor = await ujRendeles({})
     getSqlite().prepare(`update products set pieces_per_box = 120 where id = 'termek-vevo-1'`).run()

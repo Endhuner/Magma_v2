@@ -15,6 +15,7 @@ import { getSqlite } from '../db/connection.js'
 import { ForbiddenError, NotFoundError, withBusyRetry } from './errors.js'
 import { allocateSequence, type DocumentSequenceKind } from './sequenceService.js'
 import { recordAudit, diffChanges, type AuditActor } from './auditService.js'
+import { recordTemplateVersion } from './templateVersionService.js'
 import { broadcast } from './sseBroadcaster.js'
 
 /** A jegyre fagyasztott vevő-oszlopok — a SELECT és az UPDATE közös listája. */
@@ -84,11 +85,59 @@ function freezeCustomerSnapshot(sqlite: ReturnType<typeof getSqlite>, noteId: st
     .run(...toltendo.map((col) => ertekek[col]), noteId)
 }
 
+/**
+ * A KIÁLLÍTÁSKORI sablon-állapot elrakása és a kiosztott verziószám.
+ *
+ * A verziótörténet minden tartalmi mentés ELŐTT a régi állapotot teszi el —
+ * a sablon MAI tartalma tehát nincs benne, csak a leváltott állapotok. A pecsét
+ * ezért maga teszi el a mai állapotot (recordTemplateVersion), és arra köti a
+ * jegyet. Ha a legfrissebb verziósor MÁR pontosan ez az állapot (egy korábbi
+ * pecsét tette el, és azóta nem nyúltak a sablonhoz), újrahasznosítjuk —
+ * jegyenként nem duplikálunk azonos tartalmú sorokat.
+ *
+ * `null` = nincs mit kötni (a sablon időközben eltűnt) — a jegy kötetlen
+ * marad, a betöltő a mai feloldásra esik vissza.
+ */
+function frozenTemplateVersion(
+  sqlite: ReturnType<typeof getSqlite>,
+  templateId: string,
+  savedBy: string,
+): number | null {
+  const current = sqlite
+    .prepare(
+      `SELECT id, name, body, styles, layout, translations, supports_items AS supportsItems
+         FROM document_templates WHERE id = ?`,
+    )
+    .get(templateId) as Record<string, unknown> | undefined
+  if (current === undefined) return null
+  const latest = sqlite
+    .prepare(
+      `SELECT version, name, body, styles, layout, translations, supports_items AS supportsItems
+         FROM document_template_versions WHERE template_id = ? ORDER BY version DESC LIMIT 1`,
+    )
+    .get(templateId) as Record<string, unknown> | undefined
+  const azonos =
+    latest !== undefined &&
+    (['name', 'body', 'styles', 'layout', 'translations'] as const).every(
+      (mezo) => String(latest[mezo] ?? '') === String(current[mezo] ?? ''),
+    ) &&
+    Boolean(latest.supportsItems) === Boolean(current.supportsItems)
+  if (azonos) return Number(latest?.version)
+  return recordTemplateVersion(current, savedBy)
+}
+
 export function ensureSequenceStamped(
   noteId: string,
   seqKind: DocumentSequenceKind,
   actor: AuditActor,
   mayAllocate: boolean,
+  /**
+   * A kiállításkor FELOLDOTT sablon azonosítója (`resolveTemplate` eredménye)
+   * — a pecsét erre és az aktuális állapotának eltett verziójára köti a
+   * jegyet. `null` = nincs kötés (a jegy a mai feloldásra esik vissza).
+   * KÖTELEZŐ paraméter, mint a `mayAllocate`: minden hívó mondja ki.
+   */
+  templateId: string | null,
 ): string {
   const sqlite = getSqlite()
   let stampedNow = false
@@ -110,9 +159,28 @@ export function ensureSequenceStamped(
     // A vevő-pillanatkép a pecséttel EGY tranzakcióban: a bizonylat SOHA nem
     // létezhet szám nélkül, és szám sem létezhet befagyasztott vevő nélkül.
     freezeCustomerSnapshot(sqlite, noteId)
+    // A SABLON is a kiállításkor kötődik (4.3.1, P2): a jegy a sablon AKKORI,
+    // verziótörténetbe eltett állapotára mutat — egy későbbi sablon-szerkesztés
+    // nem írhatja át a kiadott bizonylat újranyomtatását.
+    const templateVersion =
+      templateId === null ? null : frozenTemplateVersion(sqlite, templateId, `pecsét: ${allocated}`)
     sqlite
-      .prepare('UPDATE delivery_notes SET sequence_number = ?, updated_at = ? WHERE id = ?')
-      .run(allocated, new Date().toISOString(), noteId)
+      .prepare(
+        `UPDATE delivery_notes
+            SET sequence_number = ?, customer_snapshot_at = ?, template_id = ?,
+                template_version = ?, updated_at = ?
+          WHERE id = ?`,
+      )
+      .run(
+        allocated,
+        // A pillanatkép-jelölő: innentől a jegy vevő-mezői — az üresek is — a
+        // kiállításkori igazságot mondják, a betöltő nem esik a törzsre.
+        new Date().toISOString(),
+        templateVersion === null ? '' : templateId,
+        templateVersion,
+        new Date().toISOString(),
+        noteId,
+      )
     recordAudit(
       {
         entityType: 'deliveryNote',

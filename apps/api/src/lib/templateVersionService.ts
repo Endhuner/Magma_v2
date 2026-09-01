@@ -25,8 +25,12 @@ export function isContentChange(before: Row, patch: Row): boolean {
   )
 }
 
-/** A RÉGI állapot eltevése. A hívó felel érte, hogy tranzakción belül fusson. */
-export function recordTemplateVersion(before: Row, savedBy: string): void {
+/**
+ * A RÉGI állapot eltevése. A hívó felel érte, hogy tranzakción belül fusson.
+ * A kiosztott verziószámot adja vissza — a bizonylat-pecsét (sequenceStamp)
+ * erre köti a jegyet.
+ */
+export function recordTemplateVersion(before: Row, savedBy: string): number {
   const sqlite = getSqlite()
   const { next } = sqlite
     .prepare(
@@ -51,4 +55,5 @@ export function recordTemplateVersion(before: Row, savedBy: string): void {
       before.supportsItems ? 1 : 0,
       savedBy,
     )
+  return next
 }

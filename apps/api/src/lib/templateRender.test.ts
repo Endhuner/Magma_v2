@@ -287,6 +287,25 @@ describe('loadTemplateJob — a papír a jegy pillanatképéből olvas', () => {
     expect(job.data.fields.customerTaxNumber).toBe('DE999') // a törzsből, mert a jegyen nincs
   })
 
+  it('PILLANATKÉP-JELÖLŐS jegyen az üres mező IS a jegyé — nem esik a törzsre (4.3.1, P2)', () => {
+    const id = seedForest()
+    // Az új rezsim alatt pecsételt jegy: a jelölő áll, az ország a kiállításkor
+    // ÜRES volt. A '' itt nem „nincs pillanatkép", hanem maga a pillanatkép.
+    getSqlite()
+      .prepare(
+        `UPDATE delivery_notes SET customer = 'Minta GmbH', customer_language = 'en',
+                customer_snapshot_at = '2026-08-29T10:00:00.000Z' WHERE id = ?`,
+      )
+      .run(id.note)
+    vevoValtozik(id.customer) // a törzsben azóta country = 'AT', taxNumber = 'DE999'
+
+    const job = loadTemplateJob('delivery', id.note)
+    expect(job.data.fields.customerCountry).toBe('') // NEM 'AT'
+    expect(job.data.fields.customerTaxNumber).toBe('') // NEM 'DE999'
+    expect(job.data.fields.customerName).toBe('Minta GmbH')
+    expect(job.language).toBe('en')
+  })
+
   it('a CMR címzett-tartaléka is a jegy pillanatképéből jön', () => {
     const id = seedForest()
     const s = getSqlite()

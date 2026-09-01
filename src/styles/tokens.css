@@ -139,6 +139,12 @@
 .pp-status {
   --ink: var(--fg-2);
 
+  /* A jelvény SZÖVEGE külön tintát kaphat: a sor-tinta és a csík a felhasználó
+   * által jóváhagyott árnyalat marad, de ahol az a 13%-os háttéren nem éri el
+   * a 4.5:1-et (Gyártásban: 3.60:1 volt), ott a szöveg SÖTÉTEBB rokon-árnyalat.
+   * Alapból ugyanaz, mint a tinta. */
+  --badge-ink: var(--ink);
+
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -148,7 +154,7 @@
   font-weight: 500;
   line-height: 1.5;
   white-space: nowrap;
-  color: var(--ink);
+  color: var(--badge-ink);
   background: color-mix(in srgb, var(--ink) 13%, var(--surface));
 }
 
@@ -158,10 +164,13 @@
  * távoli pontjáról jönnek (semleges · agyag · zöld · kék · szilva · okker).
  * Halvány keverésben a világosság-különbség összeugrik, a HUE nem — ezért a
  * korábbi „két szürke + két kékesszürke" készlet nem volt megkülönböztethető.
- * Mindegyik tinta elég sötét ahhoz, hogy a jelvény saját tintás szövege a
- * 13%-os hátterén is AA maradjon (mért: 4.55–5.9 : 1). */
+ * A jelvény SZÖVEGÉNEK kontrasztját a tokens.test.ts MÉRI mind a hat állapotra
+ * (4.5:1 alatt a teszt bukik — ez a sor nem tud többé hazudni; mért:
+ * 4.56–5.92 : 1). A Gyártásban tintája (#c15f3c) magában csak 3.60:1 volt,
+ * ezért ott a szöveg egy sötétebb agyag (--badge-ink) — a sor-tinta és a
+ * bal éli csík változatlan. */
 .pp-status[data-status='Felvéve'] { --ink: #6e6a60; }
-.pp-status[data-status='Gyártásban'] { --ink: #c15f3c; }
+.pp-status[data-status='Gyártásban'] { --ink: #c15f3c; --badge-ink: #9d4526; }
 .pp-status[data-status='Kész'] { --ink: #37703f; }
 .pp-status[data-status='Kiszállítva'] { --ink: #2b6490; }
 .pp-status[data-status='Számlázva'] { --ink: #7a3f8a; }

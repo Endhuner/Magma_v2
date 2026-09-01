@@ -8,18 +8,12 @@
  * oldalsáv-panel a teljes űrlappal, a megszokott `useList`/`useCreate`/
  * `useUpdate`/`useRemove` hármassal.
  *
- * ÍTÉLET — vevő szerinti szűrő (a feladat kifejezetten kéri: 102 termékből
- * 50 egyetlen vevőé, e nélkül a lista használhatatlan): a `crudFactory`-nak
- * NINCS generikus `customerId`-szűrője (csak `statusField`/`dateField`, ld.
- * `crudFactory.ts`), és ennek a feladatnak a hatóköre KIZÁRÓLAG ez a fájl +
- * a `main.tsx` route-bekötés — a factory vagy a `products.ts` route bővítése
- * nem tartozik ide. A becsületes választás ezért a KLIENS-oldali szűrés: a
- * `?limit=500` egy oldalon lehozza mind a 102 sort (a `crudFactory` MAX_LIMIT-
- * je is 500), a vevő-választó ezen az already-fetched listán szűr tovább
- * (`vevoSzerintSzurve`). ELLENSZOLGÁLTATÁS/KORLÁT: ez NEM lapozásbiztos — ha
- * a terméklista egyszer 500 fölé nő, a szűrő csak az első lapon keres, a
- * lapozás pedig hazug lenne a szűrővel együtt. A számláló ezért a szűrt
- * SOR-számot mutatja, nem a szerver `total`-ját (ami a szűrőt nem ismeri).
+ * ÍTÉLET — a vevő szerinti szűrő is a SZERVEREN fut (4.3.1, P3). A
+ * `crudFactory` generikus `?customerId=` szűrője a products-on is él — a
+ * korábbi kliens-oldali szűrés (és a hozzá tartozó `vevoSzerintSzurve`) ezzel
+ * okafogyott. Így a `total` a SZŰRT halmazra vonatkozik, a számláló pedig csak
+ * akkor mutat `betöltött / total` párost, ha az 500-as oldal tényleg levágott
+ * valamit — a `RendelesekPage` mintája.
  *
  * ÍTÉLET — üres szám ≠ nulla: a `pieces_per_box`/`boxes_per_pallet`/
  * `weight_per_piece` (és a többi nullázható szám-oszlop) a valós adatban
@@ -86,15 +80,6 @@ type TermekSor = WithIntegrity<Termek>
 interface VevoOpcio {
   id: string
   name: string
-}
-
-/** A vevő szerinti szűrés — kliens-oldali (ld. fejléc-ítélet). Exportálva a
- * tesztelhetőség kedvéért: üres szűrő = minden sor, egyébként `customerId`. */
-export function vevoSzerintSzurve<T extends { customerId: string }>(
-  items: T[],
-  vevoId: string,
-): T[] {
-  return vevoId === '' ? items : items.filter((sor) => sor.customerId === vevoId)
 }
 
 // ---------------------------------------------------------------------------
@@ -194,11 +179,14 @@ export function TermekekPage(): ReactElement {
   const { data, isPending, isError, error, refetch } = useList<TermekSor>('products', {
     q,
     sort,
+    // A vevő-szűrés a SZERVEREN fut (`?customerId=`, crudFactory) — így a
+    // `total` a szűrt halmazé, és mérhető, ha az 500-as oldal levágott.
+    customerId: vevoSzuro,
     limit: 500,
   })
   const vevok = useList<VevoOpcio>('customers', { sort: 'name', limit: 500 })
   const vevoLista = vevok.data?.items ?? []
-  const items = vevoSzerintSzurve(data?.items ?? [], vevoSzuro)
+  const items = data?.items ?? []
 
   const letrehoz = useCreate<Termek>('products')
   const modosit = useUpdate<TermekSor>('products')
@@ -309,8 +297,10 @@ export function TermekekPage(): ReactElement {
           ))}
         </select>
         <div className="flex-1" />
+        {/* A `total` már a SZŰRT halmazé — a „betöltött / total" pár csak
+            akkor jelenik meg, ha az 500-as oldal tényleg levágott sorokat. */}
         <span className="text-[13px] text-fg-2">
-          {data ? `${items.length}${vevoSzuro === '' ? '' : ` / ${data.total}`} termék` : ''}
+          {data ? `${items.length}${items.length < data.total ? ` / ${data.total}` : ''} termék` : ''}
         </span>
         {irhat && (
           <button type="button" onClick={ujTermekIndit} className={BTN}>
@@ -356,9 +346,12 @@ export function TermekekPage(): ReactElement {
                 isLoading={isPending}
                 error={error}
                 uresSzoveg={
-                  q === '' && vevoSzuro === ''
-                    ? 'Még nincs termék — hozz létre egyet az Új termék gombbal.'
-                    : 'Nincs a szűrésnek megfelelő termék.'
+                  q !== '' || vevoSzuro !== ''
+                    ? 'Nincs a szűrésnek megfelelő termék.'
+                    : // A gombra csak írás-joggal hivatkozunk — a csak-olvasó nem is látja.
+                      irhat
+                      ? 'Még nincs termék — hozz létre egyet az Új termék gombbal.'
+                      : 'Még nincs termék.'
                 }
                 refetch={refetch}
               />

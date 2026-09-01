@@ -18,7 +18,7 @@ describe('ensureSequenceStamped — a szám az entitásé (50. döntés)', () =>
 
   it('első hívás: foglal ÉS pecsétel, egy tranzakcióban', () => {
     const noteId = seedNote()
-    const seq = ensureSequenceStamped(noteId, 'delivery', systemActor(), true)
+    const seq = ensureSequenceStamped(noteId, 'delivery', systemActor(), true, null)
     expect(seq).toMatch(/^SZL\d{4,}$/)
     const row = getSqlite()
       .prepare('SELECT sequence_number AS s FROM delivery_notes WHERE id = ?')
@@ -28,11 +28,11 @@ describe('ensureSequenceStamped — a szám az entitásé (50. döntés)', () =>
 
   it('második hívás: NEM foglal újat — a számláló sem mozdul', () => {
     const noteId = seedNote()
-    const first = ensureSequenceStamped(noteId, 'delivery', systemActor(), true)
+    const first = ensureSequenceStamped(noteId, 'delivery', systemActor(), true, null)
     const counterBefore = getSqlite()
       .prepare(`SELECT next FROM document_sequences WHERE kind = 'delivery'`)
       .get() as { next: number }
-    const second = ensureSequenceStamped(noteId, 'delivery', systemActor(), true)
+    const second = ensureSequenceStamped(noteId, 'delivery', systemActor(), true, null)
     expect(second).toBe(first)
     const counterAfter = getSqlite()
       .prepare(`SELECT next FROM document_sequences WHERE kind = 'delivery'`)
@@ -41,12 +41,12 @@ describe('ensureSequenceStamped — a szám az entitásé (50. döntés)', () =>
   })
 
   it('nem létező jegy → 404-es tipizált hiba', () => {
-    expect(() => ensureSequenceStamped('nincs', 'delivery', systemActor(), true)).toThrow(/nem található/i)
+    expect(() => ensureSequenceStamped('nincs', 'delivery', systemActor(), true, null)).toThrow(/nem található/i)
   })
 
   it('a pecsételésről audit-sor születik', () => {
     const noteId = seedNote()
-    ensureSequenceStamped(noteId, 'delivery', systemActor(), true)
+    ensureSequenceStamped(noteId, 'delivery', systemActor(), true, null)
     const n = getSqlite()
       .prepare(`SELECT COUNT(*) AS n FROM audit_log WHERE entity_type = 'deliveryNote' AND entity_id = ?`)
       .get(noteId) as { n: number }
@@ -63,7 +63,7 @@ describe('mayAllocate — foglalhat-e egyáltalán a hívó', () => {
 
   it('pecsételetlen jegy + false → dobás, és a számláló SEM mozdul', () => {
     const noteId = seedNote()
-    expect(() => ensureSequenceStamped(noteId, 'delivery', systemActor(), false)).toThrow(/írási jog/i)
+    expect(() => ensureSequenceStamped(noteId, 'delivery', systemActor(), false, null)).toThrow(/írási jog/i)
     const counter = getSqlite()
       .prepare(`SELECT next FROM document_sequences WHERE kind = 'delivery'`)
       .get() as { next: number } | undefined
@@ -76,8 +76,8 @@ describe('mayAllocate — foglalhat-e egyáltalán a hívó', () => {
 
   it('MÁR pecsételt jegy + false → visszaadja a meglévő számot (újranyomtatás)', () => {
     const noteId = seedNote()
-    const seq = ensureSequenceStamped(noteId, 'delivery', systemActor(), true)
-    expect(ensureSequenceStamped(noteId, 'delivery', systemActor(), false)).toBe(seq)
+    const seq = ensureSequenceStamped(noteId, 'delivery', systemActor(), true, null)
+    expect(ensureSequenceStamped(noteId, 'delivery', systemActor(), false, null)).toBe(seq)
   })
 })
 
@@ -121,7 +121,7 @@ describe('vevő-pillanatkép — a kiállításkori adat a jegyre fagy', () => {
 
   it('az első pecsét befagyasztja a vevő nevét, címét, adószámát, országát és nyelvét', () => {
     const { noteId } = seedNoteWithCustomer()
-    ensureSequenceStamped(noteId, 'delivery', systemActor(), true)
+    ensureSequenceStamped(noteId, 'delivery', systemActor(), true, null)
     expect(snapshotOf(noteId)).toEqual({
       customer: 'Minta GmbH',
       address: 'Musterstr. 1, 70173 Stuttgart',
@@ -134,11 +134,11 @@ describe('vevő-pillanatkép — a kiállításkori adat a jegyre fagy', () => {
 
   it('újranyomtatás NEM frissíti a pillanatképet a vevő MAI adatára', () => {
     const { noteId, customerId } = seedNoteWithCustomer()
-    ensureSequenceStamped(noteId, 'delivery', systemActor(), true)
+    ensureSequenceStamped(noteId, 'delivery', systemActor(), true, null)
     getSqlite()
       .prepare(`UPDATE customers SET name = 'Muster Holding AG', tax_number = 'DE999', language = 'de' WHERE id = ?`)
       .run(customerId)
-    ensureSequenceStamped(noteId, 'delivery', systemActor(), true)
+    ensureSequenceStamped(noteId, 'delivery', systemActor(), true, null)
     const snapshot = snapshotOf(noteId)
     expect(snapshot.customer).toBe('Minta GmbH')
     expect(snapshot.taxNumber).toBe('DE123')
@@ -148,7 +148,7 @@ describe('vevő-pillanatkép — a kiállításkori adat a jegyre fagy', () => {
   it('a jegyen MÁR meglévő címzett-nevet a pecsét nem írja felül', () => {
     const { noteId } = seedNoteWithCustomer()
     getSqlite().prepare(`UPDATE delivery_notes SET customer = 'Egyedi címzett' WHERE id = ?`).run(noteId)
-    ensureSequenceStamped(noteId, 'delivery', systemActor(), true)
+    ensureSequenceStamped(noteId, 'delivery', systemActor(), true, null)
     const snapshot = snapshotOf(noteId)
     expect(snapshot.customer).toBe('Egyedi címzett')
     expect(snapshot.taxNumber).toBe('DE123') // az üres mezők viszont feltöltődnek
@@ -156,7 +156,87 @@ describe('vevő-pillanatkép — a kiállításkori adat a jegyre fagy', () => {
 
   it('rendelés nélküli jegynél nincs mit befagyasztani — a pecsét ettől még megvan', () => {
     const noteId = seedNote() // order_ids = '[]'
-    expect(ensureSequenceStamped(noteId, 'delivery', systemActor(), true)).toMatch(/^SZL\d{4,}$/)
+    expect(ensureSequenceStamped(noteId, 'delivery', systemActor(), true, null)).toMatch(/^SZL\d{4,}$/)
     expect(snapshotOf(noteId).customer).toBe('')
+  })
+
+  it('a pecsét PILLANATKÉP-JELÖLŐT ír — az üres mező is „le van fényképezve" (4.3.1, P2)', () => {
+    const { noteId, customerId } = seedNoteWithCustomer()
+    getSqlite().prepare(`UPDATE customers SET country = '' WHERE id = ?`).run(customerId)
+    ensureSequenceStamped(noteId, 'delivery', systemActor(), true, null)
+    const row = getSqlite()
+      .prepare(`SELECT customer_snapshot_at AS at, customer_country AS country FROM delivery_notes WHERE id = ?`)
+      .get(noteId) as { at: string; country: string }
+    expect(row.at).not.toBe('') // a jelölő áll
+    expect(row.country).toBe('') // az üres a kiállításkori igazság, nem hiány
+  })
+})
+
+/**
+ * A SABLON is a kiállítás pillanatában kötődik a bizonylathoz (4.3.1, P2):
+ * a pecsét elteszi a sablon AKKORI állapotát a verziótörténetbe, és a jegyre
+ * írja a (sablon, verzió) párost — az újranyomtatás onnan olvas.
+ */
+describe('sablon-kötés a pecséttel', () => {
+  beforeEach(async () => { await buildTestApp() })
+
+  function seedTemplate(body = '<p>{{sequenceNumber}}</p>'): string {
+    const id = randomUUID()
+    getSqlite()
+      .prepare(`INSERT INTO document_templates (id, kind, name, body) VALUES (?, 'delivery', 'Alap', ?)`)
+      .run(id, body)
+    return id
+  }
+
+  function bekotve(noteId: string): { templateId: string; version: number | null } {
+    return getSqlite()
+      .prepare(`SELECT template_id AS templateId, template_version AS version FROM delivery_notes WHERE id = ?`)
+      .get(noteId) as { templateId: string; version: number | null }
+  }
+
+  it('az első pecsét elteszi a sablon állapotát és ráírja a jegyre', () => {
+    const noteId = seedNote()
+    const templateId = seedTemplate()
+    ensureSequenceStamped(noteId, 'delivery', systemActor(), true, templateId)
+
+    const kotes = bekotve(noteId)
+    expect(kotes.templateId).toBe(templateId)
+    expect(kotes.version).toBe(1)
+    const verzio = getSqlite()
+      .prepare(`SELECT body FROM document_template_versions WHERE template_id = ? AND version = 1`)
+      .get(templateId) as { body: string } | undefined
+    expect(verzio?.body).toBe('<p>{{sequenceNumber}}</p>')
+  })
+
+  it('változatlan sablonnál a második jegy UGYANARRA a verzióra köt — nincs sor-duplikálás', () => {
+    const templateId = seedTemplate()
+    const egyik = seedNote()
+    const masik = seedNote()
+    ensureSequenceStamped(egyik, 'delivery', systemActor(), true, templateId)
+    ensureSequenceStamped(masik, 'delivery', systemActor(), true, templateId)
+
+    expect(bekotve(masik).version).toBe(bekotve(egyik).version)
+    const { n } = getSqlite()
+      .prepare(`SELECT COUNT(*) AS n FROM document_template_versions WHERE template_id = ?`)
+      .get(templateId) as { n: number }
+    expect(n).toBe(1)
+  })
+
+  it('újranyomtatás nem köt újra — a jegy a kiállításkori verzión marad', () => {
+    const noteId = seedNote()
+    const templateId = seedTemplate()
+    ensureSequenceStamped(noteId, 'delivery', systemActor(), true, templateId)
+    getSqlite().prepare(`UPDATE document_templates SET body = '<p>ÚJ</p>' WHERE id = ?`).run(templateId)
+    ensureSequenceStamped(noteId, 'delivery', systemActor(), true, templateId)
+
+    expect(bekotve(noteId).version).toBe(1)
+  })
+
+  it('templateId nélkül (örökölt hívó) nincs kötés — a pecsét attól még megvan', () => {
+    const noteId = seedNote()
+    ensureSequenceStamped(noteId, 'delivery', systemActor(), true, null)
+    const kotes = bekotve(noteId)
+    expect(kotes.templateId).toBe('')
+    expect(kotes.version).toBeNull()
   })
 })

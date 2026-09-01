@@ -1,30 +1,11 @@
 /**
- * A vevő-szűrő és az üres≠nulla szám-konverzió pure helperei
- * (`TermekekPage.tsx` fejléc-ítélete) — a hálózat nélkül tesztelhető rész.
+ * Az üres≠nulla szám-konverzió pure helperei — a hálózat nélkül tesztelhető
+ * rész. A vevő-szűrő komponens-mérése a `termekekVevoSzuro.test.tsx`-ben van:
+ * a szűrés 4.3.1 óta SZERVER-oldali (`?customerId=`), kliens-oldali
+ * segédfüggvény (`vevoSzerintSzurve`) nincs többé.
  */
 import { describe, expect, it } from 'vitest'
 import { szamMezobe, szamMezobol } from '@/lib/szamMezo'
-import { vevoSzerintSzurve } from './TermekekPage'
-
-describe('vevoSzerintSzurve', () => {
-  const sorok = [
-    { id: '1', customerId: 'a' },
-    { id: '2', customerId: 'b' },
-    { id: '3', customerId: 'a' },
-  ]
-
-  it('üres szűrőre minden sort visszaad', () => {
-    expect(vevoSzerintSzurve(sorok, '')).toEqual(sorok)
-  })
-
-  it('vevő-azonosítóra csak a hozzá tartozó sorokat adja', () => {
-    expect(vevoSzerintSzurve(sorok, 'a')).toEqual([sorok[0], sorok[2]])
-  })
-
-  it('nem létező azonosítóra üres listát ad', () => {
-    expect(vevoSzerintSzurve(sorok, 'nincs-ilyen')).toEqual([])
-  })
-})
 
 describe('szamMezobe / szamMezobol — üres ≠ nulla', () => {
   it('null/undefined → üres mező, NEM "0"', () => {

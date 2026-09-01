@@ -653,6 +653,23 @@ export const deliveryNotes = sqliteTable(
     customerCountry: text('customer_country').notNull().default(''),
     customerTaxNumber: text('customer_tax_number').notNull().default(''),
     customerLanguage: text('customer_language').notNull().default(''),
+    /**
+     * PILLANATKÉP-JELÖLŐ (0007): a pecsét pillanatának ISO-időbélyege. Ha áll,
+     * a betöltő a fenti mezőket tekinti igazságnak — az ÜRESET is. Enélkül a
+     * '' kétértelmű volt („nincs pillanatkép" ↔ „a kiállításkor üres volt"),
+     * és a kiállításkor üres mező a törzs KÉSŐBBI kitöltését mutatta vissza.
+     * Üres = v3-ból / a jelölő előttről örökölt jegy → törzs-tartalék.
+     */
+    customerSnapshotAt: text('customer_snapshot_at').notNull().default(''),
+    /**
+     * A KIÁLLÍTÁSKOR feloldott sablon és annak eltett állapota (0007): a
+     * pecsét a sablon akkori tartalmát a document_template_versions-be teszi,
+     * és ide írja a (sablon, verzió) párost. Az újranyomtatás ezt tölti be —
+     * a sablon későbbi szerkesztése nem írhatja át a kiadott bizonylatot.
+     * Üres/NULL = kötés előtti jegy → a mai feloldás (resolveTemplate).
+     */
+    templateId: text('template_id').notNull().default(''),
+    templateVersion: integer('template_version'),
     /** JSON: string[] — rendelés-azonosítók. */
     orderIds: text('order_ids').notNull().default('[]'),
     fileName: text('file_name').notNull().default(''),

@@ -110,6 +110,7 @@ const FIELD_LABELS: Partial<Record<AuditEntityType, Record<string, string>>> = {
     surfaceTreatment: 'Felületkezelés',
     boxesCount: 'Dobozok száma',
     palletsCount: 'Raklapok száma',
+    piecesPerBox: 'Db / doboz',
     grossWeightKg: 'Bruttó súly (kg)',
     requiredMaterialKg: 'Anyagigény (kg)',
     plannedProductionHours: 'Tervezett óra',

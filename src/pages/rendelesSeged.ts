@@ -564,6 +564,26 @@ function pozitiv(ertek: number | null | undefined): number | null {
 }
 
 /**
+ * A kalkuláció TERMÉK-forrása egy rendelésnél: a rendelésen RÖGZÍTETT db/doboz
+ * nyer, a termék MAI értéke csak tartalék — PONTOSAN úgy, ahogy a címke olvassa
+ * (`frozenPiecesPerBox`, `apps/api/src/lib/templateRender.ts`). Enélkül az
+ * űrlap a termék mai értékéből számolt, a címke a rögzítettből: a 350→700-ra
+ * emelt termék mellett a tárolt 143 doboz kézi értéknek látszott, és a
+ * 100 000 db-ra átírt rendelésen is 143 doboz maradt állva (4.3.1, P1).
+ *
+ * A 0/negatív rögzített érték nem osztó — ugyanúgy a termékre esik vissza,
+ * ahogy a szerver-oldali olvasó is teszi.
+ */
+export function rendelesTermek(
+  termek: SzarmaztatoTermek | null | undefined,
+  rogzitettDbDoboz: number | null | undefined,
+): SzarmaztatoTermek | undefined {
+  const rogzitett = pozitiv(rogzitettDbDoboz)
+  if (rogzitett === null) return termek ?? undefined
+  return { ...termek, piecesPerBox: rogzitett }
+}
+
+/**
  * A megrendelt darabszámból és a termékből számolt mezők.
  *
  * `null` = NEM SZÁMOLHATÓ (hiányzik a termékadat) — nem nulla. A hívó ilyenkor

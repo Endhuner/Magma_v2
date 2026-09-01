@@ -383,7 +383,15 @@ export function registerCrudRoutes<TInsert extends ZodTypeAny, TUpdate extends Z
       }
     }
 
-    if (query.customerId !== undefined && columns.customerId) {
+    if (query.customerId !== undefined) {
+      // Ismeretlen szűrő nem tágíthat NÉMÁN (4.3.1, P3): oszlop híján a szűrő
+      // korábban egyszerűen kimaradt, és a hívó a TELJES halmazt kapta vissza
+      // úgy, hogy azt hitte, szűrt lista. Inkább 400, mint hamis eredmény.
+      if (!columns.customerId) {
+        throw new ValidationError(`A(z) '${resource}' lista nem szűrhető vevő szerint.`, {
+          fields: { customerId: 'Ezen az erőforráson nincs vevő-mező.' },
+        })
+      }
       conditions.push(eq(columns.customerId, query.customerId))
     }
 

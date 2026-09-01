@@ -151,6 +151,24 @@ export async function pdfRoutes(app: FastifyInstance): Promise<void> {
       assertReadsAllowed(body.kind, levels, req)
       const job = loadTemplateJob(body.kind, body.entityId)
       jobWarnings = job.warnings
+      // 4.3.1 (P2): a PECSÉTELT bizonylat zárt. Az újranyomtatásnak a kiadott
+      // papírral kell egyeznie — az `overrides` itt 400, nem néma elnyelés:
+      // aki felülírást kér, annak tudnia kell, hogy NEM történt meg.
+      if (job.stamped && body.overrides !== undefined) {
+        throw new ValidationError(
+          'A bizonylat már sorszámot kapott — a mezői nem írhatók felül, az újranyomtatás a kiadott papírt adja vissza.',
+          { fields: { overrides: 'Pecsételt bizonylaton tilos.' } },
+        )
+      }
+      // Ugyanez a nyelvre: ha a nyelv a kiállításkor rögzült, egy ELTÉRŐ kérés
+      // 400 — az azonos nyelv nem hiba, mert nem változtatna semmin. Rögzített
+      // nyelv nélküli (örökölt vagy még pecsételetlen) jegynél minden marad.
+      if (job.languageLocked && body.language !== undefined && body.language !== job.language) {
+        throw new ValidationError(
+          'A bizonylat nyelve a kiállításkor rögzült — újranyomtatásnál nem váltható.',
+          { fields: { language: `A rögzített nyelv: ${job.language}` } },
+        )
+      }
       if (body.overrides !== undefined) {
         // Csak katalógus-mező írható felül — minden más 400.
         const cat = TEMPLATE_CATALOG[body.kind]
@@ -178,12 +196,17 @@ export async function pdfRoutes(app: FastifyInstance): Promise<void> {
           // becsületes gazdája — nem a `pdf`, ami csak nyomtatás-képesség.
           // Újranyomtatáskor ez a `false` sem akadály: az nem foglal.
           levelAllows(levels.orders, 'write'),
+          // A pecsét a MOST feloldott sablonra és annak eltett állapotára
+          // köti a jegyet (4.3.1, P2) — az újranyomtatás azt tölti be.
+          job.template.id,
         )
         // Az override sosem nyerhet a pecsét ellen: a pecsét ír utoljára.
         job.data.fields.sequenceNumber = sequenceNumber
         job.data.fields.referenceNumber = sequenceNumber
       }
-      html = renderTemplateHtml(job, body.language ?? job.language)
+      // Rögzített nyelvű bizonylaton mindig a rögzített nyelv renderel — az
+      // eltérő kérés fent már 400-zal elbukott, az azonos itt no-op.
+      html = renderTemplateHtml(job, job.languageLocked ? job.language : (body.language ?? job.language))
       pdfName = safePdfFilename(sequenceNumber ?? `${body.kind}-${body.entityId}`)
     }
 

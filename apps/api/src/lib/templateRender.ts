@@ -131,8 +131,22 @@ export function resolveTemplate(
 
 export interface TemplatePrintJob {
   template: ResolvedTemplate
-  /** A vevő nyelve (46. döntés) — a hívó felülbírálhatja. */
+  /**
+   * A dokumentum nyelve (46. döntés). Ha `languageLocked` áll, EZ a rögzített
+   * nyelv, és a hívó nem bírálhatja felül; egyébként felülbírálható.
+   */
   language: string
+  /**
+   * A jegy már sorszámot kapott — bizonylat. Pecsételt dokumentumon a kérés
+   * `overrides` mezője tilos (4.3.1, P2): az újranyomtatásnak a kiadott
+   * papírral kell egyeznie. Címke-fajtáknál mindig false (nincs pecsét).
+   */
+  stamped: boolean
+  /**
+   * A nyelv a kiállításkor rögzült (van befagyasztott nyelv vagy
+   * pillanatkép-jelölő) — a kérés `language` mezője nem térhet el tőle.
+   */
+  languageLocked: boolean
   /** Dokumentum-fajták adata. Címkéknél a `labels` a mérvadó. */
   data: TemplateRenderData
   /** Címke-fajták: címkénként egy adat-készlet (dobozonként / raklaponként). */
@@ -236,6 +250,38 @@ export function loadTemplateJob(kind: TemplateKind, entityId: string): TemplateP
   }
 }
 
+/**
+ * A jegyre a pecsételéskor kötött sablon-ÁLLAPOT a verziótörténetből
+ * (`document_template_versions`), vagy `null`, ha a jegy kötetlen (örökölt)
+ * vagy a hivatkozott verziósor hiányzik — ilyenkor a hívó a mai feloldásra
+ * (`resolveTemplate`) esik vissza, pontosan a kötés előtti viselkedésre.
+ */
+function stampedTemplate(
+  kind: TemplateKind,
+  templateId: string,
+  version: unknown,
+): ResolvedTemplate | null {
+  const v = Number(version)
+  if (templateId === '' || !Number.isFinite(v)) return null
+  const row = getSqlite()
+    .prepare(
+      `SELECT name, body, styles, layout, translations, supports_items AS supportsItems
+         FROM document_template_versions WHERE template_id = ? AND version = ?`,
+    )
+    .get(templateId, v) as Row | undefined
+  if (row === undefined) return null
+  return {
+    id: templateId,
+    kind,
+    name: str(row.name),
+    body: str(row.body),
+    styles: str(row.styles),
+    layout: parseJsonObject(row.layout),
+    translations: parseJsonObject(row.translations) as Record<string, Record<string, string>>,
+    supportsItems: Boolean(row.supportsItems),
+  }
+}
+
 function loadNoteJob(kind: 'delivery' | 'cmr', noteId: string): TemplatePrintJob {
   const s = getSqlite()
   const note = s
@@ -244,7 +290,8 @@ function loadNoteJob(kind: 'delivery' | 'cmr', noteId: string): TemplatePrintJob
               shipped_quantities AS shippedQuantities, recipient,
               customer AS frozenName, customer_address AS frozenAddress, customer_city AS frozenCity,
               customer_country AS frozenCountry, customer_tax_number AS frozenTaxNumber,
-              customer_language AS frozenLanguage
+              customer_language AS frozenLanguage, customer_snapshot_at AS snapshotAt,
+              template_id AS templateId, template_version AS templateVersion
          FROM delivery_notes WHERE id = ?`,
     )
     .get(noteId) as Row | undefined
@@ -309,7 +356,14 @@ function loadNoteJob(kind: 'delivery' | 'cmr', noteId: string): TemplatePrintJob
   // érték nyer; a vevőtörzs mai sora CSAK tartalék — a v3-ból migrált jegyeken a
   // pillanatkép nagyrészt (a néven kívül) üres. Enélkül egy tavalyi szállítólevél
   // újranyomtatva a mai cégnevet és adószámot hozta, ugyanazzal a sorszámmal.
-  const fagyasztott = (frozen: unknown, master: unknown): string => str(frozen) || str(master)
+  //
+  // A PILLANATKÉP-JELÖLŐ (0007) dönti el, mit jelent az üres mező: ha a jelölő
+  // áll, az üres a KIÁLLÍTÁSKORI igazság (a vevőnek akkor nem volt pl. országa),
+  // és a törzs későbbi kitöltése NEM szivároghat vissza a papírra. Jelölő nélkül
+  // (örökölt jegy) az üres továbbra is „nincs pillanatkép" → törzs-tartalék.
+  const pillanatkep = str(note.snapshotAt) !== ''
+  const fagyasztott = (frozen: unknown, master: unknown): string =>
+    pillanatkep ? str(frozen) : str(frozen) || str(master)
   const fields: Record<string, string | number> = {
     senderName: company.name,
     senderAddress: company.address,
@@ -357,10 +411,16 @@ function loadNoteJob(kind: 'delivery' | 'cmr', noteId: string): TemplatePrintJob
   }
 
   return {
-    template: resolveTemplate(kind, { customerId: str(orders[0]?.customerId) || null, productId: null }),
+    // A pecsételéskor kötött sablon-állapot nyer (4.3.1, P2); kötetlen (örökölt)
+    // jegynél a mai feloldás — pontosan a korábbi viselkedés.
+    template:
+      stampedTemplate(kind, str(note.templateId), note.templateVersion) ??
+      resolveTemplate(kind, { customerId: str(orders[0]?.customerId) || null, productId: null }),
     // A dokumentum NYELVE is kiállításkor dőlt el (46. döntés): a vevő nyelvét
     // németre állítani nem teheti németté a tavaly magyarul kiadott papírt.
     language: fagyasztott(note.frozenLanguage, customer?.language) || 'hu',
+    stamped: str(note.sequenceNumber) !== '',
+    languageLocked: pillanatkep || str(note.frozenLanguage) !== '',
     data: { fields, items },
     labels: null,
     sequenceEntityId: str(note.id),
@@ -421,6 +481,8 @@ function loadLabelJob(kind: 'box-label' | 'pallet-label', orderId: string): Temp
     }
     return {
       template, language,
+      // Címke: nincs pecsét, nincs rögzített nyelv — a hívó szabadon vált.
+      stamped: false, languageLocked: false,
       data: { fields },
       labels: Array.from({ length: boxes }, () => ({ fields })),
       sequenceEntityId: null,
@@ -479,7 +541,10 @@ function loadLabelJob(kind: 'box-label' | 'pallet-label', orderId: string): Temp
       },
     })
   }
-  return { template, language, data: { fields: {} }, labels, sequenceEntityId: null, warnings }
+  return {
+    template, language, stamped: false, languageLocked: false,
+    data: { fields: {} }, labels, sequenceEntityId: null, warnings,
+  }
 }
 
 /* ------------------------------------------------------------------ *

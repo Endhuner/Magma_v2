@@ -9,14 +9,13 @@
  * A tiszta rész — állapot-készlet és -sorrend, a nézet mentése/olvasása,
  * hátralék, dátum — a `rendelesSeged.ts`-ben van, teszttel.
  *
- * ÍTÉLET — mi megy a szerverre és mi marad itt. A `orders` route
+ * ÍTÉLET — MINDEN szűrő a szerveren fut. A `orders` route
  * (`apps/api/src/routes/orders.ts`) `q`-t, `from`/`to`-t (a `requiredDate`-en),
- * vesszős `status`-t és `sort`-ot tud — MIND a négy szűrő oda megy. A vevő
- * szerinti szűrésre a `crudFactory`-nak nincs generikus mezője, ezért az —
- * a Termékek képernyővel azonos módon — KLIENS-oldali, a `?limit=500` egy
- * oldalán (32 valós rendelés van; a gyár MAX_LIMIT-je is 500). KORLÁT: ha a
- * rendelés-szám 500 fölé nő, a vevő-szűrő és a lapozás együtt hazudna; ekkor a
- * gyárnak kell `customerId`-szűrő. A számláló ezért a szűrt SOR-számot mutatja.
+ * vesszős `status`-t, `sort`-ot ÉS a `crudFactory` generikus `?customerId=`
+ * szűrőjét tudja — a vevő-szűrés is oda megy. Így a `total` a SZŰRT halmazra
+ * vonatkozik, és a `csonkolasUzenet` mérhetően kimondja, ha az 500-as oldal
+ * levágott valamit. A számláló a betöltött sorszámot mutatja, csonkolásnál a
+ * `total`-lal együtt.
  *
  * ÍTÉLET — kézi sorrend nincs (54. döntés). A `pos` oszlop létezik az adatban,
  * de ez a felület nem olvassa és nem írja; rendezni csak a fejlécekkel lehet, a
@@ -67,6 +66,7 @@ import {
   oszlopokIr,
   oszlopokOlvas,
   oszlopokRendezve,
+  rendelesTermek,
   szarmaztatott,
   SZARMAZTATOTT,
   termekCimke,
@@ -102,6 +102,12 @@ interface Rendeles extends Versioned {
   grossWeightKg: number | null
   requiredMaterialKg: number | null
   plannedProductionHours: number | null
+  /**
+   * A rendelésre RÖGZÍTETT db/doboz (0005 migráció) — a címke ebből nyomtat,
+   * ezért az űrlap kalkulációja is ebből megy (`rendelesTermek`). `null` a
+   * migráció által üresen hagyott 10 sornál: ott a termék mai értéke a tartalék.
+   */
+  piecesPerBox: number | null
   deliveryNote: string
   cmr: string
   status: RendelesAllapot
@@ -144,6 +150,8 @@ interface RendelesUrlap {
   grossWeightKg: string
   plannedProductionHours: string
   requiredMaterialKg: string
+  /** A rendelésen rögzített db/doboz — üres = nincs rögzítve (termék-tartalék). */
+  piecesPerBox: string
   status: RendelesAllapot
   notes: string
 }
@@ -164,6 +172,7 @@ const URES_URLAP: RendelesUrlap = {
   grossWeightKg: '',
   plannedProductionHours: '',
   requiredMaterialKg: '',
+  piecesPerBox: '',
   status: 'Felvéve',
   notes: '',
 }
@@ -185,6 +194,7 @@ function urlapRendelesbol(sor: Rendeles): RendelesUrlap {
     grossWeightKg: szamMezobe(sor.grossWeightKg),
     plannedProductionHours: szamMezobe(sor.plannedProductionHours),
     requiredMaterialKg: szamMezobe(sor.requiredMaterialKg),
+    piecesPerBox: szamMezobe(sor.piecesPerBox),
     status: sor.status,
     notes: sor.notes,
   }
@@ -398,13 +408,19 @@ export function RendelesekPage(): ReactElement {
    * Üres darabszám-mezőre nem számol: a termék kiválasztása önmagában ne írjon
    * 0-t a Dobozok mezőbe. A nem számolható mezőt (hiányzó termékadat) üresen
    * hagyja — a 0 itt HAMIS állítás volna, nem hiány.
+   *
+   * A db/doboz forrása a `rendelesTermek`: az űrlap RÖGZÍTETT értéke nyer, a
+   * termék mai adata csak tartalék — ugyanaz a szabály, amivel a címke nyomtat.
    */
   function kalkulal(kovetkezo: RendelesUrlap, kezik: readonly SzarmaztatottId[]): RendelesUrlap {
     const darab = szamMezobol(kovetkezo.amountPc)
     if (darab === null) return kovetkezo
     const ertekek = szarmaztatott(
       darab,
-      termekLista.find((t) => t.id === kovetkezo.productId),
+      rendelesTermek(
+        termekLista.find((t) => t.id === kovetkezo.productId),
+        szamMezobol(kovetkezo.piecesPerBox),
+      ),
       // Kézi dobozszám mellett a raklapok ARRA a számra kerekednek.
       kezik.includes('boxesCount') ? szamMezobol(kovetkezo.boxesCount) : null,
     )
@@ -425,11 +441,18 @@ export function RendelesekPage(): ReactElement {
   /**
    * Szerkesztésre nyitáskor: ami a tárolt sorban ELTÉR a képlettől, az kézi
    * érték volt — nem szabad egy későbbi darabszám-módosítással elmosni.
+   *
+   * A képlet a rendelésen RÖGZÍTETT db/dobozzal fut (`rendelesTermek`) — a
+   * termék MAI értékével mérve egy képlet szerinti sor is kézinek látszana,
+   * amint a terméktörzs db/doboza elmozdul (a mért 4.3.1-es hiba).
    */
   function kezikRendelesbol(sor: Rendeles): SzarmaztatottId[] {
     const ertekek = szarmaztatott(
       sor.amountPc,
-      termekLista.find((t) => t.id === sor.productId),
+      rendelesTermek(
+        termekLista.find((t) => t.id === sor.productId),
+        sor.piecesPerBox,
+      ),
       sor.boxesCount,
     )
     return SZARMAZTATOTT.filter((id) => sor[id] !== null && sor[id] !== ertekek[id])
@@ -552,6 +575,10 @@ export function RendelesekPage(): ReactElement {
       grossWeightKg: szamMezobol(urlap.grossWeightKg),
       plannedProductionHours: szamMezobol(urlap.plannedProductionHours),
       requiredMaterialKg: szamMezobol(urlap.requiredMaterialKg),
+      // A rögzített db/doboz. Üres mezőre `null` megy: új rendelésen a szerver
+      // `beforeCreate` horga fagyasztja be a termék mai értékét; meglévőn a
+      // kiürítés szándékos — a címke a termékre esik vissza.
+      piecesPerBox: szamMezobol(urlap.piecesPerBox),
       status: urlap.status,
       notes: urlap.notes,
     }
@@ -766,7 +793,10 @@ export function RendelesekPage(): ReactElement {
                 uresSzoveg={
                   szurve
                     ? 'Nincs a szűrésnek megfelelő rendelés.'
-                    : 'Még nincs rendelés — hozz létre egyet az Új rendelés gombbal.'
+                    : // A gombra csak írás-joggal hivatkozunk — a csak-olvasó nem is látja.
+                      irhat
+                      ? 'Még nincs rendelés — hozz létre egyet az Új rendelés gombbal.'
+                      : 'Még nincs rendelés.'
                 }
                 refetch={refetch}
               />
@@ -926,7 +956,20 @@ export function RendelesekPage(): ReactElement {
                 ertek={urlap.productId}
                 onValaszt={(id) => {
                   setTermekUrult(false)
-                  setUrlap(kalkulal({ ...urlap, productId: id }, kezi))
+                  // Termék-váltáskor az ÚJ termék mai db/doboza a rögzítendő
+                  // érték — ugyanaz, amit a szerver `beforeUpdate` horga tenne.
+                  setUrlap(
+                    kalkulal(
+                      {
+                        ...urlap,
+                        productId: id,
+                        piecesPerBox: szamMezobe(
+                          termekLista.find((t) => t.id === id)?.piecesPerBox ?? null,
+                        ),
+                      },
+                      kezi,
+                    ),
+                  )
                 }}
                 disabled={urlap.customerId === ''}
                 ariaLabel="Termék"
@@ -1030,6 +1073,20 @@ export function RendelesekPage(): ReactElement {
 
           <Csoport cim="Csomagolás">
             <div className="grid grid-cols-2 gap-[10px]">
+              {/* A rendelésre RÖGZÍTETT érték — a címke ebből nyomtat, az űrlap
+                  ebből számol. Termék-váltás a termék mai értékére állítja;
+                  kézzel átírva a rendelésé marad. A 0005 migráció által üresen
+                  hagyott 10 sor ITT tölthető ki. */}
+              <Mezo label="Db/doboz (rendelésen rögzített)">
+                <input
+                  type="number"
+                  value={urlap.piecesPerBox}
+                  onChange={(e) =>
+                    setUrlap(kalkulal({ ...urlap, piecesPerBox: e.target.value }, kezi))
+                  }
+                  className={`${FLD} num`}
+                />
+              </Mezo>
               <Mezo label="Dobozok">
                 <input
                   type="number"
@@ -1056,9 +1113,9 @@ export function RendelesekPage(): ReactElement {
               </Mezo>
             </div>
             <p className="text-[12px] text-fg-2">
-              A Dobozok, a Raklapok és a Szükséges anyag a darabszámból és a termékből
-              számolódik — átírhatod, és onnantól a kézi érték marad. A bruttó súly és a
-              tervezett óra kézi mező.
+              A Dobozok, a Raklapok és a Szükséges anyag a darabszámból, a rögzített
+              db/dobozból és a termékből számolódik — átírhatod, és onnantól a kézi érték
+              marad. A bruttó súly és a tervezett óra kézi mező.
             </p>
           </Csoport>
 

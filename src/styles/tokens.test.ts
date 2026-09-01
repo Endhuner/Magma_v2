@@ -132,6 +132,42 @@ function sorHatter(allapot: string, tema: Tema): Rgb {
   return kever(hex(ink), tema.felulet, mix / 100)
 }
 
+/** Egy `.pp-status[data-status='X']` szabály tintája és (ha van) saját szöveg-tintája. */
+function jelvenySzabaly(allapot: string): { ink: Rgb; badgeInk?: Rgb } {
+  const minta = new RegExp(`\\.pp-status\\[data-status='${allapot}'\\]\\s*\\{([^}]*)\\}`)
+  const test = minta.exec(CSS)?.[1]
+  const ink = test === undefined ? undefined : /--ink:\s*(#[0-9a-f]{6})/.exec(test)?.[1]
+  if (test === undefined || ink === undefined) {
+    throw new Error(`A(z) '${allapot}' jelvényhez hiányzik a tinta.`)
+  }
+  const badge = /--badge-ink:\s*(#[0-9a-f]{6})/.exec(test)?.[1]
+  return { ink: hex(ink), badgeInk: badge === undefined ? undefined : hex(badge) }
+}
+
+/** A `.pp-status` (ill. `.dark .pp-status`) blokk keverési százaléka(i). */
+function jelvenyKeveres(sotet: boolean): { hatter: number; szoveg?: number } {
+  const test = blokk(sotet ? /^\.dark \.pp-status\s*\{([^}]*)\}/m : /^\.pp-status\s*\{([^}]*)\}/m)
+  const hatter = /background:\s*color-mix\(in srgb,\s*var\(--ink\)\s*(\d+)%/.exec(test)?.[1]
+  if (hatter === undefined) throw new Error('A jelvény hátterének keverése nem olvasható ki.')
+  const szoveg = /color:\s*color-mix\(in srgb,\s*var\(--ink\)\s*(\d+)%/.exec(test)?.[1]
+  return { hatter: Number(hatter), szoveg: szoveg === undefined ? undefined : Number(szoveg) }
+}
+
+/** A jelvény TÉNYLEGES szövegszíne: világosban a (badge-)tinta, sötétben fehérített tinta. */
+function jelvenySzoveg(allapot: string, tema: Tema): Rgb {
+  const { ink, badgeInk } = jelvenySzabaly(allapot)
+  if (!tema.sotet) return badgeInk ?? ink
+  const { szoveg } = jelvenyKeveres(true)
+  if (szoveg === undefined) throw new Error('A sötét jelvény szöveg-keverése nem olvasható ki.')
+  return kever(ink, [255, 255, 255], szoveg / 100)
+}
+
+/** A jelvény TÉNYLEGES háttere az adott témában. */
+function jelvenyHatter(allapot: string, tema: Tema): Rgb {
+  const { ink } = jelvenySzabaly(allapot)
+  return kever(ink, tema.felulet, jelvenyKeveres(tema.sotet).hatter / 100)
+}
+
 /* -------------------------------- mérés -------------------------------- */
 
 for (const sotet of [false, true]) {
@@ -173,6 +209,23 @@ for (const sotet of [false, true]) {
         ).exec(CSS)?.[1]
         expect(sorSzabaly(allapot, false).ink).toBe(jelveny)
       }
+    })
+
+    /**
+     * A JELVÉNY SZÖVEGE is AA (4.3.1, P3): a tokens.css korábbi kommentje
+     * mérésre hivatkozott („4.55–5.9:1"), de a Gyártásban jelvény tintája a
+     * saját 13%-os hátterén valójában 3.60:1 volt. Ez a teszt mind a hat
+     * állapot jelvény-szövegét MÉRI — a komment többé nem tud hazudni.
+     */
+    it('a jelvény szövege minden állapoton AA (4.5:1) a saját hátterén', () => {
+      const bukok: string[] = []
+      for (const allapot of ALLAPOTOK) {
+        const szoveg = jelvenySzoveg(allapot, tema)
+        const hatter = jelvenyHatter(allapot, tema)
+        const k = kontraszt(szoveg, hatter)
+        if (k < MIN_KONTRASZT) bukok.push(`${allapot} jelvény: ${k.toFixed(2)}:1`)
+      }
+      expect(bukok).toEqual([])
     })
   })
 }

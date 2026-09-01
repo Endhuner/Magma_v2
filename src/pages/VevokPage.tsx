@@ -276,9 +276,12 @@ export function VevokPage(): ReactElement {
                 isLoading={isPending}
                 error={error}
                 uresSzoveg={
-                  q === ''
-                    ? 'Még nincs vevő — hozz létre egyet az Új vevő gombbal.'
-                    : 'Nincs a keresésnek megfelelő vevő.'
+                  q !== ''
+                    ? 'Nincs a keresésnek megfelelő vevő.'
+                    : // A gombra csak írás-joggal hivatkozunk — a csak-olvasó nem is látja.
+                      irhat
+                      ? 'Még nincs vevő — hozz létre egyet az Új vevő gombbal.'
+                      : 'Még nincs vevő.'
                 }
                 refetch={refetch}
               />

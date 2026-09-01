@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import {
   CODED_CAPS,
   DEFAULT_ROLE_PERMISSIONS,
+  PERMISSION_LEVELS,
   PERMISSION_RESOURCES,
   capAllows,
   type PermissionLevel,
@@ -348,37 +349,75 @@ describe('GET /permissions/me', () => {
  * MEGMÉRI minden sorát a valódi végpontokon. A `KAPU_PROBA` teljességi
  * állítása miatt egy ÚJ cap-sor teszt nélkül nem kerülhet be.
  */
-describe('CODED_CAPS — a kódolt felső korlát tényleg zár', () => {
+describe('CODED_CAPS — a kódolt korlát tényleg zár', () => {
+  /**
+   * Soronként: a beállított szint (a tábla szerinti legmagasabb, aminek már
+   * nem szabadna MINDENT megnyitnia) és a végpontok, amiknek e szint mellett
+   * IS 403-at kell adniuk. A `max: 'write'` sorok (attendance, leave) itt a
+   * lényeg (4.3.1, P4): a szint maga nem korlátozott, de az admin-felületük
+   * a mátrix bármely állásában zárva marad — pont ezt méri a lista.
+   */
   const KAPU_PROBA: Record<
     string,
-    { szint: PermissionLevel; keres: () => Promise<{ statusCode: number }> }
+    { szint: PermissionLevel; keresek: Array<() => Promise<{ statusCode: number }>> }
   > = {
     // cap: 'none' — a dolgozói törzs MINDEN végpontja adminjogot kér.
     users: {
       szint: 'read',
-      keres: () => app.inject({ method: 'GET', url: '/api/v1/users', cookies: operator }),
+      keresek: [() => app.inject({ method: 'GET', url: '/api/v1/users', cookies: operator })],
     },
     // cap: 'read' — sablont létrehozni/módosítani/törölni csak admin tud.
     templates: {
       szint: 'write',
-      keres: () =>
-        app.inject({
-          method: 'POST',
-          url: '/api/v1/document-templates',
-          cookies: operator,
-          payload: { kind: 'delivery', name: 'X', body: '<p>x</p>', styles: '', layout: {}, translations: {} },
-        }),
+      keresek: [
+        () =>
+          app.inject({
+            method: 'POST',
+            url: '/api/v1/document-templates',
+            cookies: operator,
+            payload: { kind: 'delivery', name: 'X', body: '<p>x</p>', styles: '', layout: {}, translations: {} },
+          }),
+      ],
     },
     // cap: 'read' — a beállítások ÍRÁSA mindig adminjog.
     settings: {
       szint: 'write',
-      keres: () =>
-        app.inject({
-          method: 'PUT',
-          url: '/api/v1/settings/work-calendar',
-          cookies: operator,
-          payload: { holidays: [], workdays: [] },
-        }),
+      keresek: [
+        () =>
+          app.inject({
+            method: 'PUT',
+            url: '/api/v1/settings/work-calendar',
+            cookies: operator,
+            payload: { holidays: [], workdays: [] },
+          }),
+      ],
+    },
+    // cap: 'write', DE: a Napi lista, a sáv-szerkesztés/-törlés és az export
+    // adminjog marad — mások munkaideje HR-adat. A MÉRT hiba (4.3.1, P4): a
+    // doksi szerint ezekre „a mátrix az egyetlen kapu" volt, pedig az operátor
+    // `attendance: 'write'` mellett is 403-at kapott ezeken.
+    attendance: {
+      szint: 'write',
+      keresek: [
+        () => app.inject({ method: 'GET', url: '/api/v1/attendance?date=2026-08-31', cookies: operator }),
+        () => app.inject({ method: 'GET', url: '/api/v1/attendance/export.xlsx?month=2026-08', cookies: operator }),
+        () =>
+          app.inject({
+            method: 'PATCH', url: '/api/v1/attendance/nincs-ilyen', cookies: operator, payload: {},
+          }),
+        () => app.inject({ method: 'DELETE', url: '/api/v1/attendance/nincs-ilyen', cookies: operator }),
+      ],
+    },
+    // cap: 'write', DE: a döntés (jóváhagyás/elutasítás) adminjog marad.
+    leave: {
+      szint: 'write',
+      keresek: [
+        () =>
+          app.inject({
+            method: 'PATCH', url: '/api/v1/leave/nincs-ilyen', cookies: operator,
+            payload: { status: 'jovahagyva' },
+          }),
+      ],
     },
   }
 
@@ -386,20 +425,29 @@ describe('CODED_CAPS — a kódolt felső korlát tényleg zár', () => {
     expect(Object.keys(KAPU_PROBA).sort()).toEqual(Object.keys(CODED_CAPS).sort())
   })
 
-  for (const [resource, { szint, keres }] of Object.entries(KAPU_PROBA)) {
-    it(`a \`${resource}\` korlátja fölé állított \`${szint}\` sem nyit meg semmit`, async () => {
+  for (const [resource, { szint, keresek }] of Object.entries(KAPU_PROBA)) {
+    it(`a \`${resource}\` kódolt admin-felülete \`${szint}\` szinten is zárva marad`, async () => {
       const cap = CODED_CAPS[resource as PermissionResource]
       expect(cap, `${resource} nincs a CODED_CAPS-ban`).toBeDefined()
-      expect(capAllows(resource as PermissionResource, szint)).toBe(false)
+      // A capAllows a tábla `max`-át tükrözi: a korlát fölötti szint tiltott,
+      // az az alatti (és a `max: 'write'` soroknál minden szint) engedett.
+      const engedett =
+        PERMISSION_LEVELS.indexOf(szint) <=
+        PERMISSION_LEVELS.indexOf((cap as { max: PermissionLevel }).max)
+      expect(capAllows(resource as PermissionResource, szint)).toBe(engedett)
 
       await operatorSzint(resource, szint)
-      expect((await keres()).statusCode).toBe(403)
+      for (const keres of keresek) expect((await keres()).statusCode).toBe(403)
     })
   }
 
   it('a korlát ALATTI szintet viszont engedi — a cap nem tiltja le az egész sort', () => {
     expect(capAllows('templates', 'read')).toBe(true)
     expect(capAllows('settings', 'read')).toBe(true)
+    // A `max: 'write'` sorok szintjei szabadok — ott a cap-sor az admin-felület
+    // dokumentálása, nem szint-zár: a bélyegzéshez az operátor write-ja valódi.
+    expect(capAllows('attendance', 'write')).toBe(true)
+    expect(capAllows('leave', 'write')).toBe(true)
     // Ahol nincs kódolt korlát, ott a mátrix az EGYETLEN kapu — és AD jogot.
     expect(capAllows('orders', 'write')).toBe(true)
     expect(capAllows('customers', 'write')).toBe(true)

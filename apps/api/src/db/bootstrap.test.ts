@@ -194,6 +194,7 @@ describe('bootstrap() — integráció (valódi mappa, valódi SQLite)', () => {
       '0004_rendeles_datum_nyelvjaras',
       '0005_rendeles_db_doboz',
       '0006_jegy_vevo_pillanatkep',
+      '0007_bizonylat_zar',
     ])
     expect(result.degraded).toEqual([])
 
@@ -355,6 +356,7 @@ describe('bootstrap() — integráció (valódi mappa, valódi SQLite)', () => {
       '0004_rendeles_datum_nyelvjaras',
       '0005_rendeles_db_doboz',
       '0006_jegy_vevo_pillanatkep',
+      '0007_bizonylat_zar',
       '0001_teszt_oszlop',
     ])
 
