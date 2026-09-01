@@ -46,6 +46,7 @@ import { IntegritasCella, type WithIntegrity } from '@/components/IntegritasCell
 import { OldalsavPanel } from '@/components/OldalsavPanel'
 import { TablaAllapotSor } from '@/components/TablaAllapotSor'
 import { BTN, BTN2, FLD, TD, TH } from '@/components/tabla'
+import { useCanWrite } from '@/lib/permissions'
 import { useCreate, useList, useRemove, useUpdate, type Versioned } from '@/lib/queries'
 import { szamMezobe, szamMezobol } from '@/lib/szamMezo'
 
@@ -226,7 +227,15 @@ export function TermekekPage(): ReactElement {
     setPanel({ mod: 'szerkesztes', sor })
   }
 
+  // 8. visszajelzési pont: a csak-olvasó szerep NE kapja meg az írás-felületet.
+  // A `read` szint a listát és a szerkesztő MEGTEKINTÉSÉT engedi; az új elem, a
+  // Mentés és a Törlés `write`-ot kér. A gát a gombokon ÉS a kezelőkben is ott
+  // van — a törlésnél a jogosultság-ellenőrzés a `window.confirm` ELŐTT fut,
+  // hogy ne kérdezzünk rá egy műveletre, amit úgyis elutasítunk.
+  const irhat = useCanWrite('products')
+
   function mentes(): void {
+    if (!irhat) return
     // A `productName` a sémában NEM kötelező (`.default('')`) — a valós adatban
     // 14/102 sor üresen áll, tehát a mentés csak a vevőt (NOT NULL) követeli meg.
     if (urlap.customerId === '') return
@@ -261,6 +270,7 @@ export function TermekekPage(): ReactElement {
   }
 
   function torlesIndit(sor: TermekSor): void {
+    if (!irhat) return
     const cim = sor.productName || sor.drawingNumber || 'a terméket'
     const biztos = window.confirm(`Biztosan törlöd: „${cim}"? A termék a Lomtárba kerül.`)
     if (!biztos) return
@@ -302,10 +312,12 @@ export function TermekekPage(): ReactElement {
         <span className="text-[13px] text-fg-2">
           {data ? `${items.length}${vevoSzuro === '' ? '' : ` / ${data.total}`} termék` : ''}
         </span>
-        <button type="button" onClick={ujTermekIndit} className={BTN}>
-          <Plus size={16} />
-          Új termék
-        </button>
+        {irhat && (
+          <button type="button" onClick={ujTermekIndit} className={BTN}>
+            <Plus size={16} />
+            Új termék
+          </button>
+        )}
       </div>
 
       <div className="overflow-x-auto rounded-[var(--radius-lg)] border border-border bg-surface">
@@ -399,7 +411,7 @@ export function TermekekPage(): ReactElement {
         }
         footer={
           <div className="flex items-center gap-[10px]">
-            {panel?.mod === 'szerkesztes' && (
+            {panel?.mod === 'szerkesztes' && irhat && (
               <button
                 type="button"
                 onClick={() => panel.mod === 'szerkesztes' && torlesIndit(panel.sor)}
@@ -414,9 +426,11 @@ export function TermekekPage(): ReactElement {
             <button type="button" onClick={() => setPanel(null)} className={BTN2}>
               Mégse
             </button>
-            <button type="button" onClick={mentes} disabled={mentesTiltva} className={BTN}>
-              Mentés
-            </button>
+            {irhat && (
+              <button type="button" onClick={mentes} disabled={mentesTiltva} className={BTN}>
+                Mentés
+              </button>
+            )}
           </div>
         }
       >

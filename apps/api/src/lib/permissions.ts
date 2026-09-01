@@ -12,11 +12,22 @@
  *   preHandler: [requireRole('admin'), requirePermission('users')]
  *               └── kézzel írt, kódolt szabály      └── állítható mátrix
  *
- * A mátrix SOHA nem ad jogot, csak elvesz. Ezért maradnak érintetlenül az
- * olyan kemény szabályok, mint „a Napi lista HR-adat, tehát adminjog" — egy
- * félreállított mátrix nem tudja megnyitni őket. A `crudFactory` `permissions`
- * opciója (szerep-listák műveletenként) ugyanígy megmarad: az a KÓDOLT alsó
- * korlát, a mátrix a fölötte állítható szűkítés.
+ * MIT TESZ A MÁTRIX PONTOSAN (javítva, 4.1.1). Itt korábban az állt, hogy „a
+ * mátrix SOHA nem ad jogot, csak elvesz". Ez HAMIS volt: az `orders`, a
+ * `customers` és a `products` route-ja NEM ad `permissions` blokkot a
+ * `crudFactory`-nak, ezért ott a `guardFor` `requireAuth`-ra esik vissza, és a
+ * mátrix az EGYETLEN kapu — tehát ad. A valóság kétféle:
+ *
+ *   - AHOL VAN kézzel írt szerep-őr (`requireRole(...)` vagy a `crudFactory`
+ *     `permissions` blokkja), ott a kettő ÉS-kapcsolat, és a mátrix csak
+ *     szűkít: „a Napi lista HR-adat, tehát adminjog" egy félreállított
+ *     mátrixtól sem nyílik meg. Ezeket a korlátokat a contracts `CODED_CAPS`
+ *     táblája mondja ki, és a `permissions.test.ts` végpontonként megméri.
+ *   - AHOL NINCS (`orders`, `customers`, `products`, `pdf-label`,
+ *     `pdf-document`), ott a mátrix AD jogot. Ez szándékos: így tudja az admin
+ *     bekapcsolni az operátornak a rendeléseket. Az alapérték ezért mindenhol
+ *     zárva van, a menü (`visibleNav`) pedig ugyanebből a mátrixból számol —
+ *     nem lehet olyan kapcsoló, ami az API-t megnyitja, de a felületen néma.
  *
  * KEMÉNY SZABÁLY: az `admin` nem konfigurálható — mindig `write` mindenre.
  * A séma `.strict()`-je 400-zal utasítja el az `admin` kulcsot tartalmazó

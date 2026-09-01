@@ -121,7 +121,7 @@ createRoot(host).render(
               key={item.path}
               path={item.path}
               element={
-                <RequireRole allowed={item.roles} resource={item.resource}>
+                <RequireRole allowed={item.roles} resource={item.resource} need={item.need}>
                   <Suspense fallback={<p className="text-fg-2">Betöltés…</p>}>
                     {Oldal ? <Oldal /> : <UresOldal title={item.label} />}
                   </Suspense>

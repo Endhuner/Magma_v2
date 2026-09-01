@@ -44,6 +44,7 @@ import {
 import { OldalsavPanel } from '@/components/OldalsavPanel'
 import { TablaAllapotSor } from '@/components/TablaAllapotSor'
 import { BTN, BTN2, FLD, TD, TH } from '@/components/tabla'
+import { useCanWrite } from '@/lib/permissions'
 import { useCreate, useList, useRemove, useUpdate, type Versioned } from '@/lib/queries'
 
 // ---------------------------------------------------------------------------
@@ -187,7 +188,15 @@ export function VevokPage(): ReactElement {
     setPanel({ mod: 'szerkesztes', sor })
   }
 
+  // 8. visszajelzési pont: a csak-olvasó szerep NE kapja meg az írás-felületet.
+  // A `read` szint a listát és a szerkesztő MEGTEKINTÉSÉT engedi; az új elem, a
+  // Mentés és a Törlés `write`-ot kér. A gát a gombokon ÉS a kezelőkben is ott
+  // van — a törlésnél a jogosultság-ellenőrzés a `window.confirm` ELŐTT fut,
+  // hogy ne kérdezzünk rá egy műveletre, amit úgyis elutasítunk.
+  const irhat = useCanWrite('customers')
+
   function mentes(): void {
+    if (!irhat) return
     if (urlap.name.trim() === '') return
     const patch: Record<string, unknown> = { ...urlap, name: urlap.name.trim() }
     if (panel?.mod === 'uj') {
@@ -198,6 +207,7 @@ export function VevokPage(): ReactElement {
   }
 
   function torlesIndit(sor: Vevo): void {
+    if (!irhat) return
     const biztos = window.confirm(`Biztosan törlöd: „${sor.name}"? A vevő a Lomtárba kerül.`)
     if (!biztos) return
     torol.mutate(sor.id, { onSuccess: () => setPanel(null) })
@@ -223,10 +233,12 @@ export function VevokPage(): ReactElement {
         </div>
         <div className="flex-1" />
         <span className="text-[13px] text-fg-2">{data ? `${data.total} vevő` : ''}</span>
-        <button type="button" onClick={ujVevoIndit} className={BTN}>
-          <Plus size={16} />
-          Új vevő
-        </button>
+        {irhat && (
+          <button type="button" onClick={ujVevoIndit} className={BTN}>
+            <Plus size={16} />
+            Új vevő
+          </button>
+        )}
       </div>
 
       <div className="overflow-x-auto rounded-[var(--radius-lg)] border border-border bg-surface">
@@ -296,7 +308,7 @@ export function VevokPage(): ReactElement {
         title={panel?.mod === 'szerkesztes' ? panel.sor.name : 'Új vevő'}
         footer={
           <div className="flex items-center gap-[10px]">
-            {panel?.mod === 'szerkesztes' && (
+            {panel?.mod === 'szerkesztes' && irhat && (
               <button
                 type="button"
                 onClick={() => panel.mod === 'szerkesztes' && torlesIndit(panel.sor)}
@@ -311,9 +323,11 @@ export function VevokPage(): ReactElement {
             <button type="button" onClick={() => setPanel(null)} className={BTN2}>
               Mégse
             </button>
-            <button type="button" onClick={mentes} disabled={mentesTiltva} className={BTN}>
-              Mentés
-            </button>
+            {irhat && (
+              <button type="button" onClick={mentes} disabled={mentesTiltva} className={BTN}>
+                Mentés
+              </button>
+            )}
           </div>
         }
       >

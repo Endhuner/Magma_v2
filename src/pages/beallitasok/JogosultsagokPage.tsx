@@ -17,6 +17,13 @@
  * SZABÁLY (nincs néma mentés): a piszkozat addig piszkozat, amíg a Mentésre rá
  * nem nyomnak, és a mentetlen állapot LÁTSZIK.
  *
+ * SZABÁLY (nincs NÉMA cella, 4.1.1): amit egy KÓDOLT szerep-őr úgyis
+ * megtagadna (`CODED_CAPS`), az itt LETILTOTT vezérlőként látszik, az
+ * indoklásával — nem állítható no-op. Korábban ezek beállíthatók voltak, és
+ * semmit nem csináltak. A többi kapcsoló viszont VALÓDI: ahol nincs kódolt őr
+ * (rendelések, vevők, termékek, nyomtatás), ott ez a mátrix az egyetlen kapu, a
+ * menü (`visibleNav`) is ebből számol.
+ *
  * ponytail: nincs külön „szerep-fül" és nincs űrlap-könyvtár — kilenc sor,
  * két oszlop, három rádiógomb soronként. Egy táblázat kevesebb kód, mint egy
  * fülekre bontott szerkesztő, és egyszerre látszik a két szerep egymás mellett
@@ -29,11 +36,13 @@ import type { ReactElement } from 'react'
 import { useEffect } from 'react'
 import { toast } from 'sonner'
 import {
+  CODED_CAPS,
   CONFIGURABLE_ROLES,
   DEFAULT_ROLE_PERMISSIONS,
   PERMISSION_LEVELS,
   PERMISSION_RESOURCES,
   PERMISSION_RESOURCE_LABELS,
+  capAllows,
   levelsFor,
   type ConfigurableRole,
   type PermissionLevel,
@@ -164,9 +173,10 @@ export function JogosultsagokPage(): ReactElement {
           <span>
             Az <strong className="font-medium text-fg">admin</strong> hozzáférése nem állítható —
             mindig teljes jogú. Ez szándékos: enélkül egy mentéssel ki lehetne zárni magunkat a
-            saját rendszerünkből. Néhány végpont ezen felül is kötött (a Napi lista, a
-            felhasználók, a lomtár és a mentések mindig adminjogot kérnek): a mátrix csak szűkíteni
-            tud, feloldani nem.
+            saját rendszerünkből. Néhány szint ezen felül is kötött: ahol a szerveren kézzel írt
+            adminjog áll (Dolgozók, a sablon-szerkesztés, a beállítások írása), ott a vezérlő
+            LETILTVA látszik az indoklásával — nem állítható be olyan, ami úgysem érne semmit.
+            Minden más kapcsoló valódi: amit itt bekapcsolsz, az a menüben is megjelenik.
           </span>
         </p>
 
@@ -192,6 +202,11 @@ export function JogosultsagokPage(): ReactElement {
                       <div className="text-[12px] leading-[1.5] text-fg-2">
                         {PERMISSION_RESOURCE_LABELS[eroforras].hint}
                       </div>
+                      {CODED_CAPS[eroforras] && (
+                        <div className="mt-[5px] text-[12px] leading-[1.5] text-warn">
+                          Kötött: {CODED_CAPS[eroforras]?.reason}
+                        </div>
+                      )}
                     </div>
                   </td>
                   {CONFIGURABLE_ROLES.map((szerep) => (
@@ -199,13 +214,19 @@ export function JogosultsagokPage(): ReactElement {
                       <div className="flex gap-[4px] py-[10px]">
                         {PERMISSION_LEVELS.map((szint) => {
                           const aktiv = piszkozat[szerep][eroforras] === szint
+                          // A kódolt szerep-őr fölé nem lehet állítani: a
+                          // vezérlő letiltva látszik, nem némán hatástalanul.
+                          const tiltva = !capAllows(eroforras, szint)
                           return (
                             <label
                               key={szint}
-                              className={`cursor-pointer rounded-[8px] border px-[10px] py-[5px] text-[12.5px] ${
-                                aktiv
-                                  ? 'border-brand bg-brand-soft font-medium text-brand-ink'
-                                  : 'border-border-2 text-fg-2'
+                              title={tiltva ? CODED_CAPS[eroforras]?.reason : undefined}
+                              className={`rounded-[8px] border px-[10px] py-[5px] text-[12.5px] ${
+                                tiltva
+                                  ? 'cursor-not-allowed border-dashed border-border-2 text-fg-2 line-through opacity-55'
+                                  : aktiv
+                                    ? 'cursor-pointer border-brand bg-brand-soft font-medium text-brand-ink'
+                                    : 'cursor-pointer border-border-2 text-fg-2'
                               }`}
                             >
                               <input
@@ -213,6 +234,7 @@ export function JogosultsagokPage(): ReactElement {
                                 className="sr-only"
                                 name={`${szerep}-${eroforras}`}
                                 checked={aktiv}
+                                disabled={tiltva}
                                 onChange={() => allit(szerep, eroforras, szint)}
                               />
                               {SZINT_CIMKE[szint]}

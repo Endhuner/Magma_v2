@@ -28,10 +28,14 @@
  * auth (`tryAuth`) itt SOHA nem alapértelmezés — az RBAC kemény invariáns, egy
  * elfelejtett `permissions` blokk nem tehet nyilvánossá egy resource-ot.
  *
- * SZABÁLY (8. terv 3. feladata): MINDEN útvonal két őrön megy át — a kódolt
- * szerep-listán (`permissions`) ÉS az admin által állítható erőforrás-mátrixon
- * (`permissionResource`, ld. `lib/permissions.ts`). A mátrix csak SZŰKÍT: amit
- * a kódolt lista tilt, azt egyetlen beállítás sem nyithatja meg.
+ * SZABÁLY (8. terv 3. feladata): MINDEN útvonal két őrön megy át — egy
+ * auth-őrön ÉS az admin által állítható erőforrás-mátrixon
+ * (`permissionResource`, ld. `lib/permissions.ts`). Ha van kódolt szerep-lista
+ * (`permissions`), az az ALSÓ korlát, és a mátrix e fölött szűkít: amit a
+ * kódolt lista tilt, azt egyetlen beállítás sem nyithatja meg. HA NINCS
+ * (`orders`, `customers`, `products`), az őr `requireAuth`, tehát a MÁTRIX AZ
+ * EGYETLEN KAPU — ott a beállítás valódi jogot ad. Ez szándékos; az alapérték
+ * ezért zárva van, és a menü ugyanebből a mátrixból számol.
  *
  * SZABÁLY (38. döntés): a route-ok (itt: ez a gyár) `schema.parse(req.body)`-t
  * hívnak, a dobott Zod-hibát a KÖZPONTI `setErrorHandler` fordítja borítékká —

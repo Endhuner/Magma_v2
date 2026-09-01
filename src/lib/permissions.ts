@@ -24,7 +24,9 @@ import { useQuery } from '@tanstack/react-query'
 import {
   PERMISSION_RESOURCES,
   fullLevels,
+  levelAllows,
   type PermissionLevel,
+  type PermissionResource,
   type RoleLevels,
 } from '@produktivpro/contracts'
 import { apiFetch } from '@/lib/apiFetch'
@@ -60,4 +62,25 @@ export function useLevels(): RoleLevels | null {
   })
 
   return hatalyosSzintek(auth.status, data?.levels)
+}
+
+/**
+ * Írhat-e a felhasználó ezt az erőforrást — az ÍRÁS-vezérlők egyetlen kapuja.
+ *
+ * Miért kell: a záró átnézés mérése szerint az alapértelmezett megtekintő
+ * `orders: read`-del megkapta a teljes írás-felületet — az „Új rendelés"
+ * gombot, és bármely sorra kattintva a „Törlés"/„Mentés" gombokat. Egy egész
+ * rendelést végig lehetett tölteni, és csak a Mentésnél jött az elutasítás; a
+ * Törlés pedig ELŐBB kérdezett rá (`window.confirm`), és csak utána bukott.
+ *
+ * ZÁRVA BUKÁS: amíg a szintek nincsenek meg (`useLevels() === null`), ez
+ * `false` — inkább egy fél másodpercig hiányzik a gomb, mint hogy felvillanjon
+ * és 403-ba fusson.
+ *
+ * Ez a felület KÉNYELME és őszintesége, NEM a védelem: a védelem a szerveren
+ * van (`requirePermission`, `apps/api/src/lib/permissions.ts`).
+ */
+export function useCanWrite(resource: PermissionResource): boolean {
+  const levels = useLevels()
+  return levels !== null && levelAllows(levels[resource], 'write')
 }

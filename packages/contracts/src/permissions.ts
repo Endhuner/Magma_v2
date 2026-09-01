@@ -17,6 +17,21 @@
  * beállításban, az `none`. A hiányzó/ismeretlen érték SOHA nem jelent
  * hozzáférést. Az alapértelmezés csak akkor él, ha a beállítás-sor még nem
  * született meg (`DEFAULT_ROLE_PERMISSIONS`).
+ *
+ * MIT TESZ A MÁTRIX PONTOSAN (javítva, 4.1.1). Itt korábban az állt, hogy „a
+ * mátrix SOHA nem ad jogot, csak elvesz". Ez HAMIS volt, és semmi nem őrizte.
+ * A valóság kétféle:
+ *
+ *   - Ahol a szerveren KÉZZEL ÍRT szerep-őr is áll (`requireRole(...)`, illetve
+ *     a `crudFactory` `permissions` blokkja), ott a kettő ÉS-kapcsolat, és a
+ *     mátrix tényleg csak SZŰKÍT. Ezek a korlátok a `CODED_CAPS` táblában
+ *     vannak kimondva, és a `permissions.test.ts` végpontonként MÉRI őket.
+ *   - Ahol NINCS ilyen őr — `orders`, `customers`, `products`, `pdf-label`,
+ *     `pdf-document` —, ott a mátrix az EGYETLEN kapu, tehát valóban AD jogot.
+ *     Ez SZÁNDÉKOS: a felhasználó kérése az, hogy az admin be tudja kapcsolni
+ *     az operátornak a rendeléseket. Ezért van ezeknél az alapérték zárva, és
+ *     ezért kell minden ilyen kapcsolónak a felületen is látszania — menüben
+ *     (`visibleNav`) és az írás-vezérlőkön (`useCanWrite`).
  */
 
 /** Az egy-egy végpont-családot fedő erőforrások. Bővítés: ld. a fájl végét. */
@@ -62,10 +77,11 @@ export const ROLE_PERMISSIONS_KEY = 'role-permissions'
  * felhasználó típusra"). A mai szerep-mátrixot tükrözi: az operátor a
  * jelenlét-modulban dolgozik, a megtekintő a rendeléseket nézi.
  *
- * FONTOS: ez csak a FELSŐ korlát felének a fele — a mátrix mellett a kézzel
- * írt szerep-őrök (`requireRole('admin')`) is állnak, és a kettő ÉS-kapcsolat.
- * A mátrix soha nem AD jogot, csak elvesz: az operátor `attendance: 'write'`
- * beállítással sem látja a Napi listát, mert az adminjogot kér.
+ * FONTOS: ahol van kézzel írt szerep-őr, ott a kettő ÉS-kapcsolat — az
+ * operátor `attendance: 'write'` beállítással sem látja a Napi listát, mert az
+ * adminjogot kér (`CODED_CAPS` és a fájl fejléce). Ahol nincs, ott ez a
+ * táblázat az egyetlen kapu — ezért van itt minden kereskedelmi erőforrás
+ * ZÁRVA az operátornál.
  */
 export const DEFAULT_ROLE_PERMISSIONS: Record<ConfigurableRole, RoleLevels> = {
   operator: {
@@ -150,16 +166,70 @@ export function migrateLegacyPdfKey(stored: unknown): unknown {
   return out
 }
 
+/**
+ * KÓDOLT FELSŐ KORLÁT — amit a szerveren kézzel írt szerep-őr az ÁLLÍTHATÓ
+ * szerepeknek soha nem enged, akárhogy áll a mátrix.
+ *
+ * Ez a tábla váltja fel a korábbi (hamis) doksi-mondatot. Két dolgot ad:
+ *
+ *   1. a Jogosultságok képernyő LETILTOTTAN mutatja a korlát fölötti szinteket
+ *      az indoklással — így nem marad néma kapcsoló, ami látszólag nem csinál
+ *      semmit (8. visszajelzési pont),
+ *   2. az `apps/api/src/lib/permissions.test.ts` `CODED_CAPS` blokkja MINDEN
+ *      sorát megméri a valódi végpontokon, és teljességet is állít — új sor
+ *      teszt nélkül nem kerülhet be, tehát a szabály nem tud némán elrohadni.
+ *
+ * Ami NINCS a táblában, ott a mátrix az EGYETLEN kapu (`orders`, `customers`,
+ * `products`, `pdf-label`, `pdf-document`, `attendance`, `leave`) — ott a
+ * kapcsoló valódi jogot ad, és ezt a menü is követi.
+ */
+export const CODED_CAPS: Partial<
+  Record<PermissionResource, { max: PermissionLevel; reason: string }>
+> = {
+  users: {
+    max: 'none',
+    reason:
+      'A dolgozói törzs minden végpontja adminjogot kér (routes/users.ts) — ez a sor az állítható szerepeknél nem nyit meg semmit.',
+  },
+  templates: {
+    max: 'read',
+    reason:
+      'Sablont létrehozni, módosítani és törölni csak admin tud (routes/templates.ts). Az olvasás viszont valódi: a szállítólevél-nyomtatás előfeltétele.',
+  },
+  settings: {
+    max: 'read',
+    reason: 'A beállítások írása mindig adminjog (PUT /settings/:key).',
+  },
+}
+
+/** Engedi-e a kódolt felső korlát ezt a szintet az állítható szerepeknek. */
+export function capAllows(resource: PermissionResource, level: PermissionLevel): boolean {
+  const cap = CODED_CAPS[resource]
+  return cap === undefined || PERMISSION_LEVELS.indexOf(level) <= PERMISSION_LEVELS.indexOf(cap.max)
+}
+
 /** Magyar feliratok a beállító képernyőnek — egy helyen, a listával együtt. */
 export const PERMISSION_RESOURCE_LABELS: Record<
   PermissionResource,
   { label: string; hint: string }
 > = {
-  customers: { label: 'Vevők', hint: 'Vevőtörzs és a rendelés-űrlap vevőválasztója' },
-  products: { label: 'Termékek', hint: 'Terméktörzs és a rendelés-űrlap termékválasztója' },
-  orders: { label: 'Rendelések', hint: 'Rendelés-lista és -szerkesztés' },
+  customers: {
+    label: 'Vevők',
+    hint: 'Olvasás: a rendelés-űrlap vevőválasztója. Írás: a Vevők képernyő (vevőtörzs szerkesztése) — a menüpont ettől jelenik meg.',
+  },
+  products: {
+    label: 'Termékek',
+    hint: 'Olvasás: a rendelés-űrlap termékválasztója. Írás: a Termékek képernyő (terméktörzs szerkesztése) — a menüpont ettől jelenik meg.',
+  },
+  orders: {
+    label: 'Rendelések',
+    hint: 'Olvasás: a Rendelések menüpont és a lista. Írás: az Új rendelés, a Mentés és a Törlés.',
+  },
   users: { label: 'Dolgozók', hint: 'Dolgozói törzsadat (a PIN-kezelés mindig adminjog)' },
-  templates: { label: 'Sablonok', hint: 'Dokumentum-sablonok és verzióik' },
+  templates: {
+    label: 'Sablonok',
+    hint: 'A sablonok lekérése — a szállítólevél-nyomtatás előfeltétele. A Sablonok képernyő és a szerkesztés adminjog.',
+  },
   attendance: { label: 'Jelenlét', hint: 'Havi ív, offline bélyegzés, export (a Napi lista adminjog)' },
   leave: { label: 'Szabadságok', hint: 'Kérelmek listája és beadása (a döntés adminjog)' },
   settings: { label: 'Beállítások', hint: 'Munkanaptár és pótlék-szorzók (írás mindig adminjog)' },

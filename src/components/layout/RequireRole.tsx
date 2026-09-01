@@ -13,9 +13,10 @@ import { useLevels } from '@/lib/permissions'
  * kikerülhető kézzel írt URL-lel és kikapcsolt JavaScripttel is.
  *
  * Az `allowed` halmaznak egyeznie kell a `NAV` megfelelő elemének `roles`
- * halmazával. A `resource` az admin által állítható mátrix sora: ha a szint
- * `none`, az oldal kézzel írt URL-lel sem nyílik meg (a szerver úgyis 403-at
- * adna — ez csak azért van, hogy ne egy üres, hibaüzenetes lap fogadja).
+ * halmazával, a `resource`/`need` párosnak pedig a `NAV` ugyanazon mezőivel —
+ * a `main.tsx` mindhármat onnan adja át. Ha a szint nem éri el a `need`-et, az
+ * oldal kézzel írt URL-lel sem nyílik meg (a szerver úgyis 403-at adna — ez
+ * csak azért van, hogy ne egy üres, hibaüzenetes lap fogadja).
  *
  * Bypass módban (nincs backend, fejlesztői folytatás) minden oldal elérhető.
  *
@@ -27,10 +28,13 @@ import { useLevels } from '@/lib/permissions'
 export function RequireRole({
   allowed,
   resource,
+  need = 'read',
   children,
 }: {
   allowed: UserRole[]
   resource?: PermissionResource
+  /** A `NAV` elem kért szintje — a törzsadat-képernyők `write`-ot kérnek. */
+  need?: 'read' | 'write'
   children: ReactNode
 }): ReactElement {
   const auth = useAuth()
@@ -42,7 +46,7 @@ export function RequireRole({
     }
     if (resource !== undefined) {
       if (levels === null) return <p className="text-fg-2">Betöltés…</p>
-      if (!levelAllows(levels[resource], 'read')) {
+      if (!levelAllows(levels[resource], need)) {
         return <Navigate to={defaultPathFor(auth.user.role)} replace />
       }
     }

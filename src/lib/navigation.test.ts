@@ -1,0 +1,157 @@
+/**
+ * `visibleNav` — a menü a MÁTRIXBÓL vezetve (8. visszajelzési pont).
+ *
+ * Miért ez a teszt létezik: a záró átnézés mérése szerint a Jogosultságok
+ * képernyő kapcsolóinak több mint fele NÉMA volt. Az operátornak adott
+ * `orders: read` a szerveren 403-ról 200-ra váltott, a menüpont viszont nem
+ * jelent meg, mert a `NAV` KEMÉNYEN bedrótozta a `roles: ['admin','viewer']`
+ * listát. A felület tehát azt hazudta, hogy nem történt semmi — közben az
+ * API nyitva volt.
+ *
+ * A teszt HÁROM dolgot köt le egyszerre, és ez a három együtt a szerződés:
+ *
+ *  1. AZ ALAPÉRTELMEZÉS NEM VÁLTOZIK. A műhely (operátor) és a megtekintő
+ *     alapból PONTOSAN ugyanazt látja, mint a javítás előtt — a felhasználó
+ *     kemény szabálya („Műhely/Iroda ne lásson jogosulatlan adatot") nem
+ *     lazulhat egy menü-átszervezéstől. Ezért teljes, tételes útvonal-lista
+ *     van benne, nem `toContain` — egy véletlen új menüpont is elbukik.
+ *  2. A BEKAPCSOLT JOG LÁTSZIK. Amit az admin bekapcsol, az megjelenik.
+ *  3. A KÓDOLT ALSÓ KORLÁT MEGMARAD. Amit a szerveren kézzel írt szerep-őr
+ *     véd (Napi lista, Dolgozók), azt a mátrix nem nyitja meg.
+ */
+import { describe, expect, it } from 'vitest'
+import {
+  DEFAULT_ROLE_PERMISSIONS,
+  fullLevels,
+  levelsFor,
+  type ConfigurableRole,
+  type PermissionResource,
+  type RoleLevels,
+} from '@produktivpro/contracts'
+import type { UserRole } from './auth'
+import { visibleNav } from './navigation'
+
+/** A ténylegesen látható útvonalak, a menü sorrendjében. */
+function utak(role: UserRole | null, levels: RoleLevels): string[] {
+  return visibleNav(role, levels).flatMap((g) =>
+    g.items ? g.items.map((i) => i.path) : [g.path as string],
+  )
+}
+
+/** Egy szerep alapértelmezett szintjei, opcionális felülírásokkal. */
+function szintek(
+  szerep: ConfigurableRole,
+  felulir: Partial<Record<PermissionResource, 'none' | 'read' | 'write'>> = {},
+): RoleLevels {
+  return { ...levelsFor(DEFAULT_ROLE_PERMISSIONS, szerep), ...felulir }
+}
+
+describe('visibleNav — az alapértelmezett látókör NEM változik', () => {
+  it('az operátor pontosan ugyanazt a 13 menüpontot látja, mint a javítás előtt', () => {
+    expect(utak('operator', szintek('operator'))).toEqual([
+      '/gyartas',
+      '/gyartas/tervezes',
+      '/gyartas/elozmenyek',
+      '/gyartas/gepek',
+      '/gyartas/karbantartas',
+      '/jelenlet',
+      '/jelenlet/havi-iv',
+      '/jelenlet/szabadsagok',
+      '/keszlet',
+      '/keszlet/anyaglista',
+      '/keszlet/eszkozlista',
+      '/szallitas',
+      '/dokumentumok/etikett',
+    ])
+  })
+
+  it('a megtekintő pontosan ugyanazt a 6 menüpontot látja, mint a javítás előtt', () => {
+    expect(utak('viewer', szintek('viewer'))).toEqual([
+      '/',
+      '/gyartas',
+      '/gyartas/tervezes',
+      '/rendelesek',
+      '/keszlet',
+      '/szallitas',
+    ])
+  })
+
+  it('az alapértelmezett operátor NEM lát rendelést, vevőt és terméket', () => {
+    const lathato = utak('operator', szintek('operator'))
+    expect(lathato).not.toContain('/rendelesek')
+    expect(lathato).not.toContain('/rendelesek/vevok')
+    expect(lathato).not.toContain('/rendelesek/termekek')
+  })
+})
+
+describe('visibleNav — a bekapcsolt jog MEGJELENIK a menüben', () => {
+  it('az operátornak adott `orders: read` előhozza a Rendelések menüpontot', () => {
+    expect(utak('operator', szintek('operator', { orders: 'read' }))).toContain('/rendelesek')
+  })
+
+  it('a megtekintőnek adott `attendance: read` előhozza a Havi ívet', () => {
+    expect(utak('viewer', szintek('viewer', { attendance: 'read' }))).toContain(
+      '/jelenlet/havi-iv',
+    )
+  })
+
+  it('a megtekintőnek adott `pdf-label: read` előhozza az Etikettet', () => {
+    expect(utak('viewer', szintek('viewer', { 'pdf-label': 'read' }))).toContain(
+      '/dokumentumok/etikett',
+    )
+  })
+
+  it('a törzsadat-képernyő ÍRÁS szintet kér — az olvasás csak a választókat nyitja', () => {
+    // A megtekintőnek alapból `customers: read` van (a rendelés-űrlap
+    // vevőválasztójához) — ettől MÉG NEM kapja meg a Vevők képernyőt.
+    expect(utak('viewer', szintek('viewer', { customers: 'read' }))).not.toContain(
+      '/rendelesek/vevok',
+    )
+    expect(utak('viewer', szintek('viewer', { customers: 'write' }))).toContain(
+      '/rendelesek/vevok',
+    )
+    expect(utak('viewer', szintek('viewer', { products: 'write' }))).toContain(
+      '/rendelesek/termekek',
+    )
+  })
+})
+
+describe('visibleNav — a kódolt alsó korlát megmarad (ÉS-kapcsolat)', () => {
+  it('a Napi lista HR-adat: az operátor `attendance: write` szintje sem hozza elő', () => {
+    expect(utak('operator', szintek('operator', { attendance: 'write' }))).not.toContain(
+      '/jelenlet/napi',
+    )
+  })
+
+  it('a Dolgozók képernyő adminjog: az operátor `users: write` szintje sem hozza elő', () => {
+    expect(utak('operator', szintek('operator', { users: 'write' }))).not.toContain(
+      '/beallitasok/felhasznalok',
+    )
+  })
+
+  it('a Munkanaptár és a Jogosultságok adminjog: a `settings: write` sem hozza elő', () => {
+    const lathato = utak('operator', szintek('operator', { settings: 'write' }))
+    expect(lathato).not.toContain('/beallitasok/munkanaptar')
+    expect(lathato).not.toContain('/beallitasok/jogosultsagok')
+  })
+
+  it('az admin mindent lát — a teljes jogú szintlistával', () => {
+    const lathato = utak('admin', fullLevels())
+    expect(lathato).toContain('/jelenlet/napi')
+    expect(lathato).toContain('/beallitasok/felhasznalok')
+    expect(lathato).toContain('/rendelesek/vevok')
+    expect(lathato).toContain('/dokumentumok/szallitolevel')
+  })
+})
+
+describe('visibleNav — üres csoport nem marad a menüben', () => {
+  it('a mindenre `none` szintlistával a megtekintőnek nincs erőforrás-kötött pontja', () => {
+    const semmi = szintek('viewer', {
+      customers: 'none',
+      products: 'none',
+      orders: 'none',
+      settings: 'none',
+    })
+    expect(utak('viewer', semmi)).not.toContain('/rendelesek')
+  })
+})

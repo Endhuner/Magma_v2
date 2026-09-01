@@ -16,10 +16,29 @@
  * csak a felület felét adja — jogosultságot NEM ad.
  *
  * SZABÁLY (8. terv 3. feladata): a `roles` mellé az elemek megkapják, MELYIK
- * szerver-erőforrást használják (`resource`). A menü ebből és a szervertől
- * kapott szintekből számol (`visibleNav`), tehát nem lehet olyan menüpont,
- * amit a szerver úgyis 403-cal utasítana el. Aminek nincs `resource`-a, az
- * vagy még üres oldal, vagy csak kódolt adminjoggal védett végpontot hív.
+ * szerver-erőforrást használják (`resource`) és milyen szinten (`need`). A menü
+ * ebből és a szervertől kapott szintekből számol (`visibleNav`), tehát nem
+ * lehet olyan menüpont, amit a szerver úgyis 403-cal utasítana el. Aminek nincs
+ * `resource`-a, az vagy még üres oldal, vagy csak kódolt adminjoggal védett
+ * végpontot hív.
+ *
+ * SZABÁLY (4.1.1 — a kapcsolók VALÓDIAK): a `roles` lista CSAK ott szűkít, ahol
+ * a szerveren is áll kézzel írt szerep-őr. Korábban ide be volt drótozva, hogy
+ * a Rendelések `['admin','viewer']` — emiatt az admin hiába adott az operátornak
+ * `orders: read`-et (a szerveren 403-ról 200-ra váltott), a menüpont nem jelent
+ * meg: a kapcsoló NÉMÁN nyitotta meg az API-t. Most a matrix-vezérelt
+ * erőforrásoknál a `roles` `ALL`, és a szint dönt. Ahol marad `A` vagy `AO`, ott
+ * a szerver oldalán is van kódolt korlát:
+ *
+ *   /jelenlet/napi          → requireRole('admin')  (mások munkaideje HR-adat)
+ *   /jelenlet               → a kioszk a műhelyé, nincs mátrix-sora
+ *   /beallitasok/*          → adminjogú képernyők (users/settings írás)
+ *   a Gyártás/Készlet AO-i  → még nincs szerver-erőforrásuk
+ *
+ * SZABÁLY (`need`): a TÖRZSADAT-KÉPERNYŐK `write` szintet kérnek. A megtekintő
+ * alapból `customers: read`-et kap, mert a rendelés-űrlap vevőválasztójához
+ * kell — ettől még nem szabad megkapnia a Vevők szerkesztő-képernyőt. A két
+ * dolog két szint, nem két hardveres szereplista.
  */
 import type { Icon } from '@phosphor-icons/react'
 import {
@@ -40,9 +59,12 @@ import type { UserRole } from '@/lib/auth'
 export interface NavItem {
   path: string
   label: string
+  /** KÓDOLT alsó korlát — csak ott szűkít, ahol a szerveren is szerep-őr áll. */
   roles: UserRole[]
   /** Az oldal fő szerver-erőforrása (a jogosultság-mátrix sora). */
   resource?: PermissionResource
+  /** Milyen szint kell a menüponthoz. Alapértelmezés: `read`. */
+  need?: 'read' | 'write'
 }
 
 export interface NavGroup {
@@ -54,6 +76,8 @@ export interface NavGroup {
   path?: string
   /** Almenü nélküli fő elem erőforrása. */
   resource?: PermissionResource
+  /** Almenü nélküli fő elem kért szintje. Alapértelmezés: `read`. */
+  need?: 'read' | 'write'
   /** Almenüs fő elemnél. */
   items?: NavItem[]
 }
@@ -82,26 +106,28 @@ export const NAV: NavGroup[] = [
     key: 'jelenlet',
     label: 'Jelenlét',
     icon: Clock,
-    roles: AO,
+    roles: ALL,
     items: [
+      // A kioszk a MŰHELYÉ — nincs mátrix-sora, marad kódolt szereplista.
       { path: '/jelenlet', label: 'Kioszk', roles: AO },
       // Mások munkaideje HR-adat — a Napi lista csak adminnak (spec 5.5).
       { path: '/jelenlet/napi', label: 'Napi lista', roles: A, resource: 'attendance' },
       // Admin bárkiét, operátor CSAK a sajátját — a backend az employeeId-t a
       // JWT-ből veszi, nem a kérésből (spec 5.5).
-      { path: '/jelenlet/havi-iv', label: 'Havi ív', roles: AO, resource: 'attendance' },
-      { path: '/jelenlet/szabadsagok', label: 'Szabadságok', roles: AO, resource: 'leave' },
+      { path: '/jelenlet/havi-iv', label: 'Havi ív', roles: ALL, resource: 'attendance' },
+      { path: '/jelenlet/szabadsagok', label: 'Szabadságok', roles: ALL, resource: 'leave' },
     ],
   },
   {
     key: 'rendelesek',
     label: 'Rendelések',
     icon: ClipboardText,
-    roles: AV,
+    roles: ALL,
     items: [
-      { path: '/rendelesek', label: 'Rendelések', roles: AV, resource: 'orders' },
-      { path: '/rendelesek/vevok', label: 'Vevők', roles: A, resource: 'customers' },
-      { path: '/rendelesek/termekek', label: 'Termékek', roles: A, resource: 'products' },
+      { path: '/rendelesek', label: 'Rendelések', roles: ALL, resource: 'orders' },
+      // Törzsadat-szerkesztő: ÍRÁS kell hozzá (ld. a fejléc `need` szabályát).
+      { path: '/rendelesek/vevok', label: 'Vevők', roles: ALL, resource: 'customers', need: 'write' },
+      { path: '/rendelesek/termekek', label: 'Termékek', roles: ALL, resource: 'products', need: 'write' },
     ],
   },
   {
@@ -120,12 +146,12 @@ export const NAV: NavGroup[] = [
     key: 'dokumentumok',
     label: 'Dokumentumok',
     icon: Files,
-    roles: AO,
+    roles: ALL,
     items: [
-      { path: '/dokumentumok/szallitolevel', label: 'Szállítólevél / CMR', roles: A, resource: 'pdf-document' },
+      { path: '/dokumentumok/szallitolevel', label: 'Szállítólevél / CMR', roles: ALL, resource: 'pdf-document' },
       // Az etikett a MŰHELYÉ — saját erőforrás, ami nem nyitja meg a listákat.
-      { path: '/dokumentumok/etikett', label: 'Etikett', roles: AO, resource: 'pdf-label' },
-      { path: '/dokumentumok/urlapok', label: 'Kitöltendő űrlapok', roles: A, resource: 'pdf-document' },
+      { path: '/dokumentumok/etikett', label: 'Etikett', roles: ALL, resource: 'pdf-label' },
+      { path: '/dokumentumok/urlapok', label: 'Kitöltendő űrlapok', roles: ALL, resource: 'pdf-document' },
     ],
   },
   {
@@ -148,8 +174,9 @@ export const NAV: NavGroup[] = [
     items: [
       { path: '/beallitasok/felhasznalok', label: 'Felhasználók', roles: A, resource: 'users' },
       { path: '/beallitasok/sablonok', label: 'Sablonok', roles: A, resource: 'templates' },
-      { path: '/beallitasok/munkanaptar', label: 'Munkanaptár', roles: A, resource: 'settings' },
-      { path: '/beallitasok/jogosultsagok', label: 'Jogosultságok', roles: A, resource: 'settings' },
+      // Írás-képernyő, a PUT /settings/:key adminjogú (CODED_CAPS.settings).
+      { path: '/beallitasok/munkanaptar', label: 'Munkanaptár', roles: A, resource: 'settings', need: 'write' },
+      { path: '/beallitasok/jogosultsagok', label: 'Jogosultságok', roles: A, resource: 'settings', need: 'write' },
       { path: '/beallitasok/riportok', label: 'Riportok', roles: A },
       { path: '/beallitasok/mentett', label: 'Mentett fájlok', roles: A },
       { path: '/beallitasok/lomtar', label: 'Lomtár', roles: A },
@@ -164,7 +191,10 @@ export const NAV: NavGroup[] = [
  */
 export function flatNav(): NavItem[] {
   return NAV.flatMap(
-    (g) => g.items ?? [{ path: g.path!, label: g.label, roles: g.roles, resource: g.resource }],
+    (g) =>
+      g.items ?? [
+        { path: g.path!, label: g.label, roles: g.roles, resource: g.resource, need: g.need },
+      ],
   )
 }
 
@@ -181,13 +211,20 @@ export function defaultPathFor(role: UserRole | null): string {
 
 /**
  * A szerepkör számára látható menü. KÉT feltétel ÉS-kapcsolata: a kódolt
- * `roles` halmaz ÉS a szervertől kapott szint (`levels`) — utóbbi csak
- * elvehet. Az üresre szűkült csoport eltűnik, nem marad üres nyíl.
+ * `roles` halmaz ÉS a szervertől kapott szint (`levels`, a kért `need`-en).
+ * A `roles` a kódolt alsó korlát (ahol a szerveren is van szerep-őr), a szint
+ * pedig az admin által állítható mátrix — ez utóbbi ELVEHET és ADHAT is, mert
+ * a mátrix-vezérelt erőforrásoknál a szerveren ő az egyetlen kapu. Az üresre
+ * szűkült csoport eltűnik, nem marad üres nyíl.
  */
 export function visibleNav(role: UserRole | null, levels: RoleLevels): NavGroup[] {
-  const lathato = (item: { roles: UserRole[]; resource?: PermissionResource }): boolean =>
+  const lathato = (item: {
+    roles: UserRole[]
+    resource?: PermissionResource
+    need?: 'read' | 'write'
+  }): boolean =>
     (role === null || item.roles.includes(role)) &&
-    (item.resource === undefined || levelAllows(levels[item.resource], 'read'))
+    (item.resource === undefined || levelAllows(levels[item.resource], item.need ?? 'read'))
 
   return NAV.filter((g) => role === null || g.roles.includes(role))
     .map((g) => (g.items ? { ...g, items: g.items.filter(lathato) } : g))

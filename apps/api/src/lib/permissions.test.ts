@@ -7,7 +7,14 @@
  * az őr.
  */
 import { beforeEach, describe, expect, it } from 'vitest'
-import { DEFAULT_ROLE_PERMISSIONS, PERMISSION_RESOURCES } from '@produktivpro/contracts'
+import {
+  CODED_CAPS,
+  DEFAULT_ROLE_PERMISSIONS,
+  PERMISSION_RESOURCES,
+  capAllows,
+  type PermissionLevel,
+  type PermissionResource,
+} from '@produktivpro/contracts'
 import type { FastifyInstance } from 'fastify'
 import { buildTestApp, seedCustomer, sessionCookies } from '../test/helpers.js'
 import { getSqlite } from '../db/connection.js'
@@ -325,5 +332,77 @@ describe('GET /permissions/me', () => {
   it('munkamenet nélkül 401', async () => {
     const res = await app.inject({ method: 'GET', url: '/api/v1/permissions/me' })
     expect(res.statusCode).toBe(401)
+  })
+})
+
+/**
+ * A KÓDOLT FELSŐ KORLÁT (`CODED_CAPS`) igazsága — a HAMIS doksi-szabály helyett
+ * (8. visszajelzési pont, 4.1.1).
+ *
+ * A fájlok fejlécében korábban az állt, hogy „a mátrix SOHA nem ad jogot, csak
+ * elvesz". Ez HÁROM erőforrásra nem volt igaz (`orders`, `customers`,
+ * `products` nem ad `permissions` blokkot a `crudFactory`-nak, tehát ott a
+ * mátrix az EGYETLEN kapu), és semmi nem őrizte a mondatot.
+ *
+ * A szabály most a `CODED_CAPS` táblában él, nem prózában — ez a teszt pedig
+ * MEGMÉRI minden sorát a valódi végpontokon. A `KAPU_PROBA` teljességi
+ * állítása miatt egy ÚJ cap-sor teszt nélkül nem kerülhet be.
+ */
+describe('CODED_CAPS — a kódolt felső korlát tényleg zár', () => {
+  const KAPU_PROBA: Record<
+    string,
+    { szint: PermissionLevel; keres: () => Promise<{ statusCode: number }> }
+  > = {
+    // cap: 'none' — a dolgozói törzs MINDEN végpontja adminjogot kér.
+    users: {
+      szint: 'read',
+      keres: () => app.inject({ method: 'GET', url: '/api/v1/users', cookies: operator }),
+    },
+    // cap: 'read' — sablont létrehozni/módosítani/törölni csak admin tud.
+    templates: {
+      szint: 'write',
+      keres: () =>
+        app.inject({
+          method: 'POST',
+          url: '/api/v1/document-templates',
+          cookies: operator,
+          payload: { kind: 'delivery', name: 'X', body: '<p>x</p>', styles: '', layout: {}, translations: {} },
+        }),
+    },
+    // cap: 'read' — a beállítások ÍRÁSA mindig adminjog.
+    settings: {
+      szint: 'write',
+      keres: () =>
+        app.inject({
+          method: 'PUT',
+          url: '/api/v1/settings/work-calendar',
+          cookies: operator,
+          payload: { holidays: [], workdays: [] },
+        }),
+    },
+  }
+
+  it('a tábla MINDEN sorához tartozik mérés — új cap teszt nélkül nem kerülhet be', () => {
+    expect(Object.keys(KAPU_PROBA).sort()).toEqual(Object.keys(CODED_CAPS).sort())
+  })
+
+  for (const [resource, { szint, keres }] of Object.entries(KAPU_PROBA)) {
+    it(`a \`${resource}\` korlátja fölé állított \`${szint}\` sem nyit meg semmit`, async () => {
+      const cap = CODED_CAPS[resource as PermissionResource]
+      expect(cap, `${resource} nincs a CODED_CAPS-ban`).toBeDefined()
+      expect(capAllows(resource as PermissionResource, szint)).toBe(false)
+
+      await operatorSzint(resource, szint)
+      expect((await keres()).statusCode).toBe(403)
+    })
+  }
+
+  it('a korlát ALATTI szintet viszont engedi — a cap nem tiltja le az egész sort', () => {
+    expect(capAllows('templates', 'read')).toBe(true)
+    expect(capAllows('settings', 'read')).toBe(true)
+    // Ahol nincs kódolt korlát, ott a mátrix az EGYETLEN kapu — és AD jogot.
+    expect(capAllows('orders', 'write')).toBe(true)
+    expect(capAllows('customers', 'write')).toBe(true)
+    expect(capAllows('products', 'write')).toBe(true)
   })
 })
