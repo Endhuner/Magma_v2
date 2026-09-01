@@ -2,7 +2,7 @@
   "name": "@produktivpro/contracts",
   "private": true,
   "type": "module",
-  "version": "4.1.1",
+  "version": "4.1.2",
   "description": "Sémából generált Zod-sémák és TS-típusok. A generated/ mappát az 'npm run contracts' állítja elő, ne szerkeszd kézzel.",
   "sideEffects": false,
   "main": "./src/index.ts",

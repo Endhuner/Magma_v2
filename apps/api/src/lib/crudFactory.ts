@@ -163,6 +163,13 @@ const listQuerySchema = z.object({
   from: z.string().trim().min(1).max(40).optional(),
   to: z.string().trim().min(1).max(40).optional(),
   status: z.string().trim().min(1).max(200).optional(),
+  /**
+   * Vevőre szűkítés. Ott hat, ahol a táblának VAN `customerId` oszlopa —
+   * nincs hozzá külön kapcsoló, mert a mező neve önmagában egyértelmű.
+   * Kliens-oldali szűrés helyett SZERVER-oldali: különben a `total` a
+   * szűretlen halmazra vonatkozna, és a lista-plafon (500) némán vágna.
+   */
+  customerId: z.string().trim().min(1).max(64).optional(),
   sort: z.string().trim().min(1).max(60).optional(),
   limit: z.coerce.number().int().min(1).max(MAX_LIMIT).optional(),
   offset: z.coerce.number().int().min(0).optional(),
@@ -374,6 +381,10 @@ export function registerCrudRoutes<TInsert extends ZodTypeAny, TUpdate extends Z
       if (values.length > 0) {
         conditions.push(or(...values.map((v) => eq(columns[statusField] as SQLiteColumn, v))) as SQL)
       }
+    }
+
+    if (query.customerId !== undefined && columns.customerId) {
+      conditions.push(eq(columns.customerId, query.customerId))
     }
 
     const where = conditions.length > 0 ? and(...conditions) : undefined

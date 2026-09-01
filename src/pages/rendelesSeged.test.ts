@@ -21,6 +21,7 @@ import {
   isoDatum,
   nezetIr,
   nezetOlvas,
+  csonkolasUzenet,
   osszesito,
   oszlopokIr,
   oszlopokOlvas,
@@ -389,5 +390,33 @@ describe('év-szűrés (8. terv, 7. pont)', () => {
     expect(valasztottEv('2026-01-01', '2026-12-31')).toBe('2026')
     expect(valasztottEv('2026-01-01', '2026-06-30')).toBe('')
     expect(valasztottEv('', '')).toBe('')
+  })
+})
+
+/**
+ * Csonkolás-figyelmeztetés (4. visszajelzési pont).
+ *
+ * A lista `limit: 500`-zal kérdez, a szerver `MAX_LIMIT`-je is 500. Az 501.
+ * rendeléstől az összesítő a MEGVÁGOTT halmazt összegezné — és a felhasználó
+ * pont az ANYAGMENNYISÉG alapján rendel alapanyagot. Némán csonkolni tilos.
+ */
+describe('csonkolás-figyelmeztetés', () => {
+  it('501 rendelésnél megmondja, hány sor maradt ki', () => {
+    expect(csonkolasUzenet(500, 501)).toBe(
+      'FIGYELEM: csak az első 500 rendelés van betöltve, 1 sor kimaradt az összesítőből. ' +
+        'Szűkíts a szűrőkkel (év, állapot, vevő, keresés), hogy a mennyiségek teljesek legyenek.',
+    )
+  })
+
+  it('a nagy számokat magyarul tagolja', () => {
+    expect(csonkolasUzenet(500, 1834)).toContain('1334 sor kimaradt')
+    expect(csonkolasUzenet(500, 12500)).toContain('12\u00a0000 sor kimaradt')
+  })
+
+  it('nincs figyelmeztetés, amíg minden sor benne van', () => {
+    expect(csonkolasUzenet(32, 32)).toBeNull()
+    expect(csonkolasUzenet(500, 500)).toBeNull()
+    // Védekezés: a `total` sosem lehet kisebb a betöltöttnél, de ha mégis, nem hazudunk.
+    expect(csonkolasUzenet(500, 0)).toBeNull()
   })
 })

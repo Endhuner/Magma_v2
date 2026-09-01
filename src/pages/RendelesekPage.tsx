@@ -55,6 +55,7 @@ import {
   RENDEZHETO,
   VEG_ALLAPOTOK,
   allapotokRendezve,
+  csonkolasUzenet,
   datumMegjelenit,
   evTartomany,
   evekHataridobol,
@@ -325,6 +326,9 @@ export function RendelesekPage(): ReactElement {
     status: nezet.allapotok.join(','),
     from: nezet.from,
     to: nezet.to,
+    // A vevőszűrés is a SZERVEREN történik: így a `total` a szűrt halmazra
+    // vonatkozik, és mérhető, hogy a 500-as oldal levágott-e valamit.
+    customerId: nezet.vevoId,
     sort: nezet.sort,
     limit: 500,
   })
@@ -343,12 +347,13 @@ export function RendelesekPage(): ReactElement {
   const termekLista = termekek.data?.items ?? []
   const evek = evekHataridobol(evekLista.data?.items ?? [])
 
-  const items = (data?.items ?? []).filter(
-    (sor) => nezet.vevoId === '' || sor.customerId === nezet.vevoId,
-  )
+  const items = data?.items ?? []
   const oszlopok = oszlopNezet.oszlopok
   // Az összesítő a LÁTHATÓ, szűrt halmazra számol — ld. `osszesito` fejléce.
   const osszegzes = osszesito(items, oszlopok)
+  // …és ha a szerver 500-as plafonja levágott sorokat, azt KIMONDJUK: az
+  // anyagmennyiség alapján alapanyagot rendelnek, néma csonkolás nem fér bele.
+  const csonkolva = data === undefined ? null : csonkolasUzenet(items.length, data.total)
   // A legördülő MENTETT készletet mutat, ha a látható oszlopok pontosan egy
   // készlettel egyeznek. Külön „aktív id"-t nem tárolunk: két érték helyett egy,
   // és nincs mit szinkronban tartani.
@@ -593,7 +598,7 @@ export function RendelesekPage(): ReactElement {
         </label>
         <div className="flex-1" />
         <span className="text-[13px] text-fg-2">
-          {data ? `${items.length}${nezet.vevoId === '' ? '' : ` / ${data.total}`} rendelés` : ''}
+          {data ? `${items.length}${csonkolva === null ? '' : ` / ${data.total}`} rendelés` : ''}
         </span>
         {irhat && (
           <button type="button" onClick={ujRendelesIndit} className={BTN}>
@@ -731,6 +736,18 @@ export function RendelesekPage(): ReactElement {
         </table>
       </div>
 
+      {/* A csonkolás-figyelmeztetés az összecsukható összesítőn KÍVÜL áll: egy
+          csukott `<details>`-ben elrejtve pont az nem érné el a felhasználót,
+          akinek szól. */}
+      {csonkolva !== null && (
+        <p
+          role="alert"
+          className="rounded-[var(--radius-lg)] border border-bad bg-bad-soft px-[14px] py-[10px] text-[13px] font-medium text-bad"
+        >
+          {csonkolva}
+        </p>
+      )}
+
       {/* 5. pont: összesítő a lista ALJÁN. Natív `<details>` — összecsukható
           állapot JavaScript nélkül. */}
       <details className="rounded-[var(--radius-lg)] border border-border bg-surface">
@@ -741,7 +758,9 @@ export function RendelesekPage(): ReactElement {
             {osszegzes.osszesen.db} rendelés ·{' '}
             {osszegzes.osszesen.mennyiseg.toLocaleString('hu-HU')} db
           </span>
-          <span className="text-[12px] text-fg-2">— a szűrt sorokra</span>
+          <span className={`text-[12px] ${csonkolva === null ? 'text-fg-2' : 'font-medium text-bad'}`}>
+            {csonkolva === null ? '— a szűrt sorokra' : `— CSAK az első ${items.length} sorra!`}
+          </span>
         </summary>
         <div className="overflow-x-auto">
           <table className="w-full border-collapse">

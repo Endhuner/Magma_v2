@@ -494,3 +494,21 @@ export function valasztottEv(from: string, to: string): string {
   const ev = from.slice(0, 4)
   return from === `${ev}-01-01` && to === `${ev}-12-31` ? ev : ''
 }
+
+/**
+ * Csonkolás-figyelmeztetés az összesítőhöz (`null`, ha nincs mit jelezni).
+ *
+ * A lista egy oldalt kér (`limit: 500`), és a szerver `MAX_LIMIT`-je is 500.
+ * Efölött az összesítő a MEGVÁGOTT halmazt összegezné — a darabszám ÉS az
+ * anyagmennyiség is némán hibás lenne, pedig a felhasználó ez alapján rendel
+ * alapanyagot. Inkább kimondjuk, mint hogy pontosnak látsszon.
+ */
+export function csonkolasUzenet(betoltott: number, osszes: number): string | null {
+  const kimaradt = osszes - betoltott
+  if (kimaradt <= 0) return null
+  return (
+    `FIGYELEM: csak az első ${betoltott.toLocaleString('hu-HU')} rendelés van betöltve, ` +
+    `${kimaradt.toLocaleString('hu-HU')} sor kimaradt az összesítőből. ` +
+    'Szűkíts a szűrőkkel (év, állapot, vevő, keresés), hogy a mennyiségek teljesek legyenek.'
+  )
+}

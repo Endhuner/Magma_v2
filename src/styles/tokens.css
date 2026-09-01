@@ -152,13 +152,20 @@
   background: color-mix(in srgb, var(--ink) 13%, var(--surface));
 }
 
-/* A hat rendelés-állapot (53. döntés) — a készletet a schema.ts ORDER_STATUSES őrzi. */
+/* A hat rendelés-állapot (53. döntés) — a készletet a schema.ts ORDER_STATUSES őrzi.
+ *
+ * HAT KÜLÖN HANGSÚLY, nem hat árnyalatnyi szürke: a tinták a színkör hat
+ * távoli pontjáról jönnek (semleges · agyag · zöld · kék · szilva · okker).
+ * Halvány keverésben a világosság-különbség összeugrik, a HUE nem — ezért a
+ * korábbi „két szürke + két kékesszürke" készlet nem volt megkülönböztethető.
+ * Mindegyik tinta elég sötét ahhoz, hogy a jelvény saját tintás szövege a
+ * 13%-os hátterén is AA maradjon (mért: 4.55–5.9 : 1). */
 .pp-status[data-status='Felvéve'] { --ink: #6e6a60; }
 .pp-status[data-status='Gyártásban'] { --ink: #c15f3c; }
-.pp-status[data-status='Kész'] { --ink: #4f6f52; }
-.pp-status[data-status='Kiszállítva'] { --ink: #4a5c72; }
-.pp-status[data-status='Számlázva'] { --ink: #3a4a5e; }
-.pp-status[data-status='Szünetel'] { --ink: #7a7060; }
+.pp-status[data-status='Kész'] { --ink: #37703f; }
+.pp-status[data-status='Kiszállítva'] { --ink: #2b6490; }
+.pp-status[data-status='Számlázva'] { --ink: #7a3f8a; }
+.pp-status[data-status='Szünetel'] { --ink: #7f5a0c; }
 
 .dark .pp-status {
   color: color-mix(in srgb, var(--ink) 62%, #ffffff);
@@ -168,23 +175,35 @@
 /* -------------------------------------------------------------------------
  * Rendelés-SOROK — az egész sor viseli az állapot színét (8. terv 6. pont).
  *
- * Ugyanaz a tinta, mint a jelvényé (egy fogalom = egy szín), de a keverési
- * arány oszloponként külön hangolt: a felület `--fg-2` másodlagos szövege az
- * EGYETLEN szűk keresztmetszet — világos témában már 12% fölött AA alá esne.
- * A mért értékek (13 px szöveg, WCAG 4.5 a küszöb):
- *   világos: fg ≥ 13.9, fg-2 ≥ 4.51 · sötét: fg ≥ 10.5, fg-2 ≥ 4.67
+ * Ugyanaz a tinta, mint a jelvényé (egy fogalom = egy szín). Az Állapot oszlop
+ * ELREJTHETŐ (mentett oszlopkészletek), tehát mind a HAT állapotnak látszania
+ * kell pusztán a sor színéből — nem csak a felhasználó által külön kért
+ * `Gyártásban` ↔ `Kész` párnak.
  *
- * A `Gyártásban` és a `Kész` KÜLÖN kérés volt: agyag ↔ zöld, ellentétes
- * árnyalat (ΔE 5.8 világosban, 16.5 sötétben), és a sor bal élén teljes
- * telítettségű állapot-csík — ott nincs szöveg, tehát nincs kontraszt-ár.
- * A csík az, ami ránézésre eldönti a kettőt.
+ * A méréseket a `tokens.test.ts` végzi: kiszámolja a `color-mix` eredményét,
+ * és két dolgot őriz — minden pár és a sima felület között ΔE > 5 (CIE76),
+ * és a soron a szöveg AA marad (4.5:1). Mért ΔE-minimum: 5.49 (világos),
+ * 10.03 (sötét); korábban 1.34, illetve 2.49 volt — onnan a „minden sor fehér"
+ * panasz.
+ *
+ * A `--fg-2` felülírása ITT a kulcs: a globális #6e6a60 fehéren csak 5.39:1,
+ * ezért 13% keverés fölött a sor szövege AA alá esett — ez fogta be a hat
+ * árnyalatot egyetlen halvány sávba. A soron belül a másodlagos szöveg SÖTÉTEBB
+ * tintát kap (a hierarchia megmarad, a kontraszt NŐ), és így van hely a
+ * megkülönböztethető keveréshez.
  * ---------------------------------------------------------------------- */
 .pp-row {
   --ink: var(--fg-2);
   --row-mix: 6%;
   --row-mix-hover: 11%;
+  /* Csak a színezett soron belül — a globális `--fg-2` érintetlen. */
+  --fg-2: #615d54;
 
   background: color-mix(in srgb, var(--ink) var(--row-mix), var(--surface));
+}
+
+.dark .pp-row {
+  --fg-2: #b5aea0;
 }
 
 .pp-row:hover {
@@ -204,19 +223,24 @@
   box-shadow: inset 3px 0 0 var(--ink);
 }
 
-.pp-row[data-status='Felvéve'] { --ink: #6e6a60; --row-mix: 5%; --row-mix-hover: 10%; }
-.pp-row[data-status='Gyártásban'] { --ink: #c15f3c; --row-mix: 12%; --row-mix-hover: 18%; }
-.pp-row[data-status='Kész'] { --ink: #4f6f52; --row-mix: 12%; --row-mix-hover: 18%; }
-.pp-row[data-status='Kiszállítva'] { --ink: #4a5c72; --row-mix: 6%; --row-mix-hover: 11%; }
-.pp-row[data-status='Számlázva'] { --ink: #3a4a5e; --row-mix: 11%; --row-mix-hover: 17%; }
-.pp-row[data-status='Szünetel'] { --ink: #7a7060; --row-mix: 9%; --row-mix-hover: 14%; }
+/* Világos téma. A mért háttér (fehér felületen) a sor mögött:
+ *   Felvéve 241,240,239 · Gyártásban 246,233,228 · Kész 225,234,226
+ *   Kiszállítva 221,230,237 · Számlázva 235,226,237 · Szünetel 233,227,214 */
+.pp-row[data-status='Felvéve'] { --ink: #6e6a60; --row-mix: 10%; --row-mix-hover: 16%; }
+.pp-row[data-status='Gyártásban'] { --ink: #c15f3c; --row-mix: 14%; --row-mix-hover: 20%; }
+.pp-row[data-status='Kész'] { --ink: #37703f; --row-mix: 15%; --row-mix-hover: 21%; }
+.pp-row[data-status='Kiszállítva'] { --ink: #2b6490; --row-mix: 16%; --row-mix-hover: 22%; }
+.pp-row[data-status='Számlázva'] { --ink: #7a3f8a; --row-mix: 15%; --row-mix-hover: 21%; }
+.pp-row[data-status='Szünetel'] { --ink: #7f5a0c; --row-mix: 17%; --row-mix-hover: 23%; }
 
 /* Sötét téma: KÜLÖN hangolt arányok, nem ugyanazok. A sötét felület elnyeli a
- * tintát, ezért nagyjából kétszeres keverés kell ugyanahhoz a láthatósághoz —
- * és itt a `--fg-2` (#a69f91) világosabb, tehát több hely is van rá. */
-.dark .pp-row[data-status='Felvéve'] { --row-mix: 8%; --row-mix-hover: 14%; }
+ * tintát, ezért nagyjából kétszeres keverés kell ugyanahhoz a láthatósághoz.
+ * A mért háttér (#232019 felületen):
+ *   Felvéve 50,47,39 · Gyártásban 73,47,33 · Kész 40,53,35
+ *   Kiszállítva 37,51,58 · Számlázva 58,40,54 · Szünetel 61,48,21 */
+.dark .pp-row[data-status='Felvéve'] { --row-mix: 20%; --row-mix-hover: 28%; }
 .dark .pp-row[data-status='Gyártásban'] { --row-mix: 24%; --row-mix-hover: 34%; }
-.dark .pp-row[data-status='Kész'] { --row-mix: 24%; --row-mix-hover: 34%; }
-.dark .pp-row[data-status='Kiszállítva'] { --row-mix: 10%; --row-mix-hover: 18%; }
-.dark .pp-row[data-status='Számlázva'] { --row-mix: 22%; --row-mix-hover: 30%; }
-.dark .pp-row[data-status='Szünetel'] { --row-mix: 14%; --row-mix-hover: 22%; }
+.dark .pp-row[data-status='Kész'] { --row-mix: 26%; --row-mix-hover: 34%; }
+.dark .pp-row[data-status='Kiszállítva'] { --row-mix: 28%; --row-mix-hover: 36%; }
+.dark .pp-row[data-status='Számlázva'] { --row-mix: 26%; --row-mix-hover: 34%; }
+.dark .pp-row[data-status='Szünetel'] { --row-mix: 28%; --row-mix-hover: 36%; }

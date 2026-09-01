@@ -42,6 +42,8 @@ export interface ListParams {
   from?: string
   to?: string
   status?: string
+  /** Vevőre szűkítés — a szerver szűr, nem a betöltött oldal. */
+  customerId?: string
   /** `mezo` vagy `-mezo` (csökkenő). */
   sort?: string
   limit?: number

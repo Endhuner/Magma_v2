@@ -22,6 +22,10 @@ export default defineConfig({
   // nincs globális `React`); a vite.config.ts-ben ezt a react-plugin adja.
   esbuild: { jsx: 'automatic' },
   test: {
+    // A `tokens.test.ts` a CSS-t `?raw`-val olvassa be, hogy KISZÁMOLHASSA az
+    // állapot-színeket. Vitest alapból üres sztringet ad minden CSS-importra —
+    // enélkül a mérés vakon zöld lenne.
+    css: true,
     include: ['apps/**/src/**/*.test.ts', 'packages/**/src/**/*.test.ts', 'src/**/*.test.{ts,tsx}', 'scripts/**/*.test.ts'],
     exclude: ['**/node_modules/**', 'docs/**', 'design/**', '**/dist/**'],
   },
