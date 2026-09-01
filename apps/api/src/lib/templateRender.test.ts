@@ -159,6 +159,62 @@ describe('loadTemplateJob — címkék', () => {
     // nettoKg: (320 g / 1000) × 750 db = 240 kg; bruttó: 480 × (15/30) = 240
     expect(p1.fields.nettoKg).toBe(240)
     expect(p1.fields.bruttoKg).toBe(240)
+    expect(job.warnings).toEqual([])
+  })
+
+  /* --- 9. terv: a db/doboz BEFAGYASZTÁSA és a két címke egységesítése --- */
+
+  it('a rendelésen BEFAGYASZTOTT db/doboz nyer a termék MAI értékével szemben', () => {
+    const id = seedForest()
+    const s = getSqlite()
+    // A rendelés 1500 db / 30 doboz, a rögzítéskori db/doboz 50 volt.
+    s.prepare(`UPDATE orders SET pieces_per_box = 50 WHERE id = ?`).run(id.order)
+    // A termék db/doboza AZÓTA 120-ra változott — a régi papír ettől nem lehet más.
+    s.prepare(`UPDATE products SET pieces_per_box = 120 WHERE id = ?`).run(id.product)
+
+    const doboz = loadTemplateJob('box-label', id.order)
+    expect((doboz.labels ?? [])[0].fields.piecesPerBox).toBe(50)
+    // doboz-súly: 320 g × 50 db = 16,0 kg (nem a 120-as érték 38,4-e)
+    expect((doboz.labels ?? [])[0].fields.boxWeight).toBe('16.0')
+
+    const raklap = loadTemplateJob('pallet-label', id.order)
+    expect((raklap.labels ?? [])[0].fields.piecesPerBox).toBe(50)
+    expect((raklap.labels ?? [])[0].fields.totalPieces).toBe(750)
+  })
+
+  it('befagyasztott érték híján a termék MAI adata a tartalék', () => {
+    const id = seedForest() // orders.pieces_per_box NULL, products.pieces_per_box 50
+    const doboz = loadTemplateJob('box-label', id.order)
+    expect((doboz.labels ?? [])[0].fields.piecesPerBox).toBe(50)
+  })
+
+  it('ismeretlen db/doboznál MINDKÉT címke ugyanúgy hallgat — nincs 0 és nincs néma 1', () => {
+    const id = seedForest()
+    getSqlite().prepare(`UPDATE products SET pieces_per_box = NULL WHERE id = ?`).run(id.product)
+
+    const doboz = loadTemplateJob('box-label', id.order)
+    // Eddig: piecesPerBox 0 és boxWeight '0.0' — két hamis szám a papíron.
+    expect((doboz.labels ?? [])[0].fields.piecesPerBox).toBe('')
+    expect((doboz.labels ?? [])[0].fields.boxWeight).toBe('')
+
+    const raklap = loadTemplateJob('pallet-label', id.order)
+    // Eddig: a raklapcímke Math.max(1, …)-gyel 1 db/dobozzal SZÁMOLT tovább,
+    // tehát ugyanaz a nyomtatás két különböző számot adott.
+    expect((raklap.labels ?? [])[0].fields.piecesPerBox).toBe('')
+    expect((raklap.labels ?? [])[0].fields.totalPieces).toBe('')
+    expect((raklap.labels ?? [])[0].fields.nettoKg).toBe('')
+    // A kitöltő az üresből kötőjelet ír — nem nullát.
+    expect(renderTemplateHtml(raklap, 'hu')).not.toContain('>0<')
+  })
+
+  it('figyelmeztet, ha a nettó súly meghaladná a bruttót — fizikailag lehetetlen papír', () => {
+    const id = seedForest()
+    // A rendelés bruttója 480 kg marad, a termék darabsúlya viszont 320 → 900 g:
+    // 1500 db × 0,9 kg = 1350 kg nettó egy 480 kg-os bruttón.
+    getSqlite().prepare(`UPDATE products SET weight_per_piece = 900 WHERE id = ?`).run(id.product)
+    const job = loadTemplateJob('pallet-label', id.order)
+    expect(job.warnings).toHaveLength(2) // két raklap, mindkettőn
+    expect(job.warnings[0]).toMatch(/nettó súly \(675 kg\) meghaladja a bruttót \(240 kg\)/)
   })
 })
 

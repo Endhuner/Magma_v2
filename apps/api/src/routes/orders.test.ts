@@ -10,6 +10,12 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { getSqlite } from '../db/connection.js'
 import { buildTestApp } from '../test/helpers.js'
 
+interface Rendeles {
+  id: string
+  updatedAt: string
+  piecesPerBox: number | null
+}
+
 interface Lista {
   items: { id: string; customerId: string }[]
   total: number
@@ -75,5 +81,95 @@ describe('GET /orders?customerId=', () => {
     ).json() as Lista
     expect(lista.items).toEqual([])
     expect(lista.total).toBe(0)
+  })
+})
+
+/**
+ * A db/doboz befagyasztása (9. terv, 1. pont).
+ *
+ * A rendelés eddig a mennyiségeket rögzítette, a nyomtatott címke viszont a
+ * terméktörzs MAI db/dobozát olvasta — egy termék-módosítás visszamenőleg
+ * hamisította a régi papírt. A befagyasztás a SZERVEREN történik, nem az
+ * űrlapon: minden hívóra hat, és nem kerülhető meg.
+ */
+describe('POST/PATCH /orders — a db/doboz befagyasztása', () => {
+  let app: Awaited<ReturnType<typeof buildTestApp>>
+
+  beforeEach(async () => {
+    app = await buildTestApp()
+    seed()
+    const conn = getSqlite()
+    conn.prepare(`update products set pieces_per_box = 100 where id = 'termek-vevo-1'`).run()
+    conn.prepare(`update products set pieces_per_box = 250 where id = 'termek-vevo-2'`).run()
+  })
+
+  async function ujRendeles(patch: Record<string, unknown>): Promise<Rendeles> {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders',
+      payload: {
+        customerId: 'vevo-1',
+        productId: 'termek-vevo-1',
+        productName: 'Fedél',
+        amountPc: 1000,
+        ...patch,
+      },
+    })
+    expect(res.statusCode).toBe(201)
+    return res.json() as Rendeles
+  }
+
+  it('felvételkor a termék MAI db/doboza rákerül a rendelésre', async () => {
+    const sor = await ujRendeles({})
+    expect(sor.piecesPerBox).toBe(100)
+  })
+
+  it('a termék KÉSŐBBI módosítása nem mozdítja el a rögzített értéket', async () => {
+    const sor = await ujRendeles({})
+    getSqlite().prepare(`update products set pieces_per_box = 120 where id = 'termek-vevo-1'`).run()
+    const ujra = (
+      await app.inject({ method: 'GET', url: `/api/v1/orders/${sor.id}` })
+    ).json() as Rendeles
+    expect(ujra.piecesPerBox).toBe(100)
+  })
+
+  it('a hívó által megadott érték nyer — nem írjuk felül a termékkel', async () => {
+    expect((await ujRendeles({ piecesPerBox: 77 })).piecesPerBox).toBe(77)
+  })
+
+  it('db/doboz nélküli terméknél üres marad — nem lesz belőle 0', async () => {
+    getSqlite().prepare(`update products set pieces_per_box = null where id = 'termek-vevo-1'`).run()
+    const sor = await ujRendeles({})
+    // A tárolt sort kérdezzük vissza: a POST válasza csak a beküldött mezőket
+    // tükrözi, az „nem tudjuk" állapot a DB-ben NULL — és az is marad.
+    const ujra = (
+      await app.inject({ method: 'GET', url: `/api/v1/orders/${sor.id}` })
+    ).json() as Rendeles
+    expect(ujra.piecesPerBox).toBeNull()
+  })
+
+  it('termék-váltáskor az ÚJ termék db/doboza kerül rá', async () => {
+    const sor = await ujRendeles({})
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/orders/${sor.id}`,
+      headers: { 'x-if-unmodified-since': sor.updatedAt },
+      payload: { customerId: 'vevo-2', productId: 'termek-vevo-2' },
+    })
+    expect(res.statusCode).toBe(200)
+    expect((res.json() as Rendeles).piecesPerBox).toBe(250)
+  })
+
+  it('termék-váltás NÉLKÜLI szerkesztés nem nyúl hozzá', async () => {
+    const sor = await ujRendeles({})
+    getSqlite().prepare(`update products set pieces_per_box = 120 where id = 'termek-vevo-1'`).run()
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/orders/${sor.id}`,
+      headers: { 'x-if-unmodified-since': sor.updatedAt },
+      payload: { status: 'Gyártásban' },
+    })
+    expect(res.statusCode).toBe(200)
+    expect((res.json() as Rendeles).piecesPerBox).toBe(100)
   })
 })

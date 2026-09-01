@@ -512,3 +512,88 @@ export function csonkolasUzenet(betoltott: number, osszes: number): string | nul
     'Szűkíts a szűrőkkel (év, állapot, vevő, keresés), hogy a mennyiségek teljesek legyenek.'
   )
 }
+
+/* ------------------------------------------------------------------ *
+ * Származtatott rendelés-mezők (9. terv, 2. pont)
+ * ------------------------------------------------------------------ */
+
+/**
+ * A rendelés-űrlap NÉGY kalkulált mezője, amit eddig KÉZZEL kellett beírni.
+ *
+ * A v3.5.1 ezeket a termék mentésekor visszamenőleg újraszámolta minden
+ * érintett rendelésen; a v4-ből a számolás teljesen kimaradt, tehát az üresen
+ * hagyott sorokat az alsó összesítő 0-ként adta össze — az anyagmennyiség
+ * alapján viszont alapanyagot rendelnek. A javítás iránya NEM a visszamenőleges
+ * átírás (az lezárt munkák adatát bántaná), hanem az, hogy FELVÉTELKOR
+ * kitöltődjön, és onnantól a rendelésé maradjon.
+ *
+ * A képletek a MEGLÉVŐ ADATBÓL vannak levezetve (2026-08-31-i éles másolat,
+ * 32 rendelés) — nem találgatás:
+ *
+ *   dobozszám    = felkerekít(darab ÷ db/doboz)                 19/19 sor egyezik
+ *   raklapszám   = felkerekít(dobozszám ÷ doboz/raklap)         17/17 sor egyezik
+ *   anyagigény   = kerekít(darab × darabsúly(g) ÷ 1000, 1 tizedes)  26/26 sor egyezik
+ *
+ * A TERVEZETT ÓRA szándékosan HIÁNYZIK innen. A spec kimondja a v3-képletet
+ * (`computePlannedProductionHours` = `(darab × ciklusidő ÷ fészekszám) ÷ 3600`),
+ * de a mai adat KÉTFELÉ ÁLL: 10 rendelés a fészekszámmal osztva jön ki, 13
+ * anélkül — sőt UGYANARRA A TERMÉKRE mindkét változatra van példa (a 4500105052
+ * fészek nélkül 278, a 4500106127 fészekkel 69). Egyik képlet sem adja vissza a
+ * tárolt értéket, tehát nincs mit levezetni: a mező KÉZI marad, nem gyártunk rá
+ * hamis alapértelmezést.
+ */
+export const SZARMAZTATOTT = ['boxesCount', 'palletsCount', 'requiredMaterialKg'] as const
+
+export type SzarmaztatottId = (typeof SZARMAZTATOTT)[number]
+
+/** A termék azon mezői, amikből a rendelés kalkulált mezői kijönnek. */
+export interface SzarmaztatoTermek {
+  piecesPerBox?: number | null
+  boxesPerPallet?: number | null
+  weightPerPiece?: number | null
+}
+
+/** Pozitív, véges szám vagy `null` — a 0 és a hiány itt UGYANAZ: nincs osztó. */
+function pozitiv(ertek: number | null | undefined): number | null {
+  return typeof ertek === 'number' && Number.isFinite(ertek) && ertek > 0 ? ertek : null
+}
+
+/**
+ * A megrendelt darabszámból és a termékből számolt mezők.
+ *
+ * `null` = NEM SZÁMOLHATÓ (hiányzik a termékadat) — nem nulla. A hívó ilyenkor
+ * üresen hagyja a mezőt; a `szam()` kötőjelet ír rá, és az összesítő sem ad
+ * hozzá 0-t egy ismeretlen értékhez.
+ */
+export function szarmaztatott(
+  darab: number,
+  termek: SzarmaztatoTermek | null | undefined,
+  /**
+   * A KÉZZEL beírt dobozszám. A raklapszám a TÉNYLEGES dobozszámból jön: ha a
+   * felhasználó felülírta a dobozokat, a raklapok arra a számra kerekítenek,
+   * nem a képlet szerintire — különben a papíron 999 doboz állna 3 raklapon.
+   */
+  keziDoboz?: number | null,
+): Record<SzarmaztatottId, number | null> {
+  const dbDoboz = pozitiv(termek?.piecesPerBox)
+  const dobozRaklap = pozitiv(termek?.boxesPerPallet)
+  const darabsulyG = pozitiv(termek?.weightPerPiece)
+  // A 0 darab ÉRVÉNYES bemenet (a mai adatban a 260094 rendelés ilyen, tárolt
+  // anyagigénye 0.0) — a hívó dönti el, hogy az ÜRES mezőre egyáltalán számol-e.
+  const ervenyesDarab = Number.isFinite(darab) && darab >= 0 ? darab : null
+
+  const boxesCount =
+    ervenyesDarab === null || dbDoboz === null ? null : Math.ceil(ervenyesDarab / dbDoboz)
+  const tenylegesDoboz = pozitiv(keziDoboz) ?? boxesCount
+  return {
+    boxesCount,
+    palletsCount:
+      tenylegesDoboz === null || dobozRaklap === null
+        ? null
+        : Math.ceil(tenylegesDoboz / dobozRaklap),
+    requiredMaterialKg:
+      ervenyesDarab === null || darabsulyG === null
+        ? null
+        : Math.round((ervenyesDarab * darabsulyG) / 100) / 10,
+  }
+}

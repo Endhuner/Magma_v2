@@ -176,7 +176,9 @@ describe('rendelés-állapotok (53. döntés)', () => {
     await runMigrations({ sqlite, log, dir: MIGRATIONS_DIR })
 
     const utana = sqlite.prepare(`SELECT * FROM orders WHERE id = 'r-teljes'`).get() as Record<string, unknown>
-    expect(utana).toEqual({ ...elotte, status: 'Gyártásban' })
+    // A `pieces_per_box` a 0005 ÚJ oszlopa: itt üres marad, mert a teszt-termék
+    // db/doboza NULL — nincs mit befagyasztani, és nem is találunk ki értéket.
+    expect(utana).toEqual({ ...elotte, status: 'Gyártásban', pieces_per_box: null })
   })
 
   it('az újraépítés után az orders MINDEN oszlopa és indexe megmarad', async () => {
@@ -201,7 +203,9 @@ describe('rendelés-állapotok (53. döntés)', () => {
         .all() as { name: string }[]
     ).map((i) => i.name)
 
-    expect(oszlopokUtana).toEqual(oszlopokElotte)
+    // A 0005 SZÁNDÉKOSAN HOZZÁTESZ egy oszlopot (`pieces_per_box`) — az őrzött
+    // invariáns az, hogy a 0003 újraépítése nem VESZÍT el semmit.
+    expect(oszlopokUtana).toEqual([...oszlopokElotte, 'pieces_per_box'])
     expect(indexekUtana).toEqual(indexekElotte)
   })
 })

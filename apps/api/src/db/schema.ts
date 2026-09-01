@@ -560,6 +560,20 @@ export const orders = sqliteTable(
     ready: text('ready').notNull().default(''),
     surfaceTreatment: text('surface_treatment').notNull().default(''),
     boxesCount: integer('boxes_count'),
+    /**
+     * A rögzítéskor BEFAGYASZTOTT db/doboz (0005 migráció).
+     *
+     * A rendelés eddig a mennyiségeket befagyasztotta (darab, doboz, raklap,
+     * bruttó súly), a NYOMTATOTT CÍMKE viszont a terméktörzs MAI db/dobozát
+     * olvasta. Egy termék-módosítás így visszamenőleg hamisította a régi
+     * címkét: 10 doboz × az új 120 db/doboz = 1200 db egy 1000 db-os
+     * rendelésen. Innentől a címke ELSŐSORBAN ezt az oszlopot használja, és
+     * csak akkor esik vissza a termékre, ha itt nincs érték (`NULL`).
+     *
+     * `NULL` = nem tudjuk (a 0005 migráció nem tudta visszaszámolni) — NEM
+     * nulla. A címke ilyenkor kötőjelet ír, nem hamis számot.
+     */
+    piecesPerBox: integer('pieces_per_box'),
     palletsCount: integer('pallets_count'),
     grossWeightKg: real('gross_weight_kg'),
     grossWeightKgRaw: text('gross_weight_kg_raw'),

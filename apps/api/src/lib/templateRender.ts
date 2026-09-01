@@ -139,6 +139,30 @@ export interface TemplatePrintJob {
   labels: Array<{ fields: Record<string, string | number> }> | null
   /** delivery/cmr: a jegy, aminek sorszám jár (50. döntés). Címkénél null. */
   sequenceEntityId: string | null
+  /**
+   * Nem fatális, de KIMONDANDÓ észrevételek a papírról — a `generate-pdf`
+   * válaszának `warnings` mezőjébe kerülnek, ahonnan a UI toastot mutat.
+   * Ugyanaz a csatorna, amit az archiválás hibája használ.
+   */
+  warnings: string[]
+}
+
+/**
+ * A címkére kerülő db/doboz: ELSŐSORBAN a rendelésen BEFAGYASZTOTT érték,
+ * tartalékként a termék MAI adata (a 0005 migráció előtti sorokhoz).
+ *
+ * `null` = nem tudjuk. A hívó ilyenkor ÜRESEN hagyja a mezőt (a `fillTemplate`
+ * kötőjelet ír), nem gyárt számot: se a doboz-címke „0 db/doboz"-a, se a
+ * raklap-címke csendes 1-gyel szorzása nem igaz állítás, és a kettő EGYAZON
+ * nyomtatásból két különböző számot adott.
+ */
+function frozenPiecesPerBox(order: Row, product: Row | undefined): number | null {
+  for (const raw of [order.piecesPerBox, product?.piecesPerBox]) {
+    if (raw === null || raw === undefined) continue
+    const n = Number(raw)
+    if (Number.isFinite(n) && n > 0) return n
+  }
+  return null
 }
 
 /**
@@ -330,6 +354,7 @@ function loadNoteJob(kind: 'delivery' | 'cmr', noteId: string): TemplatePrintJob
     data: { fields, items },
     labels: null,
     sequenceEntityId: str(note.id),
+    warnings: [],
   }
 }
 
@@ -340,7 +365,7 @@ function loadLabelJob(kind: 'box-label' | 'pallet-label', orderId: string): Temp
       `SELECT id, customer_id AS customerId, product_id AS productId, product_name AS productName,
               designation, order_number AS orderNumber, material, required_date AS requiredDate,
               amount_pc AS amountPc, boxes_count AS boxesCount, pallets_count AS palletsCount,
-              gross_weight_kg AS grossWeightKg
+              gross_weight_kg AS grossWeightKg, pieces_per_box AS piecesPerBox
          FROM orders WHERE id = ?`,
     )
     .get(orderId) as Row | undefined
@@ -363,27 +388,33 @@ function loadLabelJob(kind: 'box-label' | 'pallet-label', orderId: string): Temp
     productId: str(order.productId) || null,
   })
   const language = str(customer?.language) || 'hu'
+  // EGY forrás mindkét címkének (3. pont): a rendelésen befagyasztott db/doboz,
+  // tartalékként a termék mai értéke. Eddig a két ág külön döntött az üresről —
+  // a doboz-címke 0-t írt, a raklap-címke 1-gyel szorzott tovább.
+  const piecesPerBox = frozenPiecesPerBox(order, product)
+  const weightPerPieceG = num(product?.weightPerPiece)
 
   if (kind === 'box-label') {
-    const piecesPerBox = num(product?.piecesPerBox)
     const boxes = Math.max(1, num(order.boxesCount))
     const fields: Record<string, string | number> = {
       designation: str(order.designation),
       drawingNumber: str(product?.drawingNumber),
-      piecesPerBox,
+      piecesPerBox: piecesPerBox ?? '',
       material: str(order.material) || str(product?.material),
       orderNumber: str(order.orderNumber),
       requiredDate: formatHuDate(str(order.requiredDate)),
       customer: str(customer?.name),
       productNotes: str(product?.notes),
-      // gramm → kg, egy tizedesre (v3 boxLabelExport-képlet)
-      boxWeight: ((num(product?.weightPerPiece) / 1000) * piecesPerBox).toFixed(1),
+      // gramm → kg, egy tizedesre (v3 boxLabelExport-képlet). Ismeretlen
+      // db/doboznál nincs doboz-súly sem — a „0,0 kg" nem igaz, csak látszik annak.
+      boxWeight: piecesPerBox === null ? '' : ((weightPerPieceG / 1000) * piecesPerBox).toFixed(1),
     }
     return {
       template, language,
       data: { fields },
       labels: Array.from({ length: boxes }, () => ({ fields })),
       sequenceEntityId: null,
+      warnings: [],
     }
   }
 
@@ -395,16 +426,31 @@ function loadLabelJob(kind: 'box-label' | 'pallet-label', orderId: string): Temp
   const totalPallets = Math.max(1, num(order.palletsCount))
   const totalBoxes = Math.max(1, num(order.boxesCount))
   const boxesPerPallet = Math.max(1, num(product?.boxesPerPallet))
-  const piecesPerBox = Math.max(1, num(product?.piecesPerBox))
-  const weightPerPieceG = num(product?.weightPerPiece)
   const grossWeightKg = num(order.grossWeightKg)
 
   const labels: Array<{ fields: Record<string, string | number> }> = []
+  const warnings: string[] = []
   for (let i = 0; i < totalPallets; i += 1) {
     const isLast = i === totalPallets - 1
     const remaining = totalBoxes - i * boxesPerPallet
     const boxesOnPallet = Math.max(0, isLast ? remaining : Math.min(boxesPerPallet, remaining))
-    const totalPieces = boxesOnPallet * piecesPerBox
+    // Ismeretlen db/doboznál a raklapon lévő DARABSZÁM sem ismert — és így a
+    // nettó súly sem. Eddig itt egy néma `Math.max(1, …)` állt, ami a doboz-
+    // címke 0-jával szemben 1-gyel számolt: ugyanaz a nyomtatás két külön
+    // számot adott ugyanarra a rendelésre.
+    const totalPieces = piecesPerBox === null ? null : boxesOnPallet * piecesPerBox
+    const nettoKg = totalPieces === null ? null : Math.round((weightPerPieceG / 1000) * totalPieces)
+    const bruttoKg = Math.round(grossWeightKg * (boxesOnPallet / totalBoxes))
+    // 4. pont: fizikailag lehetetlen papír. A nettó a termék darabsúlyából
+    // számolódik, a bruttó a rendelés befagyasztott össz-súlyából — ha a kettő
+    // elcsúszott (mert a termék darabsúlya időközben nőtt), a raklapcímkén a
+    // csomagolatlan áru nehezebb, mint a csomagolt. Ezt kimondjuk.
+    if (nettoKg !== null && nettoKg > bruttoKg) {
+      warnings.push(
+        `A(z) ${i + 1}. raklapcímkén a nettó súly (${nettoKg} kg) meghaladja a bruttót (${bruttoKg} kg) — ` +
+          'ez fizikailag lehetetlen. Ellenőrizd a rendelés bruttó súlyát és a termék darabsúlyát.',
+      )
+    }
     labels.push({
       fields: {
         palletIndex: i + 1,
@@ -416,14 +462,14 @@ function loadLabelJob(kind: 'box-label' | 'pallet-label', orderId: string): Temp
         orderNo: str(order.orderNumber),
         drawingNumber: str(product?.drawingNumber),
         boxesOnPallet,
-        piecesPerBox,
-        totalPieces,
-        nettoKg: Math.round((weightPerPieceG / 1000) * totalPieces),
-        bruttoKg: Math.round(grossWeightKg * (boxesOnPallet / totalBoxes)),
+        piecesPerBox: piecesPerBox ?? '',
+        totalPieces: totalPieces ?? '',
+        nettoKg: nettoKg ?? '',
+        bruttoKg,
       },
     })
   }
-  return { template, language, data: { fields: {} }, labels, sequenceEntityId: null }
+  return { template, language, data: { fields: {} }, labels, sequenceEntityId: null, warnings }
 }
 
 /* ------------------------------------------------------------------ *

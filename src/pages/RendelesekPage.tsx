@@ -67,12 +67,15 @@ import {
   oszlopokIr,
   oszlopokOlvas,
   oszlopokRendezve,
+  szarmaztatott,
+  SZARMAZTATOTT,
   termekCimke,
   valasztottEv,
   type OszlopId,
   type OszlopNezet,
   type RendelesAllapot,
   type RendelesNezet,
+  type SzarmaztatottId,
 } from './rendelesSeged'
 
 // ---------------------------------------------------------------------------
@@ -115,6 +118,10 @@ interface TermekOpcio {
   productName: string
   drawingNumber: string
   articleNumber: string
+  /** A kalkulált rendelés-mezők forrásai (`szarmaztatott`). */
+  piecesPerBox: number | null
+  boxesPerPallet: number | null
+  weightPerPiece: number | null
 }
 
 // ---------------------------------------------------------------------------
@@ -374,11 +381,59 @@ export function RendelesekPage(): ReactElement {
   const [urlap, setUrlap] = useState<RendelesUrlap>(URES_URLAP)
   /** A vevő megváltozott, ezért a termék-mező kiürült — figyelmeztetni kell. */
   const [termekUrult, setTermekUrult] = useState(false)
+  /**
+   * A KÉZZEL átírt kalkulált mezők. Amelyik ebben van, azt a darabszám vagy a
+   * termék változása többé NEM írja felül némán — a felhasználó szava az utolsó.
+   */
+  const [kezi, setKezi] = useState<SzarmaztatottId[]>([])
   /** Az oszlop-választó panel piszkozata (`null` = zárva). */
   const [oszlopPanel, setOszlopPanel] = useState<{
     valasztott: OszlopId[]
     nev: string
   } | null>(null)
+
+  /**
+   * Újraszámolja a NEM kézi kalkulált mezőket a darabszámból és a termékből.
+   *
+   * Üres darabszám-mezőre nem számol: a termék kiválasztása önmagában ne írjon
+   * 0-t a Dobozok mezőbe. A nem számolható mezőt (hiányzó termékadat) üresen
+   * hagyja — a 0 itt HAMIS állítás volna, nem hiány.
+   */
+  function kalkulal(kovetkezo: RendelesUrlap, kezik: readonly SzarmaztatottId[]): RendelesUrlap {
+    const darab = szamMezobol(kovetkezo.amountPc)
+    if (darab === null) return kovetkezo
+    const ertekek = szarmaztatott(
+      darab,
+      termekLista.find((t) => t.id === kovetkezo.productId),
+      // Kézi dobozszám mellett a raklapok ARRA a számra kerekednek.
+      kezik.includes('boxesCount') ? szamMezobol(kovetkezo.boxesCount) : null,
+    )
+    const eredmeny = { ...kovetkezo }
+    for (const id of SZARMAZTATOTT) {
+      if (kezik.includes(id)) continue
+      eredmeny[id] = ertekek[id] === null ? '' : String(ertekek[id])
+    }
+    return eredmeny
+  }
+
+  /** Kalkulált mező kézi átírása — onnantól a kézi érték nyer. */
+  function kalkulaltIr(id: SzarmaztatottId, ertek: string): void {
+    setKezi((elozo) => (elozo.includes(id) ? elozo : [...elozo, id]))
+    setUrlap({ ...urlap, [id]: ertek })
+  }
+
+  /**
+   * Szerkesztésre nyitáskor: ami a tárolt sorban ELTÉR a képlettől, az kézi
+   * érték volt — nem szabad egy későbbi darabszám-módosítással elmosni.
+   */
+  function kezikRendelesbol(sor: Rendeles): SzarmaztatottId[] {
+    const ertekek = szarmaztatott(
+      sor.amountPc,
+      termekLista.find((t) => t.id === sor.productId),
+      sor.boxesCount,
+    )
+    return SZARMAZTATOTT.filter((id) => sor[id] !== null && sor[id] !== ertekek[id])
+  }
 
   function rendezesValt(mezo: string): void {
     frissit({ sort: nezet.sort === mezo ? `-${mezo}` : mezo })
@@ -430,12 +485,14 @@ export function RendelesekPage(): ReactElement {
   function ujRendelesIndit(): void {
     setUrlap({ ...URES_URLAP, customerId: nezet.vevoId })
     setTermekUrult(false)
+    setKezi([])
     setPanel({ mod: 'uj' })
   }
 
   function szerkesztesIndit(sor: Rendeles): void {
     setUrlap(urlapRendelesbol(sor))
     setTermekUrult(false)
+    setKezi(kezikRendelesbol(sor))
     setPanel({ mod: 'szerkesztes', sor })
   }
 
@@ -869,7 +926,7 @@ export function RendelesekPage(): ReactElement {
                 ertek={urlap.productId}
                 onValaszt={(id) => {
                   setTermekUrult(false)
-                  setUrlap({ ...urlap, productId: id })
+                  setUrlap(kalkulal({ ...urlap, productId: id }, kezi))
                 }}
                 disabled={urlap.customerId === ''}
                 ariaLabel="Termék"
@@ -930,7 +987,7 @@ export function RendelesekPage(): ReactElement {
                 <input
                   type="number"
                   value={urlap.amountPc}
-                  onChange={(e) => setUrlap({ ...urlap, amountPc: e.target.value })}
+                  onChange={(e) => setUrlap(kalkulal({ ...urlap, amountPc: e.target.value }, kezi))}
                   className={`${FLD} num`}
                 />
               </Mezo>
@@ -977,7 +1034,7 @@ export function RendelesekPage(): ReactElement {
                 <input
                   type="number"
                   value={urlap.boxesCount}
-                  onChange={(e) => setUrlap({ ...urlap, boxesCount: e.target.value })}
+                  onChange={(e) => kalkulaltIr('boxesCount', e.target.value)}
                   className={`${FLD} num`}
                 />
               </Mezo>
@@ -985,7 +1042,7 @@ export function RendelesekPage(): ReactElement {
                 <input
                   type="number"
                   value={urlap.palletsCount}
-                  onChange={(e) => setUrlap({ ...urlap, palletsCount: e.target.value })}
+                  onChange={(e) => kalkulaltIr('palletsCount', e.target.value)}
                   className={`${FLD} num`}
                 />
               </Mezo>
@@ -998,6 +1055,11 @@ export function RendelesekPage(): ReactElement {
                 />
               </Mezo>
             </div>
+            <p className="text-[12px] text-fg-2">
+              A Dobozok, a Raklapok és a Szükséges anyag a darabszámból és a termékből
+              számolódik — átírhatod, és onnantól a kézi érték marad. A bruttó súly és a
+              tervezett óra kézi mező.
+            </p>
           </Csoport>
 
           <Csoport cim="Gyártás">
@@ -1014,7 +1076,7 @@ export function RendelesekPage(): ReactElement {
                 <input
                   type="number"
                   value={urlap.requiredMaterialKg}
-                  onChange={(e) => setUrlap({ ...urlap, requiredMaterialKg: e.target.value })}
+                  onChange={(e) => kalkulaltIr('requiredMaterialKg', e.target.value)}
                   className={`${FLD} num`}
                 />
               </Mezo>

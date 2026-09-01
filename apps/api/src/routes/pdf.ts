@@ -136,6 +136,8 @@ export async function pdfRoutes(app: FastifyInstance): Promise<void> {
     let pdfName: string
     /** Címke-fajtáknál és `{ html }`-módban null (50. döntés). */
     let sequenceNumber: string | null = null
+    /** A betöltő észrevételei a papírról (pl. nettó > bruttó a raklapcímkén). */
+    let jobWarnings: readonly string[] = []
 
     if ('html' in body) {
       // 43. döntés: a nyers HTML-út CSAK admin — bárki más tetszőleges
@@ -148,6 +150,7 @@ export async function pdfRoutes(app: FastifyInstance): Promise<void> {
     } else {
       assertReadsAllowed(body.kind, levels, req)
       const job = loadTemplateJob(body.kind, body.entityId)
+      jobWarnings = job.warnings
       if (body.overrides !== undefined) {
         // Csak katalógus-mező írható felül — minden más 400.
         const cat = TEMPLATE_CATALOG[body.kind]
@@ -188,7 +191,9 @@ export async function pdfRoutes(app: FastifyInstance): Promise<void> {
     // a renderelési hiba szintén tipizált — nincs saját try/catch, nincs 500.
     const pdf = await renderPdf(html, req.log)
 
-    const warnings: string[] = []
+    // A betöltő figyelmeztetései ELÖL: azok a papír TARTALMÁRÓL szólnak,
+    // az archiválási hiba csak a másolatról.
+    const warnings: string[] = [...jobWarnings]
     if (config.pdfArchiveDir !== null) {
       // Azonos néven újragenerált dokumentum (pl. SZL-0001.pdf) FELÜLÍRJA az
       // archív példányt — ugyanannak a papírnak az új változata, nem új papír.

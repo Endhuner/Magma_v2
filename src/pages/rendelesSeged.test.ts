@@ -26,6 +26,7 @@ import {
   oszlopokIr,
   oszlopokOlvas,
   oszlopokRendezve,
+  szarmaztatott,
   termekCimke,
   valasztottEv,
 } from './rendelesSeged'
@@ -418,5 +419,75 @@ describe('csonkolás-figyelmeztetés', () => {
     expect(csonkolasUzenet(500, 500)).toBeNull()
     // Védekezés: a `total` sosem lehet kisebb a betöltöttnél, de ha mégis, nem hazudunk.
     expect(csonkolasUzenet(500, 0)).toBeNull()
+  })
+})
+
+describe('szarmaztatott — a kalkulált rendelés-mezők (9. terv, 2. pont)', () => {
+  /**
+   * A képletek NEM találgatások: a 2026-08-31-i éles adatmásolat sorain
+   * vezettük le őket. Ez a táblázat ugyanabból a másolatból vett VALÓDI
+   * rendelés-sorokat tartalmaz (rendelésszám, darab, termékadatok, és a
+   * ténylegesen TÁROLT dobozszám/raklapszám/anyagigény). Ha egy képlet
+   * elmozdul, ez a teszt mondja meg, melyik éles soron hazudna.
+   */
+  const ELES_SOROK = [
+    // ord,        darab,  ppb,   bpp, wpp,   doboz, raklap, anyag
+    ['0027508', 10000, 625, 120, 15.03, 16, 1, 150.3],
+    ['25/00646', 7250, 10000, null, 3.5, 1, null, 25.4],
+    ['25/00646', 30000, 20000, null, 1.1, 2, null, 33.0],
+    ['4500104683', 1, 450, 30, 12.07, 1, 1, 0.0],
+    ['4500104683', 500, 450, 30, 12.07, 2, 1, 6.0],
+    ['4500105052', 50000, 350, 72, 17.0, 143, 2, 850.0],
+    ['4500105053', 250000, 500, 90, 10.5, 500, 6, 2625.0],
+    ['4500105243', 150000, 350, 30, 28.52, 429, 15, 4278.0],
+    ['4500105578', 56250, 150, 45, 65.3, 375, 9, 3673.1],
+    ['4500105771', 50000, 1000, 120, 8.0, 50, 1, 400.0],
+    ['4500105948', 70000, 350, 72, 17.0, 200, 3, 1190.0],
+    ['4500106127', 100000, 350, 72, 17.0, 286, 4, 1700.0],
+    ['4500106371', 12000, 450, 30, 12.07, 27, 1, 144.8],
+    ['4500106543', 101250, 150, 45, 65.3, 675, 15, 6611.6],
+    ['4500107068', 55000, 1000, 120, 8.0, 55, 1, 440.0],
+    ['260094', 0, null, null, 10.0, null, null, 0.0],
+  ] as const
+
+  it.each(ELES_SOROK)(
+    '%s — a képlet visszaadja a TÁROLT értéket',
+    (_ord, darab, ppb, bpp, wpp, doboz, raklap, anyag) => {
+      const eredmeny = szarmaztatott(darab, {
+        piecesPerBox: ppb,
+        boxesPerPallet: bpp,
+        weightPerPiece: wpp,
+      })
+      if (doboz !== null) expect(eredmeny.boxesCount).toBe(doboz)
+      if (raklap !== null) expect(eredmeny.palletsCount).toBe(raklap)
+      expect(eredmeny.requiredMaterialKg).toBe(anyag)
+    },
+  )
+
+  it('hiányzó termékadatból NEM gyárt nullát — a mező ismeretlen marad', () => {
+    expect(szarmaztatott(1000, null)).toEqual({
+      boxesCount: null,
+      palletsCount: null,
+      requiredMaterialKg: null,
+    })
+    // 0 db/doboz nem osztó: ugyanaz, mintha nem is volna megadva
+    expect(szarmaztatott(1000, { piecesPerBox: 0 }).boxesCount).toBeNull()
+  })
+
+  it('KÉZI dobozszám mellett a raklapszám ARRA kerekít, nem a képlet szerintire', () => {
+    // 70 000 db / 350 db-doboz = 200 doboz → 3 raklap; de ha a felhasználó
+    // 999 dobozt írt be, a papíron 999 doboz nem fér 3 raklapra.
+    const termek = { piecesPerBox: 350, boxesPerPallet: 72, weightPerPiece: 17 }
+    expect(szarmaztatott(70000, termek).palletsCount).toBe(3)
+    expect(szarmaztatott(70000, termek, 999).palletsCount).toBe(14)
+    // a dobozszám-képlet maga változatlan marad
+    expect(szarmaztatott(70000, termek, 999).boxesCount).toBe(200)
+  })
+
+  it('a raklapszám a DOBOZSZÁMBÓL jön, nem a darabszámból', () => {
+    // 1000 db, 100 db/doboz → 10 doboz; 3 doboz/raklap → 4 raklap (nem 1000/300)
+    expect(
+      szarmaztatott(1000, { piecesPerBox: 100, boxesPerPallet: 3 }).palletsCount,
+    ).toBe(4)
   })
 })
