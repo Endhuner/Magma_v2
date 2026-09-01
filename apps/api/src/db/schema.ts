@@ -670,6 +670,20 @@ export const deliveryNotes = sqliteTable(
      */
     templateId: text('template_id').notNull().default(''),
     templateVersion: integer('template_version'),
+    /**
+     * A FELADÓ (saját cég) adata a kiállítás pillanatában (0008) — a
+     * `companyInfo` (app_settings 'company') teljes kimenete. Egy későbbi
+     * székhely- vagy adószám-váltás nem írhatja át a kiadott bizonylat
+     * feladó-blokkját. Írása: a pecséttel EGY tranzakcióban; a jelölője
+     * UGYANAZ a customer_snapshot_at — nincs második pecsét-pillanat.
+     * Üres sender_name = a pecsét még a 0008 előtt történt (vagy örökölt
+     * jegy) → a betöltő a mai beállításra esik vissza.
+     */
+    senderName: text('sender_name').notNull().default(''),
+    senderAddress: text('sender_address').notNull().default(''),
+    senderCity: text('sender_city').notNull().default(''),
+    senderCountry: text('sender_country').notNull().default(''),
+    senderTaxNumber: text('sender_tax_number').notNull().default(''),
     /** JSON: string[] — rendelés-azonosítók. */
     orderIds: text('order_ids').notNull().default('[]'),
     fileName: text('file_name').notNull().default(''),

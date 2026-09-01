@@ -324,3 +324,82 @@ describe('loadTemplateJob — a papír a jegy pillanatképéből olvas', () => {
     expect(job.data.fields.recipientCity).toBe('Stuttgart')
   })
 })
+
+/**
+ * A FELADÓ blokk is a jegy pillanatképéből olvas (0008): a pecsételt
+ * bizonylat újranyomtatása a KIÁLLÍTÁSKORI cégadatot mutatja, nem a mai
+ * beállítást. Jelölő nélküli (örökölt) és a 0007–0008 közjátékban pecsételt
+ * (jelölős, de feladó nélküli) jegy a mai beállításon marad.
+ */
+describe('loadTemplateJob — a feladó a jegy pillanatképéből olvas', () => {
+  beforeEach(async () => { await buildTestApp() })
+
+  function cegBeallitas(value: Record<string, string>): void {
+    getSqlite()
+      .prepare(
+        `INSERT INTO app_settings (key, value) VALUES ('company', ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      )
+      .run(JSON.stringify(value))
+  }
+
+  it('a jegyen befagyasztott feladó nyer a MAI beállítás felett', () => {
+    const id = seedForest()
+    getSqlite()
+      .prepare(
+        `UPDATE delivery_notes SET customer_snapshot_at = '2026-08-29T10:00:00.000Z',
+                sender_name = 'Régi Kft', sender_address = 'Régi u. 1.', sender_city = 'Győr',
+                sender_country = 'HU', sender_tax_number = 'HU111' WHERE id = ?`,
+      )
+      .run(id.note)
+    // A cég AZÓTA költözött és adószámot váltott — a kiadott papír nem követheti.
+    cegBeallitas({ name: 'Új Zrt', address: 'Új tér 2.', city: 'Pécs', country: 'HU', taxNumber: 'HU999' })
+
+    const job = loadTemplateJob('delivery', id.note)
+    expect(job.data.fields.senderName).toBe('Régi Kft')
+    expect(job.data.fields.senderAddress).toBe('Régi u. 1.')
+    expect(job.data.fields.senderCity).toBe('Győr')
+    expect(job.data.fields.senderCountry).toBe('HU')
+    expect(job.data.fields.senderTaxNumber).toBe('HU111')
+  })
+
+  it('örökölt jegy (nincs jelölő, nincs feladó-pillanatkép) → a mai beállítás', () => {
+    const id = seedForest()
+    cegBeallitas({ name: 'Új Zrt', address: 'Új tér 2.', city: 'Pécs', country: 'HU', taxNumber: 'HU999' })
+    const job = loadTemplateJob('delivery', id.note)
+    expect(job.data.fields.senderName).toBe('Új Zrt')
+    expect(job.data.fields.senderTaxNumber).toBe('HU999')
+  })
+
+  it('a 0007–0008 közjáték jegye (jelölő áll, feladó üres) → a mai beállítás', () => {
+    const id = seedForest()
+    getSqlite()
+      .prepare(`UPDATE delivery_notes SET customer_snapshot_at = '2026-08-29T10:00:00.000Z' WHERE id = ?`)
+      .run(id.note)
+    cegBeallitas({ name: 'Új Zrt', address: 'Új tér 2.', city: 'Pécs', country: 'HU', taxNumber: 'HU999' })
+    const job = loadTemplateJob('delivery', id.note)
+    expect(job.data.fields.senderName).toBe('Új Zrt')
+    expect(job.data.fields.senderTaxNumber).toBe('HU999')
+  })
+
+  it('a CMR feladó-mezői is a jegy pillanatképéből jönnek', () => {
+    const id = seedForest()
+    const s = getSqlite()
+    const tCmr = randomUUID()
+    s.prepare(`INSERT INTO document_templates (id, kind, name, body) VALUES (?, 'cmr', 'CMR', '<p>{{senderName}}</p>')`)
+      .run(tCmr)
+    s.prepare(`INSERT INTO template_bindings (id, kind, scope, scope_id, template_id) VALUES (?, 'cmr', 'default', NULL, ?)`)
+      .run(randomUUID(), tCmr)
+    const cmrNote = randomUUID()
+    s.prepare(`INSERT INTO delivery_notes (id, type, order_ids, issue_date, customer_snapshot_at,
+                 sender_name, sender_address, sender_city, sender_country, sender_tax_number)
+               VALUES (?, 'cmr', ?, '2026-08-29', '2026-08-29T10:00:00.000Z',
+                 'Régi Kft', 'Régi u. 1.', 'Győr', 'HU', 'HU111')`)
+      .run(cmrNote, JSON.stringify([id.order]))
+    cegBeallitas({ name: 'Új Zrt', address: 'Új tér 2.', city: 'Pécs', country: 'HU', taxNumber: 'HU999' })
+    const job = loadTemplateJob('cmr', cmrNote)
+    expect(job.data.fields.senderName).toBe('Régi Kft')
+    expect(job.data.fields.senderCity).toBe('Győr')
+    expect(job.data.fields.senderTaxNumber).toBe('HU111')
+  })
+})

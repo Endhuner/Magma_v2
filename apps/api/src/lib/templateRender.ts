@@ -29,7 +29,8 @@ const DEFAULT_COMPANY = {
   taxNumber: 'HU10368152-2-43',
 }
 
-function companyInfo(): typeof DEFAULT_COMPANY {
+/** A feladó MAI adata — a pecsét (sequenceStamp) is ezt fagyasztja a jegyre. */
+export function companyInfo(): typeof DEFAULT_COMPANY {
   const row = getSqlite()
     .prepare(`SELECT value FROM app_settings WHERE key = 'company'`)
     .get() as { value?: string } | undefined
@@ -291,6 +292,9 @@ function loadNoteJob(kind: 'delivery' | 'cmr', noteId: string): TemplatePrintJob
               customer AS frozenName, customer_address AS frozenAddress, customer_city AS frozenCity,
               customer_country AS frozenCountry, customer_tax_number AS frozenTaxNumber,
               customer_language AS frozenLanguage, customer_snapshot_at AS snapshotAt,
+              sender_name AS frozenSenderName, sender_address AS frozenSenderAddress,
+              sender_city AS frozenSenderCity, sender_country AS frozenSenderCountry,
+              sender_tax_number AS frozenSenderTaxNumber,
               template_id AS templateId, template_version AS templateVersion
          FROM delivery_notes WHERE id = ?`,
     )
@@ -350,7 +354,6 @@ function loadNoteJob(kind: 'delivery' | 'cmr', noteId: string): TemplatePrintJob
     }
   })
 
-  const company = companyInfo()
   const issueDate = formatHuDate(str(note.issueDate))
   // SZABÁLY: a bizonylat a KIÁLLÍTÁSKORI vevőadatot mutatja. A jegyre fagyasztott
   // érték nyer; a vevőtörzs mai sora CSAK tartalék — a v3-ból migrált jegyeken a
@@ -364,6 +367,22 @@ function loadNoteJob(kind: 'delivery' | 'cmr', noteId: string): TemplatePrintJob
   const pillanatkep = str(note.snapshotAt) !== ''
   const fagyasztott = (frozen: unknown, master: unknown): string =>
     pillanatkep ? str(frozen) : str(frozen) || str(master)
+  // A FELADÓ pillanatképe (0008) UGYANEZEN a jelölőn áll — egy pecsét-pillanat
+  // van. A feladó-név a próbakő: a pecsét mind az öt mezőt egyszerre írta, így
+  // ha a név megvan, az öt mező a jegyé (az üres is kiállításkori igazság).
+  // Jelölős, de üres feladó-nevű jegy a 0007 és a 0008 közti közjátékban
+  // pecsételődött (a feladó-oszlop akkor még nem létezett) — rá, és minden
+  // örökölt jegyre, a mai beállítás marad, pontosan az eddigi viselkedés.
+  const company =
+    pillanatkep && str(note.frozenSenderName) !== ''
+      ? {
+          name: str(note.frozenSenderName),
+          address: str(note.frozenSenderAddress),
+          city: str(note.frozenSenderCity),
+          country: str(note.frozenSenderCountry),
+          taxNumber: str(note.frozenSenderTaxNumber),
+        }
+      : companyInfo()
   const fields: Record<string, string | number> = {
     senderName: company.name,
     senderAddress: company.address,

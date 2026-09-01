@@ -240,3 +240,63 @@ describe('sablon-kötés a pecséttel', () => {
     expect(kotes.version).toBeNull()
   })
 })
+
+/**
+ * A FELADÓ (saját cég) adata is a kiállításkor fagy a jegyre (0008): egy
+ * későbbi székhely- vagy adószám-váltás nem írhatja át a kiadott papírt.
+ * A jelölő UGYANAZ a customer_snapshot_at — egy pecsét-pillanat van.
+ */
+describe('feladó-pillanatkép — a kiállításkori cégadat a jegyre fagy', () => {
+  beforeEach(async () => { await buildTestApp() })
+
+  function cegBeallitas(value: Record<string, string>): void {
+    getSqlite()
+      .prepare(
+        `INSERT INTO app_settings (key, value) VALUES ('company', ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      )
+      .run(JSON.stringify(value))
+  }
+
+  function feladoOf(noteId: string): Record<string, string> {
+    return getSqlite()
+      .prepare(
+        `SELECT sender_name AS name, sender_address AS address, sender_city AS city,
+                sender_country AS country, sender_tax_number AS taxNumber
+           FROM delivery_notes WHERE id = ?`,
+      )
+      .get(noteId) as Record<string, string>
+  }
+
+  it('az első pecsét befagyasztja a feladó nevét, címét, városát, országát és adószámát', () => {
+    cegBeallitas({ name: 'Régi Kft', address: 'Régi u. 1.', city: 'Győr', country: 'HU', taxNumber: 'HU111' })
+    const noteId = seedNote()
+    ensureSequenceStamped(noteId, 'delivery', systemActor(), true, null)
+    expect(feladoOf(noteId)).toEqual({
+      name: 'Régi Kft',
+      address: 'Régi u. 1.',
+      city: 'Győr',
+      country: 'HU',
+      taxNumber: 'HU111',
+    })
+  })
+
+  it('újranyomtatás NEM frissíti a feladó-pillanatképet a MAI beállításra', () => {
+    cegBeallitas({ name: 'Régi Kft', address: 'Régi u. 1.', city: 'Győr', country: 'HU', taxNumber: 'HU111' })
+    const noteId = seedNote()
+    ensureSequenceStamped(noteId, 'delivery', systemActor(), true, null)
+    cegBeallitas({ name: 'Új Zrt', address: 'Új tér 2.', city: 'Pécs', country: 'HU', taxNumber: 'HU999' })
+    ensureSequenceStamped(noteId, 'delivery', systemActor(), true, null)
+    const felado = feladoOf(noteId)
+    expect(felado.name).toBe('Régi Kft')
+    expect(felado.address).toBe('Régi u. 1.')
+    expect(felado.taxNumber).toBe('HU111')
+  })
+
+  it('beállítás-sor híján a beégetett alapérték fagy be — az is kiállításkori igazság', () => {
+    const noteId = seedNote()
+    ensureSequenceStamped(noteId, 'delivery', systemActor(), true, null)
+    expect(feladoOf(noteId).name).toBe('Magma Kft')
+    expect(feladoOf(noteId).taxNumber).toBe('HU10368152-2-43')
+  })
+})

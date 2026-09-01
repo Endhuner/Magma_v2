@@ -16,6 +16,7 @@ import { ForbiddenError, NotFoundError, withBusyRetry } from './errors.js'
 import { allocateSequence, type DocumentSequenceKind } from './sequenceService.js'
 import { recordAudit, diffChanges, type AuditActor } from './auditService.js'
 import { recordTemplateVersion } from './templateVersionService.js'
+import { companyInfo } from './templateRender.js'
 import { broadcast } from './sseBroadcaster.js'
 
 /** A jegyre fagyasztott vevő-oszlopok — a SELECT és az UPDATE közös listája. */
@@ -164,18 +165,31 @@ export function ensureSequenceStamped(
     // nem írhatja át a kiadott bizonylat újranyomtatását.
     const templateVersion =
       templateId === null ? null : frozenTemplateVersion(sqlite, templateId, `pecsét: ${allocated}`)
+    // A FELADÓ (saját cég) is a kiállításkor fagy a jegyre (0008) — ugyanabban
+    // a pillanatban és ugyanazon jelölő alatt, mint a vevő: egy későbbi
+    // székhely- vagy adószám-váltás nem írhatja át a kiadott bizonylatot.
+    // Rendelés nélküli jegynél is jár: a feladó nem a vevőtől függ.
+    const felado = companyInfo()
     sqlite
       .prepare(
         `UPDATE delivery_notes
-            SET sequence_number = ?, customer_snapshot_at = ?, template_id = ?,
-                template_version = ?, updated_at = ?
+            SET sequence_number = ?, customer_snapshot_at = ?,
+                sender_name = ?, sender_address = ?, sender_city = ?,
+                sender_country = ?, sender_tax_number = ?,
+                template_id = ?, template_version = ?, updated_at = ?
           WHERE id = ?`,
       )
       .run(
         allocated,
-        // A pillanatkép-jelölő: innentől a jegy vevő-mezői — az üresek is — a
-        // kiállításkori igazságot mondják, a betöltő nem esik a törzsre.
+        // A pillanatkép-jelölő: innentől a jegy vevő- és feladó-mezői — az
+        // üresek is — a kiállításkori igazságot mondják, a betöltő nem esik
+        // a törzsre / a mai beállításra.
         new Date().toISOString(),
+        felado.name,
+        felado.address,
+        felado.city,
+        felado.country,
+        felado.taxNumber,
         templateVersion === null ? '' : templateId,
         templateVersion,
         new Date().toISOString(),

@@ -57,6 +57,13 @@
       "when": 1756425607000,
       "tag": "0007_bizonylat_zar",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1756425608000,
+      "tag": "0008_bizonylat_felado",
+      "breakpoints": true
     }
   ]
 }
