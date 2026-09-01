@@ -229,3 +229,79 @@ describe('buildLabelSheet', () => {
     expect((html.match(/class="label-page"/g) ?? []).length).toBe(2)
   })
 })
+
+/**
+ * A bizonylat a KIÁLLÍTÁSKORI vevőadatot mutatja. A vevőtörzs mai sora csak
+ * tartalék: a v3-ból migrált jegyeken a pillanatkép nagy része hiányzik.
+ */
+describe('loadTemplateJob — a papír a jegy pillanatképéből olvas', () => {
+  beforeEach(async () => { await buildTestApp() })
+
+  /** A vevő nevet, adószámot, címet, országot és nyelvet vált — a jegy után. */
+  function vevoValtozik(customerId: string): void {
+    getSqlite()
+      .prepare(
+        `UPDATE customers SET name = 'Muster Holding AG', tax_number = 'DE999', city = 'Berlin',
+                country = 'AT', full_address = 'Neue Str. 9, 10115 Berlin', language = 'de' WHERE id = ?`,
+      )
+      .run(customerId)
+  }
+
+  it('a jegyen befagyasztott adat nyer a vevőtörzs MAI adata felett', () => {
+    const id = seedForest()
+    getSqlite()
+      .prepare(
+        `UPDATE delivery_notes SET customer = 'Minta GmbH', customer_address = 'Musterstr. 1, 70173 Stuttgart',
+                customer_city = 'Stuttgart', customer_country = 'DE', customer_tax_number = 'DE123',
+                customer_language = 'en' WHERE id = ?`,
+      )
+      .run(id.note)
+    vevoValtozik(id.customer)
+
+    const job = loadTemplateJob('delivery', id.note)
+    expect(job.data.fields.customerName).toBe('Minta GmbH')
+    expect(job.data.fields.customerTaxNumber).toBe('DE123')
+    expect(job.data.fields.customerAddress).toBe('Musterstr. 1, 70173 Stuttgart')
+    expect(job.data.fields.customerCity).toBe('Stuttgart')
+    expect(job.data.fields.customerCountry).toBe('DE')
+    // A dokumentum NYELVE is kiállításkor dőlt el — nem újranyomtatáskor.
+    expect(job.language).toBe('en')
+  })
+
+  it('migrált jegy (üres pillanatkép-mezők) → a vevőtörzs a tartalék', () => {
+    const id = seedForest() // a jegy pillanatkép-mezői üresek maradtak
+    vevoValtozik(id.customer)
+    const job = loadTemplateJob('delivery', id.note)
+    expect(job.data.fields.customerName).toBe('Muster Holding AG')
+    expect(job.data.fields.customerTaxNumber).toBe('DE999')
+    expect(job.language).toBe('de')
+  })
+
+  it('részleges pillanatkép: a meglévő mező a jegyről, a hiányzó a törzsből', () => {
+    const id = seedForest()
+    // A v3-ból örökölt jegyeken CSAK a név van meg — pont ez az eset.
+    getSqlite().prepare(`UPDATE delivery_notes SET customer = 'Minta GmbH' WHERE id = ?`).run(id.note)
+    vevoValtozik(id.customer)
+    const job = loadTemplateJob('delivery', id.note)
+    expect(job.data.fields.customerName).toBe('Minta GmbH') // a jegyről
+    expect(job.data.fields.customerTaxNumber).toBe('DE999') // a törzsből, mert a jegyen nincs
+  })
+
+  it('a CMR címzett-tartaléka is a jegy pillanatképéből jön', () => {
+    const id = seedForest()
+    const s = getSqlite()
+    const tCmr = randomUUID()
+    s.prepare(`INSERT INTO document_templates (id, kind, name, body) VALUES (?, 'cmr', 'CMR', '<p>{{recipientName}}</p>')`)
+      .run(tCmr)
+    s.prepare(`INSERT INTO template_bindings (id, kind, scope, scope_id, template_id) VALUES (?, 'cmr', 'default', NULL, ?)`)
+      .run(randomUUID(), tCmr)
+    const cmrNote = randomUUID()
+    s.prepare(`INSERT INTO delivery_notes (id, type, order_ids, issue_date, customer, customer_city)
+               VALUES (?, 'cmr', ?, '2026-08-29', 'Minta GmbH', 'Stuttgart')`)
+      .run(cmrNote, JSON.stringify([id.order]))
+    vevoValtozik(id.customer)
+    const job = loadTemplateJob('cmr', cmrNote)
+    expect(job.data.fields.recipientName).toBe('Minta GmbH')
+    expect(job.data.fields.recipientCity).toBe('Stuttgart')
+  })
+})

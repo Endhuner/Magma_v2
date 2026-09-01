@@ -636,6 +636,23 @@ export const deliveryNotes = sqliteTable(
      * a vevő későbbi átnevezése NEM írhatja át visszamenőleg.
      */
     customer: text('customer').notNull().default(''),
+    /**
+     * A címzett TÖBBI adata a kiállítás pillanatában — ugyanaz a szándék, mint
+     * a `customer` mezőé, csak az a mező magában kevés volt: a szállítólevélen
+     * és a CMR-en a vevő teljes címe, országa és ADÓSZÁMA is rajta van, a
+     * dokumentum NYELVE pedig szintén a vevő akkori beállításából dőlt el.
+     * Ezek nélkül egy tavalyi bizonylat újranyomtatva a MAI adatot mutatta
+     * volna — adóügyileg és vámügyileg hamis másolat, azonos sorszámmal.
+     *
+     * Írásuk: a sorszám-pecsételéskor, EGY tranzakcióban (`lib/sequenceStamp.ts`).
+     * Olvasásuk: `lib/templateRender.ts` — a jegy értéke nyer, a vevőtörzs
+     * csak tartalék. Üres = nincs pillanatkép (v3-ból migrált jegy).
+     */
+    customerAddress: text('customer_address').notNull().default(''),
+    customerCity: text('customer_city').notNull().default(''),
+    customerCountry: text('customer_country').notNull().default(''),
+    customerTaxNumber: text('customer_tax_number').notNull().default(''),
+    customerLanguage: text('customer_language').notNull().default(''),
     /** JSON: string[] — rendelés-azonosítók. */
     orderIds: text('order_ids').notNull().default('[]'),
     fileName: text('file_name').notNull().default(''),

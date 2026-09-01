@@ -247,7 +247,12 @@ export const OSZLOPOK = [
   { id: 'requiredDate', cimke: 'Határidő' },
   { id: 'orderDate', cimke: 'Rendelés dátuma' },
   { id: 'pickupDate', cimke: 'Átvétel' },
-  { id: 'customer', cimke: 'Vevő' },
+  // A cella a rendelésen BEFAGYASZTOTT nevet mutatja (`customerNameSnapshot`),
+  // nem a vevőtörzs mai sorát — a fejléc ezt ki is mondja. Ez SZÁNDÉKOSAN
+  // különbözik a szállítólevélen szereplő névtől: az a KIÁLLÍTÁSKORI név
+  // (`delivery_notes.customer`). Két külön időpont, két külön igazság; a
+  // képernyő és a papír így nem mond ellent egymásnak, csak mást datál.
+  { id: 'customer', cimke: 'Vevő (rendeléskori)' },
   { id: 'product', cimke: 'Termék' },
   { id: 'designation', cimke: 'Megnevezés' },
   { id: 'material', cimke: 'Anyag' },

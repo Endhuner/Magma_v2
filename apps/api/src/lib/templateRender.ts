@@ -241,7 +241,10 @@ function loadNoteJob(kind: 'delivery' | 'cmr', noteId: string): TemplatePrintJob
   const note = s
     .prepare(
       `SELECT id, type, sequence_number AS sequenceNumber, order_ids AS orderIds, issue_date AS issueDate,
-              shipped_quantities AS shippedQuantities, recipient
+              shipped_quantities AS shippedQuantities, recipient,
+              customer AS frozenName, customer_address AS frozenAddress, customer_city AS frozenCity,
+              customer_country AS frozenCountry, customer_tax_number AS frozenTaxNumber,
+              customer_language AS frozenLanguage
          FROM delivery_notes WHERE id = ?`,
     )
     .get(noteId) as Row | undefined
@@ -302,17 +305,22 @@ function loadNoteJob(kind: 'delivery' | 'cmr', noteId: string): TemplatePrintJob
 
   const company = companyInfo()
   const issueDate = formatHuDate(str(note.issueDate))
+  // SZABÁLY: a bizonylat a KIÁLLÍTÁSKORI vevőadatot mutatja. A jegyre fagyasztott
+  // érték nyer; a vevőtörzs mai sora CSAK tartalék — a v3-ból migrált jegyeken a
+  // pillanatkép nagyrészt (a néven kívül) üres. Enélkül egy tavalyi szállítólevél
+  // újranyomtatva a mai cégnevet és adószámot hozta, ugyanazzal a sorszámmal.
+  const fagyasztott = (frozen: unknown, master: unknown): string => str(frozen) || str(master)
   const fields: Record<string, string | number> = {
     senderName: company.name,
     senderAddress: company.address,
     senderCity: company.city,
     senderCountry: company.country,
     senderTaxNumber: company.taxNumber,
-    customerName: str(customer?.name),
-    customerAddress: str(customer?.fullAddress),
-    customerCity: str(customer?.city),
-    customerCountry: str(customer?.country),
-    customerTaxNumber: str(customer?.taxNumber),
+    customerName: fagyasztott(note.frozenName, customer?.name),
+    customerAddress: fagyasztott(note.frozenAddress, customer?.fullAddress),
+    customerCity: fagyasztott(note.frozenCity, customer?.city),
+    customerCountry: fagyasztott(note.frozenCountry, customer?.country),
+    customerTaxNumber: fagyasztott(note.frozenTaxNumber, customer?.taxNumber),
     sequenceNumber: str(note.sequenceNumber),
     referenceNumber: str(note.sequenceNumber),
     issueDate,
@@ -350,7 +358,9 @@ function loadNoteJob(kind: 'delivery' | 'cmr', noteId: string): TemplatePrintJob
 
   return {
     template: resolveTemplate(kind, { customerId: str(orders[0]?.customerId) || null, productId: null }),
-    language: str(customer?.language) || 'hu',
+    // A dokumentum NYELVE is kiállításkor dőlt el (46. döntés): a vevő nyelvét
+    // németre állítani nem teheti németté a tavaly magyarul kiadott papírt.
+    language: fagyasztott(note.frozenLanguage, customer?.language) || 'hu',
     data: { fields, items },
     labels: null,
     sequenceEntityId: str(note.id),

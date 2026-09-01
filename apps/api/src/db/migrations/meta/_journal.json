@@ -43,6 +43,13 @@
       "when": 1756425605000,
       "tag": "0005_rendeles_db_doboz",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1756425606000,
+      "tag": "0006_jegy_vevo_pillanatkep",
+      "breakpoints": true
     }
   ]
 }

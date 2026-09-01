@@ -457,3 +457,43 @@ describe('POST /generate-pdf — fajtánként más jog-lista (F1 + kettéosztás
     })
   })
 })
+
+/**
+ * A VÉGIGJÁTSZOTT eset: kiállítunk egy szállítólevelet, utána a vevő nevet,
+ * adószámot és nyelvet vált, majd ugyanazt a bizonylatot újranyomtatjuk.
+ * A papírnak a RÉGI adatot kell hoznia — a sorszám ugyanaz.
+ */
+describe('újranyomtatás — a bizonylat a kiállításkori vevőt mutatja', () => {
+  let app: Awaited<ReturnType<typeof buildTestApp>>
+  beforeEach(async () => { app = await buildTestApp() })
+
+  it('cégnév-, adószám- és nyelvváltás után is a régi papír jön ki', async () => {
+    const { noteId } = seedPrintable()
+    const s = getSqlite()
+    // A sablon kiírja a nevet, az adószámot és egy SZÓTÁRAZOTT címet is:
+    // így a nyelv-választás is látszik a kimeneten.
+    s.prepare(`UPDATE document_templates SET body = ?, translations = ? WHERE kind = 'delivery'`)
+      .run(
+        '<p>{{t.title}} {{customerName}} {{customerTaxNumber}}</p>',
+        JSON.stringify({ title: { hu: 'SZÁLLÍTÓLEVÉL', en: 'DELIVERY NOTE', de: 'LIEFERSCHEIN' } }),
+      )
+    const nyomtat = () =>
+      app.inject({ method: 'POST', url: '/api/v1/generate-pdf', payload: { kind: 'delivery', entityId: noteId } })
+
+    const first = (await nyomtat()).json() as { sequenceNumber: string }
+    expect(captured.html).toContain('DELIVERY NOTE') // a vevő nyelve akkor: en
+    expect(captured.html).toContain('Minta GmbH')
+    expect(captured.html).toContain('DE123')
+
+    // A vevő azóta átalakult: új cégnév, új adószám, új nyelv.
+    s.prepare(`UPDATE customers SET name = 'Muster Holding AG', tax_number = 'DE999', language = 'de'`).run()
+
+    const second = (await nyomtat()).json() as { sequenceNumber: string }
+    expect(second.sequenceNumber).toBe(first.sequenceNumber) // UGYANAZ a bizonylat
+    expect(captured.html).toContain('DELIVERY NOTE') // NEM 'LIEFERSCHEIN'
+    expect(captured.html).toContain('Minta GmbH')
+    expect(captured.html).toContain('DE123')
+    expect(captured.html).not.toContain('Muster Holding AG')
+    expect(captured.html).not.toContain('DE999')
+  })
+})
