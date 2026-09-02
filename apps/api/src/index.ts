@@ -43,6 +43,7 @@ import { registerAuthPlugins } from './lib/authPlugin.js'
 import { registerStaticSpa } from './lib/staticSpa.js'
 import { startBackupScheduler, stopBackupScheduler } from './lib/backupScheduler.js'
 import { startTrashCleanup } from './lib/trashService.js'
+import { startProductionAutoPause } from './lib/productionAutoPause.js'
 import { healthRoutes } from './routes/health.js'
 import { clientErrorRoutes } from './routes/clientError.js'
 import { authRoutes } from './routes/auth.js'
@@ -156,6 +157,7 @@ export async function main(): Promise<FastifyInstance> {
   // fel ezt a kört.
   let app: FastifyInstance | undefined
   let trashTimer: NodeJS.Timeout | undefined
+  let autoPauseTimer: NodeJS.Timeout | undefined
   await bootstrap({
     log: bootLogger,
     hashPin,
@@ -164,6 +166,7 @@ export async function main(): Promise<FastifyInstance> {
       // (bár mindkét időzítő `unref()`-elt, a leállás így is tiszta marad).
       stopBackupScheduler()
       if (trashTimer) clearInterval(trashTimer)
+      if (autoPauseTimer) clearInterval(autoPauseTimer)
       return app?.close()
     },
   })
@@ -179,6 +182,9 @@ export async function main(): Promise<FastifyInstance> {
   // típust várja (a `FastifyBaseLogger`-ből hiányzik pl. az `msgPrefix`).
   startBackupScheduler(bootLogger)
   trashTimer = startTrashCleanup(bootLogger)
+  // Auto-Szünetel (56. döntés): induláskor és óránként — a lomtár-takarító
+  // mintájára, a bootstrap után, a listen() előtt.
+  autoPauseTimer = startProductionAutoPause(bootLogger)
 
   await app.listen({ host: config.host, port: config.port })
   app.log.info(`[server] http://${config.host}:${config.port}`)

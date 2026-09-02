@@ -64,6 +64,13 @@
       "when": 1756425608000,
       "tag": "0008_bizonylat_felado",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1756425609000,
+      "tag": "0009_muszak_egyediseg",
+      "breakpoints": true
     }
   ]
 }

@@ -196,6 +196,7 @@ describe('bootstrap() — integráció (valódi mappa, valódi SQLite)', () => {
       '0006_jegy_vevo_pillanatkep',
       '0007_bizonylat_zar',
       '0008_bizonylat_felado',
+      '0009_muszak_egyediseg',
     ])
     expect(result.degraded).toEqual([])
 
@@ -359,6 +360,7 @@ describe('bootstrap() — integráció (valódi mappa, valódi SQLite)', () => {
       '0006_jegy_vevo_pillanatkep',
       '0007_bizonylat_zar',
       '0008_bizonylat_felado',
+      '0009_muszak_egyediseg',
       '0001_teszt_oszlop',
     ])
 

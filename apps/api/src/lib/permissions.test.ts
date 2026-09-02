@@ -87,6 +87,9 @@ describe('gyártás-erőforrások (58. döntés)', () => {
   it('SSE: a megtekintő nem kapja a machines típust, az operátor kapja a shifts-et', () => {
     expect(canSeeSseType('viewer', 'machines')).toBe(false)
     expect(canSeeSseType('operator', 'shifts')).toBe(true)
+    // Az élő gyártás áttekintő-jelzése: az operátor megkapja (production:
+    // read), pedig az 'orders' típust nem — ez a képesség-jog SSE-oldala.
+    expect(canSeeSseType('operator', 'production-overview')).toBe(true)
   })
 })
 
@@ -450,14 +453,19 @@ describe('CODED_CAPS — a kódolt korlát tényleg zár', () => {
       ],
     },
     // cap: 'write', DE: a műszak-törlés és a selejt-módosítás/-törlés adminjog
-    // marad — a rögzített termelési tény utólagos átírása ellenőrzött művelet.
-    // A mérendő végpontok (DELETE /shifts/:id, PATCH/DELETE /defects/:id) a
-    // 9. terv 2. feladatában születnek — a `keresek` ott töltődik fel; a sor
-    // MOST kerül be, mert a lenti teljesség-teszt e nélkül nem engedné a
-    // CODED_CAPS.production felvételét.
+    // marad — a rögzített termelési tény utólagos átírása ellenőrzött művelet
+    // (9. terv 2. feladat végpontjai).
     production: {
       szint: 'write',
-      keresek: [],
+      keresek: [
+        () => app.inject({ method: 'DELETE', url: '/api/v1/shifts/nincs-ilyen', cookies: operator }),
+        () =>
+          app.inject({
+            method: 'PATCH', url: '/api/v1/defects/nincs-ilyen', cookies: operator,
+            payload: { quantity: 1 },
+          }),
+        () => app.inject({ method: 'DELETE', url: '/api/v1/defects/nincs-ilyen', cookies: operator }),
+      ],
     },
     // cap: 'write', DE: a döntés (jóváhagyás/elutasítás) adminjog marad.
     leave: {

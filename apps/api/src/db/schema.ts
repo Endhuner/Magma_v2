@@ -807,6 +807,12 @@ export const productionShifts = sqliteTable(
     index('shifts_order_idx').on(t.orderId),
     index('shifts_date_idx').on(t.date),
     index('shifts_machine_idx').on(t.machineId),
+    /**
+     * Egy rendelés + nap + műszak hármasra EGY rögzítés (0009). A v3 csak
+     * kliens-kódban tiltotta a duplikátumot; itt DB-kényszer a háló a
+     * párhuzamos mentés-kísérlet alatt is.
+     */
+    uniqueIndex('shifts_order_date_shift_unique_idx').on(t.orderId, t.date, t.shift),
   ]
 )
 

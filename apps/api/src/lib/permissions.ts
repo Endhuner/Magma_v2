@@ -201,6 +201,11 @@ const SSE_TYPE_RESOURCE: Record<string, PermissionResource> = {
   shifts: 'production',
   defects: 'production',
   'production-logs': 'production',
+  // Az élő gyártás áttekintőjének saját jelzése: a gyártás-mutációk adják ki,
+  // hogy a `production: read` szerep (operátor!) is értesüljön a rendelés-
+  // haladás változásáról — az `orders` típust az operátor NEM kapja meg
+  // (orders: none), a képesség-jog viszont pont ezt az adatot engedi neki.
+  'production-overview': 'production',
   'machine-planning': 'production-planning',
   'machine-planning-log': 'production-planning',
   machines: 'machines',

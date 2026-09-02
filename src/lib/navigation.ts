@@ -206,14 +206,13 @@ export function flatNav(): NavItem[] {
 }
 
 /**
- * A szerepkör kezdőoldala.
- *
- * ponytail: az operátor most a Kioszkra érkezik, mert ebben a szeletben a
- * Jelenlét az egyetlen kész modul. Amikor a Gyártás UI-ja elkészül, ez
- * `/gyartas`-ra vált vissza (a v3.5.1 viselkedése).
+ * A szerepkör kezdőoldala. Az operátoré az Élő gyártás (a v3.5.1
+ * viselkedése — a Gyártás UI a 9. terv 2. feladatával él). Ha az admin
+ * elvette a `production`-t, az oldal a szokásos üres/403 állapotot mutatja —
+ * a kezdőoldal szerep-alapú marad, nem mátrix-alapú.
  */
 export function defaultPathFor(role: UserRole | null): string {
-  return role === 'operator' ? '/jelenlet' : '/'
+  return role === 'operator' ? '/gyartas' : '/'
 }
 
 /**

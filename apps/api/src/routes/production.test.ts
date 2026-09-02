@@ -9,7 +9,8 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { FastifyInstance } from 'fastify'
 import { getSqlite } from '../db/connection.js'
-import { buildTestApp } from '../test/helpers.js'
+import { saveShift } from '../lib/productionService.js'
+import { buildTestApp, sessionCookies } from '../test/helpers.js'
 
 interface Lista {
   items: Record<string, unknown>[]
@@ -144,5 +145,426 @@ describe('védelem', () => {
     const authApp = await buildTestApp({ auth: true })
     const res = await authApp.inject({ method: 'GET', url: '/api/v1/shifts' })
     expect(res.statusCode).toBe(401)
+  })
+})
+
+/* ===========================================================================
+ * 2. feladat: mutációk — a mentés EGY szerver-oldali tranzakció (55–57.)
+ * =========================================================================== */
+
+/** Termék fészekszámmal + rendelés adott státusszal — közvetlen INSERT. */
+function seedTermek(id: string, nest: number | null): void {
+  getSqlite()
+    .prepare(
+      `insert into products (id, customer_id, customer_name_snapshot, product_name, drawing_number, nest_count)
+       values (?, 'vevo-1', 'Fém Kft.', 'Persely', 'P-99', ?)`,
+    )
+    .run(id, nest)
+}
+
+function seedRendeles(
+  id: string,
+  productId: string,
+  amountPc: number,
+  status: string,
+  orderDate = '2026-08-01',
+): void {
+  getSqlite()
+    .prepare(
+      `insert into orders (id, customer_id, customer_name_snapshot, product_id, product_name,
+                           order_number, amount_pc, status, order_date)
+       values (?, 'vevo-1', 'Fém Kft.', ?, 'Persely', ?, ?, ?, ?)`,
+    )
+    .run(id, productId, `R-${id}`, amountPc, status, orderDate)
+}
+
+function orderStatusOf(orderId: string): string {
+  return (
+    getSqlite().prepare(`select status from orders where id = ?`).get(orderId) as { status: string }
+  ).status
+}
+
+function inventoryRowOf(productId: string): { quantity: number; total_shots: number | null } | undefined {
+  return getSqlite()
+    .prepare(`select quantity, total_shots from inventory_items where product_id = ?`)
+    .get(productId) as { quantity: number; total_shots: number | null } | undefined
+}
+
+function productionLogActions(orderId: string): string[] {
+  return (
+    getSqlite()
+      .prepare(`select action from production_logs where order_id = ? order by created_at`)
+      .all(orderId) as Array<{ action: string }>
+  ).map((r) => r.action)
+}
+
+async function postShift(payload: Record<string, unknown>): Promise<ReturnType<FastifyInstance['inject']>> {
+  return app.inject({ method: 'POST', url: '/api/v1/shifts', payload })
+}
+
+describe('POST /api/v1/shifts — a mentés EGY szerver-oldali tranzakció', () => {
+  beforeEach(() => {
+    seedTermek('termek-f', 2)
+    seedRendeles('rend-a', 'termek-f', 1000, 'Felvéve')
+  })
+
+  it('rögzít, készletet könyvel, és az első darab Gyártásban-ra lépteti a Felvéve rendelést (56.)', async () => {
+    const res = await postShift({
+      orderId: 'rend-a', date: '2026-09-01', shift: 'de', startShots: 1000, endShots: 1100, machineId: 'gep-1',
+    })
+    expect(res.statusCode).toBe(201)
+    const { shift, rollover, producedTotal } = res.json() as {
+      shift: Record<string, unknown>
+      rollover: unknown
+      producedTotal: number
+    }
+    expect(shift.shotsCount).toBe(100)
+    expect(shift.producedQuantity).toBe(200) // 100 lövés × 2 fészek — MENTÉSKOR FAGYVA
+    expect(shift.endShotsAbsolute).toBe(1100)
+    expect(rollover).toBeNull()
+    expect(producedTotal).toBe(200)
+    expect(orderStatusOf('rend-a')).toBe('Gyártásban')
+    const keszlet = inventoryRowOf('termek-f')
+    expect(keszlet).toMatchObject({ quantity: 200, total_shots: 100 })
+    const tx = getSqlite()
+      .prepare(`select type, quantity, shift_id from inventory_transactions where order_id = 'rend-a'`)
+      .all() as Array<Record<string, unknown>>
+    expect(tx).toHaveLength(1)
+    expect(tx[0]).toMatchObject({ type: 'in', quantity: 200, shift_id: shift.id })
+    expect(productionLogActions('rend-a')).toEqual(['Műszak rögzítés'])
+  })
+
+  it('a fészekszám utólagos átírása NEM számolja újra a régi műszakot (pillanatkép-szabály)', async () => {
+    const res = await postShift({
+      orderId: 'rend-a', date: '2026-09-01', shift: 'de', startShots: 0, endShots: 100,
+    })
+    expect(res.statusCode).toBe(201)
+    getSqlite().prepare(`update products set nest_count = 4 where id = 'termek-f'`).run()
+    const lista = (
+      await app.inject({ method: 'GET', url: '/api/v1/shifts?orderId=rend-a' })
+    ).json() as Lista
+    expect(lista.items[0].producedQuantity).toBe(200) // marad 100 × 2
+  })
+
+  it('duplikátum (rendelés+nap+műszak) → 409, nem születik második sor', async () => {
+    await postShift({ orderId: 'rend-a', date: '2026-09-01', shift: 'de', startShots: 0, endShots: 100 })
+    const res = await postShift({
+      orderId: 'rend-a', date: '2026-09-01', shift: 'de', startShots: 100, endShots: 200,
+    })
+    expect(res.statusCode).toBe(409)
+    const n = getSqlite()
+      .prepare(`select count(*) as n from production_shifts where order_id = 'rend-a'`)
+      .get() as { n: number }
+    expect(n.n).toBe(1)
+  })
+
+  it('túltermelés: a felesleg a következő azonos termékű, nyitott rendelésre könyvelődik (57.)', async () => {
+    // A: amountPc=1000, eddig 800 db (fészek 2); B: ugyanaz a termék, 'Felvéve'.
+    getSqlite()
+      .prepare(
+        `insert into production_shifts (id, order_id, date, shift, shots_count, produced_quantity)
+         values ('m-elozo', 'rend-a', '2026-08-31', 'de', 400, 800)`,
+      )
+      .run()
+    seedRendeles('rend-b', 'termek-f', 500, 'Felvéve', '2026-08-15')
+
+    const res = await postShift({
+      orderId: 'rend-a', date: '2026-09-01', shift: 'de', startShots: 5000, endShots: 5300, machineId: 'gep-1',
+    })
+    expect(res.statusCode).toBe(201)
+    const { shift, rollover } = res.json() as {
+      shift: Record<string, unknown>
+      rollover: Record<string, unknown>
+    }
+    // A-n 100 lövés/200 db, folytonos vég-számláló: 5300 − 200 = 5100.
+    expect(shift).toMatchObject({ shotsCount: 100, producedQuantity: 200, endShotsAbsolute: 5100 })
+    // A NEM vált Kész-re magától (56.: az dialógus) — Gyártásban lesz.
+    expect(orderStatusOf('rend-a')).toBe('Gyártásban')
+    expect(rollover).toMatchObject({ orderId: 'rend-b', shotsCount: 200, producedQuantity: 400 })
+    expect(orderStatusOf('rend-b')).toBe('Gyártásban')
+    const bShift = getSqlite()
+      .prepare(`select shots_count, produced_quantity, end_shots_absolute from production_shifts where order_id = 'rend-b'`)
+      .get() as Record<string, unknown>
+    expect(bShift).toMatchObject({ shots_count: 200, produced_quantity: 400, end_shots_absolute: 5300 })
+    expect(productionLogActions('rend-b')).toEqual(['Műszak rögzítés'])
+    // A készlet a TELJES gyártott mennyiséget kapja (200 + 400).
+    expect(inventoryRowOf('termek-f')?.quantity).toBe(600)
+  })
+
+  it('ha nincs következő nyitott rendelés, a felesleg az eredetin marad túlteljesítésként (57.)', async () => {
+    getSqlite()
+      .prepare(
+        `insert into production_shifts (id, order_id, date, shift, shots_count, produced_quantity)
+         values ('m-elozo', 'rend-a', '2026-08-31', 'de', 400, 800)`,
+      )
+      .run()
+    const res = await postShift({
+      orderId: 'rend-a', date: '2026-09-01', shift: 'de', startShots: 5000, endShots: 5300,
+    })
+    expect(res.statusCode).toBe(201)
+    const json = res.json() as { shift: Record<string, unknown>; rollover: unknown; producedTotal: number }
+    expect(json.rollover).toBeNull()
+    expect(json.shift).toMatchObject({ shotsCount: 300, producedQuantity: 600, endShotsAbsolute: 5300 })
+    expect(json.producedTotal).toBe(1400) // > amountPc — túlteljesítés
+    expect(orderStatusOf('rend-a')).toBe('Gyártásban')
+  })
+
+  it('Kiszállítva/Számlázva rendelés státuszát az automatika SOHA nem írja felül (56.)', async () => {
+    seedRendeles('rend-sz', 'termek-f', 100, 'Számlázva')
+    const res = await postShift({
+      orderId: 'rend-sz', date: '2026-09-01', shift: 'de', startShots: 0, endShots: 10,
+    })
+    expect(res.statusCode).toBe(201)
+    expect(orderStatusOf('rend-sz')).toBe('Számlázva')
+  })
+
+  it('minden-vagy-semmi: ha az audit-írás elszáll, műszak-sor és készlet-mozgás SEM születik', () => {
+    // A kényszerített hiba: az audit_log.user_id idegenkulcsa nem létező
+    // felhasználóra mutat — a recordAudit INSERT-je a tranzakción BELÜL bukik.
+    const rosszActor = { userId: 'nincs-ilyen-user', userName: 'szellem', requestId: null }
+    expect(() =>
+      saveShift(
+        { orderId: 'rend-a', date: '2026-09-01', shift: 'de', startShots: 0, endShots: 100 },
+        rosszActor,
+      ),
+    ).toThrow()
+    const n = getSqlite()
+      .prepare(`select count(*) as n from production_shifts where order_id = 'rend-a'`)
+      .get() as { n: number }
+    expect(n.n).toBe(0)
+    const tx = getSqlite()
+      .prepare(`select count(*) as n from inventory_transactions where order_id = 'rend-a'`)
+      .get() as { n: number }
+    expect(tx.n).toBe(0)
+    expect(inventoryRowOf('termek-f')).toBeUndefined()
+  })
+})
+
+describe('PATCH/DELETE /api/v1/shifts/:id', () => {
+  let shiftId: string
+  let shiftUpdatedAt: string
+
+  beforeEach(async () => {
+    seedTermek('termek-f', 2)
+    seedRendeles('rend-a', 'termek-f', 1000, 'Felvéve')
+    const res = await postShift({
+      orderId: 'rend-a', date: '2026-09-01', shift: 'de', startShots: 0, endShots: 100, machineId: 'gep-1',
+    })
+    const { shift } = res.json() as { shift: { id: string; updatedAt: string } }
+    shiftId = shift.id
+    shiftUpdatedAt = shift.updatedAt
+  })
+
+  it('PATCH verziófejléc nélkül → 428; elavult fejléc → 409 current-tel', async () => {
+    const nincs = await app.inject({
+      method: 'PATCH', url: `/api/v1/shifts/${shiftId}`, payload: { shotsCount: 150 },
+    })
+    expect(nincs.statusCode).toBe(428)
+
+    const elavult = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/shifts/${shiftId}`,
+      headers: { 'x-if-unmodified-since': '2020-01-01T00:00:00.000Z' },
+      payload: { shotsCount: 150 },
+    })
+    expect(elavult.statusCode).toBe(409)
+    expect((elavult.json() as { error: { current?: unknown } }).error.current).toBeDefined()
+  })
+
+  it('a számláló-javítás készlet-DELTÁT könyvel (újraszámolt darab − régi darab)', async () => {
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/shifts/${shiftId}`,
+      headers: { 'x-if-unmodified-since': shiftUpdatedAt },
+      payload: { shotsCount: 150 },
+    })
+    expect(res.statusCode).toBe(200)
+    expect((res.json() as Record<string, unknown>).producedQuantity).toBe(300)
+    const keszlet = inventoryRowOf('termek-f')
+    expect(keszlet).toMatchObject({ quantity: 300, total_shots: 150 })
+    const txk = getSqlite()
+      .prepare(`select type, quantity from inventory_transactions where shift_id = ? order by created_at`)
+      .all(shiftId) as Array<Record<string, unknown>>
+    expect(txk).toHaveLength(2)
+    expect(txk[1]).toMatchObject({ type: 'in', quantity: 100 })
+    expect(productionLogActions('rend-a')).toEqual(['Műszak rögzítés', 'Műszak módosítás'])
+  })
+
+  it('DELETE csak admin; fordított készlet-mozgás + lomtár + "Műszak törölve" log', async () => {
+    // Operátor (valódi munkamenettel, alapértelmezett mátrixszal): 403 —
+    // hiába production: write, a törlés kódolt adminjog (CODED_CAPS.production).
+    const authApp = await buildTestApp({ auth: true })
+    const operator = sessionCookies(authApp, 'operator')
+    const tiltott = await authApp.inject({
+      method: 'DELETE', url: '/api/v1/shifts/akarmi', cookies: operator,
+    })
+    expect(tiltott.statusCode).toBe(403)
+
+    // Vissza egy friss bypass-admin apphoz (a buildTestApp új DB-t nyit).
+    app = await buildTestApp()
+    seed()
+    seedTermek('termek-f', 2)
+    seedRendeles('rend-a', 'termek-f', 1000, 'Felvéve')
+    const res = await postShift({
+      orderId: 'rend-a', date: '2026-09-01', shift: 'de', startShots: 0, endShots: 100,
+    })
+    const { shift } = res.json() as { shift: { id: string } }
+
+    const torles = await app.inject({ method: 'DELETE', url: `/api/v1/shifts/${shift.id}` })
+    expect(torles.statusCode).toBe(204)
+    expect(inventoryRowOf('termek-f')).toMatchObject({ quantity: 0, total_shots: 0 })
+    const trash = getSqlite()
+      .prepare(`select count(*) as n from trash where entity_type = 'shift' and entity_id = ?`)
+      .get(shift.id) as { n: number }
+    expect(trash.n).toBe(1)
+    expect(productionLogActions('rend-a')).toEqual(['Műszak rögzítés', 'Műszak törölve'])
+  })
+})
+
+describe('selejt (production_defects)', () => {
+  beforeEach(async () => {
+    seedTermek('termek-f', 2)
+    seedRendeles('rend-a', 'termek-f', 1000, 'Felvéve')
+    await postShift({ orderId: 'rend-a', date: '2026-09-01', shift: 'de', startShots: 0, endShots: 100 })
+  })
+
+  it('darabban rögzül, indok kötelező, felső korlát = gyártott össz − eddigi selejt', async () => {
+    const ures = await app.inject({
+      method: 'POST', url: '/api/v1/defects',
+      payload: { orderId: 'rend-a', quantity: 5, reason: '' },
+    })
+    expect(ures.statusCode).toBe(400)
+
+    const sok = await app.inject({
+      method: 'POST', url: '/api/v1/defects',
+      payload: { orderId: 'rend-a', quantity: 201, reason: 'sorja' },
+    })
+    expect(sok.statusCode).toBe(400)
+    expect((sok.json() as { error: { fields?: Record<string, string> } }).error.fields?.quantity).toBeDefined()
+
+    const jo = await app.inject({
+      method: 'POST', url: '/api/v1/defects',
+      payload: { orderId: 'rend-a', quantity: 200, reason: 'sorja' },
+    })
+    expect(jo.statusCode).toBe(201)
+    // NINCS lövés×fészek átszámítás: a 200 darab 200 darab marad.
+    expect((jo.json() as Record<string, unknown>).quantity).toBe(200)
+
+    // A korlát követi az eddigi selejtet: több már nem fér.
+    const megegy = await app.inject({
+      method: 'POST', url: '/api/v1/defects',
+      payload: { orderId: 'rend-a', quantity: 1, reason: 'sorja' },
+    })
+    expect(megegy.statusCode).toBe(400)
+  })
+
+  it('rögzítés készlet-KIVÉT, törlés visszavét; módosítás/törlés csak admin', async () => {
+    const res = await app.inject({
+      method: 'POST', url: '/api/v1/defects',
+      payload: { orderId: 'rend-a', quantity: 50, reason: 'sorja' },
+    })
+    expect(res.statusCode).toBe(201)
+    const defect = res.json() as { id: string; updatedAt: string }
+    expect(inventoryRowOf('termek-f')?.quantity).toBe(150) // 200 − 50
+
+    // Operátor: PATCH/DELETE → 403 (kódolt adminjog).
+    const authApp = await buildTestApp({ auth: true })
+    const operator = sessionCookies(authApp, 'operator')
+    expect(
+      (
+        await authApp.inject({
+          method: 'PATCH', url: '/api/v1/defects/x', cookies: operator, payload: { quantity: 1 },
+        })
+      ).statusCode,
+    ).toBe(403)
+    expect(
+      (await authApp.inject({ method: 'DELETE', url: '/api/v1/defects/x', cookies: operator })).statusCode,
+    ).toBe(403)
+
+    // Vissza a bypass-admin apphoz + friss adat (a buildTestApp új DB-t nyit).
+    app = await buildTestApp()
+    seed()
+    seedTermek('termek-f', 2)
+    seedRendeles('rend-a', 'termek-f', 1000, 'Felvéve')
+    await postShift({ orderId: 'rend-a', date: '2026-09-01', shift: 'de', startShots: 0, endShots: 100 })
+    const ujra = await app.inject({
+      method: 'POST', url: '/api/v1/defects',
+      payload: { orderId: 'rend-a', quantity: 50, reason: 'sorja' },
+    })
+    const defect2 = ujra.json() as { id: string }
+    expect(inventoryRowOf('termek-f')?.quantity).toBe(150)
+
+    const torles = await app.inject({ method: 'DELETE', url: `/api/v1/defects/${defect2.id}` })
+    expect(torles.statusCode).toBe(204)
+    expect(inventoryRowOf('termek-f')?.quantity).toBe(200) // visszavét
+    void defect
+  })
+})
+
+describe('GET /api/v1/production/overview és POST /api/v1/production/order-status', () => {
+  beforeEach(async () => {
+    seedTermek('termek-f', 2)
+    seedRendeles('rend-a', 'termek-f', 1000, 'Felvéve')
+    await postShift({
+      orderId: 'rend-a', date: '2026-09-01', shift: 'de', startShots: 0, endShots: 100, machineId: 'gep-1',
+    })
+  })
+
+  it('az overview joinolt rendelés-adattal és napi csempékkel tér vissza', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/v1/production/overview' })
+    expect(res.statusCode).toBe(200)
+    const json = res.json() as {
+      orders: Array<Record<string, unknown>>
+      today: Record<string, number>
+    }
+    const rendA = json.orders.find((o) => o.id === 'rend-a')
+    expect(rendA).toMatchObject({
+      orderNumber: 'R-rend-a',
+      status: 'Gyártásban',
+      amountPc: 1000,
+      productName: 'Persely',
+      customerName: 'Fém Kft.',
+      nestCount: 2,
+      producedTotal: 200,
+      shiftCount: 1,
+      totalShots: 100,
+      lastMachineId: 'gep-1',
+      lastMachineIdForProduct: 'gep-1',
+    })
+    // Kiszállítva/Számlázva nem jelenik meg az élő nézetben.
+    seedRendeles('rend-sz', 'termek-f', 10, 'Számlázva')
+    const ujra = (await app.inject({ method: 'GET', url: '/api/v1/production/overview' })).json() as {
+      orders: Array<Record<string, unknown>>
+    }
+    expect(ujra.orders.find((o) => o.id === 'rend-sz')).toBeUndefined()
+    expect(json.today).toBeDefined()
+  })
+
+  it('order-status: verziófejléccel léptet, production_logot ír; szállítási státuszt nem fogad el', async () => {
+    const order = getSqlite()
+      .prepare(`select updated_at from orders where id = 'rend-a'`)
+      .get() as { updated_at: string }
+
+    const rossz = await app.inject({
+      method: 'POST', url: '/api/v1/production/order-status',
+      headers: { 'x-if-unmodified-since': order.updated_at },
+      payload: { orderId: 'rend-a', status: 'Kiszállítva' },
+    })
+    expect(rossz.statusCode).toBe(400)
+
+    const res = await app.inject({
+      method: 'POST', url: '/api/v1/production/order-status',
+      headers: { 'x-if-unmodified-since': order.updated_at },
+      payload: { orderId: 'rend-a', status: 'Kész' },
+    })
+    expect(res.statusCode).toBe(200)
+    expect(orderStatusOf('rend-a')).toBe('Kész')
+    expect(productionLogActions('rend-a')).toEqual(['Műszak rögzítés', 'Gyártás kész'])
+
+    const fejlecNelkul = await app.inject({
+      method: 'POST', url: '/api/v1/production/order-status',
+      payload: { orderId: 'rend-a', status: 'Szünetel' },
+    })
+    expect(fejlecNelkul.statusCode).toBe(428)
   })
 })

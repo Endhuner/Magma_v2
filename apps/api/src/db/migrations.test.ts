@@ -223,3 +223,28 @@ describe('orders — nincs árva rendelés', () => {
     ).toThrow(/CHECK/i)
   })
 })
+
+describe('production_shifts — műszak-egyediség (0009)', () => {
+  const insertShift = (id: string, orderId: string, date: string, shift: string): void => {
+    sqlite
+      .prepare(
+        `INSERT INTO production_shifts (id, order_id, date, shift, shots_count, produced_quantity)
+         VALUES (?, ?, ?, ?, 100, 200)`
+      )
+      .run(id, orderId, date, shift)
+  }
+
+  it('egy rendelés + nap + műszak hármasra csak EGY rögzítés lehet', () => {
+    insertShift('m-1', 'rend-1', '2026-09-01', 'de')
+
+    expect(() => insertShift('m-2', 'rend-1', '2026-09-01', 'de')).toThrow(/UNIQUE/i)
+  })
+
+  it('másik műszakra, napra vagy rendelésre viszont menthető', () => {
+    insertShift('m-1', 'rend-1', '2026-09-01', 'de')
+
+    expect(() => insertShift('m-2', 'rend-1', '2026-09-01', 'du')).not.toThrow()
+    expect(() => insertShift('m-3', 'rend-1', '2026-09-02', 'de')).not.toThrow()
+    expect(() => insertShift('m-4', 'rend-2', '2026-09-01', 'de')).not.toThrow()
+  })
+})
