@@ -65,15 +65,29 @@ describe('visibleNav — az alapértelmezett látókör NEM változik', () => {
     ])
   })
 
-  it('a megtekintő pontosan ugyanazt a 6 menüpontot látja, mint a javítás előtt', () => {
+  it('a megtekintő 7 menüpontot lát — az Előzmények a 9. terv SZÁNDÉKOS bővítése', () => {
+    // A v3-as AO-szűkítés a mátrixba költözött (58. döntés): a megtekintő
+    // alapból `production: read`-et kap, ezért az Előzmények (csak-olvasó
+    // műszaktábla) megjelenik neki — a Gépek/Karbantartás viszont nem
+    // (`machines: none`). Ez az egyetlen szándékos eltérés a javítás előtti
+    // listától; a szerver ugyanígy 200-at ad neki a GET /shifts-re.
     expect(utak('viewer', szintek('viewer'))).toEqual([
       '/',
       '/gyartas',
       '/gyartas/tervezes',
+      '/gyartas/elozmenyek',
       '/rendelesek',
       '/keszlet',
       '/szallitas',
     ])
+  })
+
+  it('a megtekintő a Gépeket és a Karbantartást NEM látja (machines: none)', () => {
+    const lathato = utak('viewer', szintek('viewer'))
+    expect(lathato).not.toContain('/gyartas/gepek')
+    expect(lathato).not.toContain('/gyartas/karbantartas')
+    // …de az admin megnyithatja neki a mátrixban.
+    expect(utak('viewer', szintek('viewer', { machines: 'read' }))).toContain('/gyartas/gepek')
   })
 
   it('az alapértelmezett operátor NEM lát rendelést, vevőt és terméket', () => {

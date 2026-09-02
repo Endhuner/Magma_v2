@@ -196,6 +196,15 @@ const SSE_TYPE_RESOURCE: Record<string, PermissionResource> = {
   attendance: 'attendance',
   leave: 'leave',
   settings: 'settings',
+  // Gyártás-modul (9. terv 1. feladata): a hét gyártás-tábla eseményei a
+  // három mátrix-sor alá tartoznak.
+  shifts: 'production',
+  defects: 'production',
+  'production-logs': 'production',
+  'machine-planning': 'production-planning',
+  'machine-planning-log': 'production-planning',
+  machines: 'machines',
+  maintenance: 'machines',
 }
 
 /**

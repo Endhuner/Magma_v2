@@ -19,6 +19,7 @@ import {
 import type { FastifyInstance } from 'fastify'
 import { buildTestApp, seedCustomer, sessionCookies } from '../test/helpers.js'
 import { getSqlite } from '../db/connection.js'
+import { canSeeSseType } from './permissions.js'
 
 let app: FastifyInstance
 let admin: Record<string, string>
@@ -48,6 +49,46 @@ async function operatorSzint(resource: string, level: string): Promise<void> {
   })
   expect(res.statusCode).toBe(200)
 }
+
+describe('gyártás-erőforrások (58. döntés)', () => {
+  it('operátor: production write, tervezés/gépek read; megtekintő: gépek none', () => {
+    expect(DEFAULT_ROLE_PERMISSIONS.operator.production).toBe('write')
+    expect(DEFAULT_ROLE_PERMISSIONS.operator['production-planning']).toBe('read')
+    expect(DEFAULT_ROLE_PERMISSIONS.operator.machines).toBe('read')
+    expect(DEFAULT_ROLE_PERMISSIONS.viewer.production).toBe('read')
+    expect(DEFAULT_ROLE_PERMISSIONS.viewer['production-planning']).toBe('read')
+    expect(DEFAULT_ROLE_PERMISSIONS.viewer.machines).toBe('none')
+  })
+
+  it('operátor alapból: műszaklista 200, gép-írás 403 (machines: read), tervezés-olvasás 200', async () => {
+    const shifts = await app.inject({ method: 'GET', url: '/api/v1/shifts', cookies: operator })
+    expect(shifts.statusCode).toBe(200)
+
+    const gep = await app.inject({
+      method: 'POST', url: '/api/v1/machines', cookies: operator, payload: { name: 'Új gép' },
+    })
+    expect(gep.statusCode).toBe(403)
+
+    const tervezes = await app.inject({
+      method: 'GET', url: '/api/v1/machine-planning', cookies: operator,
+    })
+    expect(tervezes.statusCode).toBe(200)
+  })
+
+  it('megtekintő alapból: gépek 403 (none), műszaklista 200', async () => {
+    const viewer = sessionCookies(app, 'viewer')
+    const gepek = await app.inject({ method: 'GET', url: '/api/v1/machines', cookies: viewer })
+    expect(gepek.statusCode).toBe(403)
+
+    const shifts = await app.inject({ method: 'GET', url: '/api/v1/shifts', cookies: viewer })
+    expect(shifts.statusCode).toBe(200)
+  })
+
+  it('SSE: a megtekintő nem kapja a machines típust, az operátor kapja a shifts-et', () => {
+    expect(canSeeSseType('viewer', 'machines')).toBe(false)
+    expect(canSeeSseType('operator', 'shifts')).toBe(true)
+  })
+})
 
 describe('a szerver kikényszeríti a mátrixot — vevők (nincs kódolt szerep-korlát)', () => {
   it("'none': már az OLVASÁS is 403 — a lista és az egy rekord is", async () => {
@@ -408,6 +449,16 @@ describe('CODED_CAPS — a kódolt korlát tényleg zár', () => {
         () => app.inject({ method: 'DELETE', url: '/api/v1/attendance/nincs-ilyen', cookies: operator }),
       ],
     },
+    // cap: 'write', DE: a műszak-törlés és a selejt-módosítás/-törlés adminjog
+    // marad — a rögzített termelési tény utólagos átírása ellenőrzött művelet.
+    // A mérendő végpontok (DELETE /shifts/:id, PATCH/DELETE /defects/:id) a
+    // 9. terv 2. feladatában születnek — a `keresek` ott töltődik fel; a sor
+    // MOST kerül be, mert a lenti teljesség-teszt e nélkül nem engedné a
+    // CODED_CAPS.production felvételét.
+    production: {
+      szint: 'write',
+      keresek: [],
+    },
     // cap: 'write', DE: a döntés (jóváhagyás/elutasítás) adminjog marad.
     leave: {
       szint: 'write',
@@ -452,5 +503,10 @@ describe('CODED_CAPS — a kódolt korlát tényleg zár', () => {
     expect(capAllows('orders', 'write')).toBe(true)
     expect(capAllows('customers', 'write')).toBe(true)
     expect(capAllows('products', 'write')).toBe(true)
+    // A gyártás-modul sorai: a production cap `max: 'write'` (a write valódi —
+    // a műszakrögzítés), a tervezés és a gépek soránál nincs kódolt korlát.
+    expect(capAllows('production', 'write')).toBe(true)
+    expect(capAllows('production-planning', 'write')).toBe(true)
+    expect(capAllows('machines', 'write')).toBe(true)
   })
 })

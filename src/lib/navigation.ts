@@ -33,7 +33,14 @@
  *   /jelenlet/napi          → requireRole('admin')  (mások munkaideje HR-adat)
  *   /jelenlet               → a kioszk a műhelyé, nincs mátrix-sora
  *   /beallitasok/*          → adminjogú képernyők (users/settings írás)
- *   a Gyártás/Készlet AO-i  → még nincs szerver-erőforrásuk
+ *   a Készlet AO-i          → még nincs szerver-erőforrásuk
+ *
+ * A GYÁRTÁS öt eleme (9. terv 1. feladata): a v3-as AO-szűkítés (előzmények/
+ * gépek/karbantartás) a mátrixba költözött — az alapértékekkel az EFFEKTÍV
+ * láthatóság közel a v3-as (a megtekintő a gépeket nem látja), de az admin
+ * állíthatja. A `need` mindenhol `read`: a Gépek törzsadat-képernyő ugyan, de
+ * a v3-ban az operátor is látta (fotó, terhelés — üzemi közismeret), az
+ * írás-vezérlőket a `useCanWrite('machines')` kapuzza.
  *
  * SZABÁLY (`need`): a TÖRZSADAT-KÉPERNYŐK `write` szintet kérnek. A megtekintő
  * alapból `customers: read`-et kap, mert a rendelés-űrlap vevőválasztójához
@@ -95,11 +102,11 @@ export const NAV: NavGroup[] = [
     icon: Factory,
     roles: ALL,
     items: [
-      { path: '/gyartas', label: 'Élő gyártás', roles: ALL },
-      { path: '/gyartas/tervezes', label: 'Gyártástervezés', roles: ALL },
-      { path: '/gyartas/elozmenyek', label: 'Gyártás előzmények', roles: AO },
-      { path: '/gyartas/gepek', label: 'Gépek', roles: AO },
-      { path: '/gyartas/karbantartas', label: 'Karbantartás', roles: AO },
+      { path: '/gyartas', label: 'Élő gyártás', roles: ALL, resource: 'production' },
+      { path: '/gyartas/tervezes', label: 'Gyártástervezés', roles: ALL, resource: 'production-planning' },
+      { path: '/gyartas/elozmenyek', label: 'Gyártás előzmények', roles: ALL, resource: 'production' },
+      { path: '/gyartas/gepek', label: 'Gépek', roles: ALL, resource: 'machines' },
+      { path: '/gyartas/karbantartas', label: 'Karbantartás', roles: ALL, resource: 'machines' },
     ],
   },
   {

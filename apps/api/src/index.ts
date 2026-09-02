@@ -61,6 +61,9 @@ import { attendanceExportRoutes } from './routes/attendanceExport.js'
 import { leaveRoutes } from './routes/leave.js'
 import { settingsRoutes } from './routes/settings.js'
 import { usersRoutes } from './routes/users.js'
+import { machinesRoutes } from './routes/machines.js'
+import { productionRoutes } from './routes/production.js'
+import { planningRoutes } from './routes/planning.js'
 
 /** `config.logLevel` + `config.logFormat` → Fastify/pino logger-opciók. */
 function buildLoggerOptions() {
@@ -122,6 +125,9 @@ export async function buildApp(): Promise<FastifyInstance> {
       await api.register(leaveRoutes)
       await api.register(settingsRoutes)
       await api.register(usersRoutes)
+      await api.register(machinesRoutes)
+      await api.register(productionRoutes)
+      await api.register(planningRoutes)
     },
     { prefix: '/api/v1' },
   )

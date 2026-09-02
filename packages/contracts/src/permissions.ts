@@ -39,6 +39,11 @@ export const PERMISSION_RESOURCES = [
   'customers',
   'products',
   'orders',
+  // A gyártás-modul három sora (9. terv, 58. döntés): élő gyártás + műszak,
+  // géptervezés, gép-törzs + karbantartás.
+  'production',
+  'production-planning',
+  'machines',
   'users',
   'templates',
   'attendance',
@@ -88,6 +93,15 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<ConfigurableRole, RoleLevels> = {
     customers: 'none',
     products: 'none',
     orders: 'none',
+    // FIGYELEM (rögzített hozzáférés-szabály): a `production: write` SZÁNDÉKOS
+    // eltérés a kereskedelmi erőforrások zárva-indul elvétől — a műszakrögzítés
+    // az operátor napi munkája, zárva indítani azt jelentené, hogy az élesítés
+    // napján senki nem tud műszakot rögzíteni. A felhasználó 2026-09-02-én
+    // kifejezetten jóváhagyta (58. döntés). A műszak-törlés és a
+    // selejt-módosítás így is kódolt adminjog (CODED_CAPS.production).
+    production: 'write',
+    'production-planning': 'read',
+    machines: 'read',
     users: 'none',
     templates: 'none',
     // Bélyegzés és a saját havi ív — az offline bélyegzés POST, ezért `write`.
@@ -111,6 +125,11 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<ConfigurableRole, RoleLevels> = {
     customers: 'read',
     products: 'read',
     orders: 'read',
+    // Megfigyelő mód: az élő gyártást és a tervezőt nézheti, a gép-törzs
+    // (fotókkal, karbantartási naplóval) viszont nem az irodáé (58. döntés).
+    production: 'read',
+    'production-planning': 'read',
+    machines: 'none',
     users: 'none',
     templates: 'none',
     attendance: 'none',
@@ -219,6 +238,11 @@ export const CODED_CAPS: Partial<
     reason:
       'Az írás a kérelem beadására és a lista olvasására szól. A döntés (jóváhagyás/elutasítás, PATCH /leave/:id) mindig adminjog (routes/leave.ts).',
   },
+  production: {
+    max: 'write',
+    reason:
+      'Az írás a műszak- és selejtrögzítésre szól. Műszak törlése, selejt módosítása és törlése mindig adminjog (routes/production.ts) — a rögzített termelési tény utólagos átírása ellenőrzött művelet.',
+  },
 }
 
 /** Engedi-e a kódolt felső korlát ezt a szintet az állítható szerepeknek. */
@@ -243,6 +267,18 @@ export const PERMISSION_RESOURCE_LABELS: Record<
   orders: {
     label: 'Rendelések',
     hint: 'Olvasás: a Rendelések menüpont és a lista. Írás: az Új rendelés, a Mentés és a Törlés.',
+  },
+  production: {
+    label: 'Gyártás',
+    hint: 'Élő gyártás, műszak- és selejtrögzítés, előzmények. Írás: a műszakrögzítés — az operátor napi munkája (58. döntés). Műszak törlése és selejt módosítása/törlése mindig adminjog.',
+  },
+  'production-planning': {
+    label: 'Gyártástervezés',
+    hint: 'Gépkártyák és sorrend. Olvasás: megfigyelő mód. Írás: a drag&drop hozzárendelés — alapból csak admin, itt megnyitható.',
+  },
+  machines: {
+    label: 'Gépek',
+    hint: 'Gép-törzsadat és karbantartási napló. Írás alapból csak admin, itt megnyitható.',
   },
   users: { label: 'Dolgozók', hint: 'Dolgozói törzsadat (a PIN-kezelés mindig adminjog)' },
   templates: {
