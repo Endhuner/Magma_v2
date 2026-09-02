@@ -499,6 +499,20 @@ Tervezési kör a Vevők / Termékek / Rendelések képernyőkhöz (2026-08-31),
 
 **54. Kézi sorrend (`pos`): nem használjuk.** Csak oszlop szerinti rendezés. A meglévő `pos`-értékek átjönnek az adatbázisba (adatvesztés nincs), de a felület nem jeleníti meg és nem írja. Ha később kell gyártási prioritás-sor, az külön döntés.
 
+## 6. kör — gyártás-modul (55–58)
+
+Tervezési kör a Gyártás képernyőkhöz (2026-09-02), az öt feltáró olvasó eredményére építve, a felhasználó döntéseivel. A terv: [9. terv](2026-09-02-v4-09-gyartas.md).
+
+**55. A „Leállítás" a Szünetelbe olvad; a „Javítás alatt" megszűnik.** A v3 Leállítás gombja *Előkészítve*-re tette a rendelést, és létezett *Javítás alatt* státusz — az 53. döntés hatelemű készletében egyik sincs, és nem is kerül be. A gyakorlatban mindkettő azt jelenti: „most nem gyártjuk" — erre a `Szünetel` elég. A gyártásvezérlés gombjai: Indítás · Szünetelés (+ Gyártás Kész) — külön Leállítás gomb nem születik. A hatelemű készlet zárt marad.
+
+**56. A gyártási auto-léptetés mindhárom ága marad.** Első legyártott darab → `Gyártásban`; a rendelt mennyiség elérésekor a rendszer FELAJÁNLJA a `Kész`-t (megerősítő dialógus, nem néma átírás); 2 teljes munkanap műszak nélkül → `Szünetel` (munkanaptár, magyar ünnepekkel). Hatókör-pontosítás: az 53. döntés „az ember lépteti" szabálya a SZÁLLÍTÁSI mérföldkövekre vonatkozik (a szállítólevél/CMR kiállítása nem ír státuszt) — a gyártási állapot a műszakrögzítésből egyértelműen következik, a kézi léptetés csak napi plusz kattintás lenne. `Kiszállítva`/`Számlázva` státuszt a gyártási automatika SOHA nem ír felül.
+
+**57. Túltermelés: automatikus átvezetés, kérdés nélkül.** Ha a műszak több darabot hoz, mint ami a rendelésből hiányzik, a felesleg lövések a következő azonos termékű, nyitott rendelésre könyvelődnek folytonos vég-számlálóval — ahogy a v3-ban. A gépkezelő a számlálóállást üti be, nem az ő dolga fejben szétosztani; a v3-as viselkedésre panasz nem érkezett. A mentés-válasz kimondja, hova került a felesleg (toast); ha nincs következő nyitott rendelés, a felesleg az eredeti rendelésen marad túlteljesítésként.
+
+**58. Gyártási hozzáférés: az operátor alapból ír.** Három új mátrix-sor: `production` (élő nézet, műszak, selejt, termelési napló, előzmények), `production-planning` (géptervezés), `machines` (gép-törzs + karbantartás). Alapértékek: operátor `production: write` · `production-planning: read` · `machines: read`; megtekintő `production: read` · `production-planning: read` · `machines: none`. Ez SZÁNDÉKOS eltérés a kereskedelmi erőforrások zárva-indul elvétől — a műszakrögzítés az operátor napi munkája (a v3-ban is az volt); zárva indítani azt jelentené, hogy az élesítés napján senki nem tud műszakot rögzíteni. A tervezés ÍRÁSA (drag&drop) és a gép-törzs írása alapból admin-szintű, de a mátrixban megnyitható. A gyártás-végpontok KÉPESSÉG-jogként a saját belső olvasásaikat maguk engedik (a `pdf-label` `KIND_READS`-mintája): az élő nézethez nem kell `orders` lista-jog. Műszak törlése, selejt módosítása és törlése kódolt adminjog (`CODED_CAPS.production`). *A felhasználó 2026-09-02-én kifejezetten jóváhagyta.*
+
+**Elfogadott YAGNI-feltételezések (a felhasználó jóváhagyásával, 2026-09-02):** a selejt teljes értékű marad (saját dialógus, napi csempe — 2 rekordnyi adat mellett is, mert több képernyőn szerepel); a karbantartás minimál napló-lista (a v3-ban 0 bejegyzés — hely marad neki, automatika nem épül); a gép-törzs extrák (típus/gyáriszám/kapacitás/olajok/tartozékok — mind üresek) nem kapnak UI-t, a séma megtartja a migrált adatot; a `planned_hours_override` elhagyva (az oszlop marad, senki nem írja); a de/du műszakpár marad (az adatban csak ez létezik, a séma bővíthető); az 1440-es lövés-javaslat és a 14:00-s de/du határ beégetett konstans (a v3-ban is az volt); az operátor kezdőoldala `/gyartas`-ra áll vissza, amint az Élő gyártás él.
+
 ---
 
 ## Rögzített kitettség — felhasználó által jóváhagyva
