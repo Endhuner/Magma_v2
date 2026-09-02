@@ -52,6 +52,7 @@ export const AUDIT_ENTITY_TYPES = [
   'tool',
   'shift',
   'defect',
+  'machinePlanning',
   'inventory',
   'inventoryTransaction',
   'deliveryNote',

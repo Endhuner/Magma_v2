@@ -29,6 +29,7 @@
 import { randomUUID } from 'node:crypto'
 import { isoDate, producedFrom, splitShift } from '@produktivpro/contracts'
 import { getSqlite } from '../db/connection.js'
+import { removePlanningForClosedOrder } from './planningService.js'
 import { NotFoundError, ValidationError, withBusyRetry } from './errors.js'
 import { recordAudit, diffChanges, type AuditActor } from './auditService.js'
 import { broadcast } from './sseBroadcaster.js'
@@ -750,6 +751,7 @@ export function setOrderStatus(
     throw new ValidationError('Kiszállított vagy számlázott rendelés gyártási állapota itt nem módosítható.')
   }
   const sqlite = getSqlite()
+  let planningLevetel = false
   const run = sqlite.transaction((): void => {
     sqlite
       .prepare(`UPDATE orders SET status = ?, updated_at = ? WHERE id = ?`)
@@ -759,6 +761,11 @@ export function setOrderStatus(
         product_id: string
       }
     ).product_id
+    // A Kész rendelés már nem tervezendő: a levétel a státusz-váltással EGY
+    // tranzakcióban (a v3 kliens-oldali fire-and-forget-je árvát hagyhatott).
+    if (status === 'Kész') {
+      planningLevetel = removePlanningForClosedOrder(current.id, sqlite, actor)
+    }
     writeProductionLog(current.id, productId, STATUS_LOG_ACTION[status]!, '', actor)
     recordAudit(
       {
@@ -782,4 +789,8 @@ export function setOrderStatus(
   withBusyRetry(() => run.immediate())
   broadcast('orders', 'update', current.id)
   broadcast('production-overview', 'update', current.id)
+  if (planningLevetel) {
+    broadcast('machine-planning', 'delete', current.id)
+    broadcast('machine-planning-log', 'create', current.id)
+  }
 }

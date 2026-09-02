@@ -105,6 +105,7 @@ export function GyartasPage(): ReactElement {
   const admin = user?.role === 'admin'
   const operator = user?.role === 'operator'
   const irhat = useCanWrite('production')
+  const irhatTerv = useCanWrite('production-planning')
 
   const [nezet, setNezet] = useState<GyartasNezet>(() => nezetOlvas())
   const [nyitottId, setNyitottId] = useState<string | null>(null)
@@ -115,6 +116,7 @@ export function GyartasPage(): ReactElement {
   const [selejtCel, setSelejtCel] = useState<GyartasRendeles | null>(null)
   const [keszAjanlatId, setKeszAjanlatId] = useState<string | null>(null)
   const [szerkesztett, setSzerkesztett] = useState<MuszakSor | null>(null)
+  const [inditasCel, setInditasCel] = useState<GyartasRendeles | null>(null)
 
   const nezetValt = (uj: GyartasNezet): void => {
     setNezet(uj)
@@ -132,6 +134,12 @@ export function GyartasPage(): ReactElement {
   })
   const muszakLista = useList<MuszakSor>('shifts', { limit: 500 })
   const gepek = useList<{ id: string; name: string }>('machines', { limit: 100 })
+  // A géptervezés sora az Indítás gépsorrend-egyeztetéséhez (9. terv 4.
+  // feladat). Ha a szerepnek nincs `production-planning: read`-je, a query
+  // hibázik → nincs egyeztetés, az Indítás simán megy.
+  const tervezes = useList<{ machineId: string; orderId: string; position: number }>(
+    'machine-planning',
+  )
   const naptar = useQuery({
     queryKey: keys.item('settings', 'work-calendar'),
     queryFn: () => apiFetch<WorkCalendarSettings>('/settings/work-calendar'),
@@ -190,6 +198,41 @@ export function GyartasPage(): ReactElement {
       await queryClient.invalidateQueries({ queryKey: keys.resource('production-overview') })
     },
   })
+
+  // --- Indítás gépsorrend-egyeztetéssel (9. terv 4. feladat) -------------
+  // Ha a rendelés gépre van osztva, de nem első a gépi sorban, a dialógus
+  // felajánlja az „Élre + Indítás"-t (reorder + státusz-váltás). Tervezés-írás
+  // nélkül nincs mit egyeztetni: az Indítás simán megy.
+  const tervSorok = tervezes.data?.items ?? []
+  const gepiSorElore = useMutation({
+    mutationFn: (rendeles: GyartasRendeles) => {
+      const sajat = tervSorok.find((t) => t.orderId === rendeles.id)
+      if (sajat === undefined) return Promise.resolve()
+      const orderedIds = [
+        rendeles.id,
+        ...tervSorok
+          .filter((t) => t.machineId === sajat.machineId && t.orderId !== rendeles.id)
+          .sort((a, b) => a.position - b.position)
+          .map((t) => t.orderId),
+      ]
+      return apiFetch('/machine-planning/reorder', {
+        method: 'PUT',
+        body: { machineId: sajat.machineId, orderedIds },
+      })
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: keys.resource('machine-planning') })
+    },
+  })
+
+  const inditas = (rendeles: GyartasRendeles): void => {
+    const sajat = tervSorok.find((t) => t.orderId === rendeles.id)
+    const elsoAGepen =
+      sajat === undefined ||
+      !tervSorok.some((t) => t.machineId === sajat.machineId && t.position < sajat.position)
+    if (irhatTerv && !elsoAGepen) setInditasCel(rendeles)
+    else statuszValtas.mutate({ rendeles, status: 'Gyártásban' })
+  }
 
   // --- Műszak szerkesztés / törlés --------------------------------------
   const muszakJavitas = useUpdate<MuszakSor>('shifts')
@@ -300,7 +343,10 @@ export function GyartasPage(): ReactElement {
             admin={admin}
             onMuszak={(rendeles, elotoltes) => setMuszakCel({ rendeles, elotoltes })}
             onSelejt={setSelejtCel}
-            onStatusz={(rendeles, status) => statuszValtas.mutate({ rendeles, status })}
+            onStatusz={(rendeles, status) => {
+              if (status === 'Gyártásban') inditas(rendeles)
+              else statuszValtas.mutate({ rendeles, status })
+            }}
             onSzerkeszt={setSzerkesztett}
             onTorol={(m) => {
               if (window.confirm('Biztosan törlöd a műszakot? A készlet-mozgás visszakönyvelődik.')) {
@@ -356,6 +402,59 @@ export function GyartasPage(): ReactElement {
                 className="inline-flex h-[var(--btn)] items-center rounded-[9px] border border-brand bg-brand px-[13px] text-[13px] font-medium text-brand-fg"
               >
                 Kész-re váltás
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* --- Indítás — a rendelés nem első a gépi sorban (4. feladat) --- */}
+      {inditasCel !== null && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-[420px] rounded-[var(--radius-lg)] border border-border bg-surface p-5">
+            <h2 className="font-serif text-[18px] font-semibold">Nem első a gépi sorban</h2>
+            <p className="mt-2 text-[14px] text-fg-2">
+              A(z){' '}
+              <span className="font-medium text-fg">
+                {inditasCel.orderNumber || inditasCel.productName}
+              </span>{' '}
+              rendelés előtt más rendelés áll a gép tervezett sorrendjében. Hogyan indítsuk?
+            </p>
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setInditasCel(null)}
+                className="inline-flex h-[var(--btn)] items-center rounded-[9px] border border-border-2 px-[13px] text-[13px]"
+              >
+                Mégse
+              </button>
+              <button
+                type="button"
+                disabled={statuszValtas.isPending}
+                onClick={() => {
+                  statuszValtas.mutate({ rendeles: inditasCel, status: 'Gyártásban' })
+                  setInditasCel(null)
+                }}
+                className="inline-flex h-[var(--btn)] items-center rounded-[9px] border border-border-2 px-[13px] text-[13px]"
+              >
+                Indítás (sorrend marad)
+              </button>
+              <button
+                type="button"
+                disabled={statuszValtas.isPending || gepiSorElore.isPending}
+                onClick={() => {
+                  const cel = inditasCel
+                  setInditasCel(null)
+                  void gepiSorElore
+                    .mutateAsync(cel)
+                    .then(() => statuszValtas.mutate({ rendeles: cel, status: 'Gyártásban' }))
+                    // Bukott reorder: a globális mutation-hibakezelő toastol,
+                    // az indítás ilyenkor elmarad (a sorrend nem hazudhat).
+                    .catch(() => undefined)
+                }}
+                className="inline-flex h-[var(--btn)] items-center rounded-[9px] border border-brand bg-brand px-[13px] text-[13px] font-medium text-brand-fg"
+              >
+                Élre + Indítás
               </button>
             </div>
           </div>

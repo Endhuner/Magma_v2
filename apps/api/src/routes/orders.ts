@@ -17,6 +17,8 @@ import { orderInsertSchema } from '@produktivpro/contracts'
 import { getSqlite } from '../db/connection.js'
 import { orders } from '../db/schema.js'
 import { registerCrudRoutes } from '../lib/crudFactory.js'
+import { broadcast } from '../lib/sseBroadcaster.js'
+import { removePlanningForClosedOrder } from '../lib/planningService.js'
 
 const insertSchema = orderInsertSchema.omit({ id: true, createdAt: true, updatedAt: true })
 
@@ -72,7 +74,25 @@ export async function ordersRoutes(app: FastifyInstance): Promise<void> {
      * migráció által üresen hagyott sorok is üresek maradnak, hogy továbbra is
      * a termékre essenek vissza. Némán semmit nem töltünk fel utólag.
      */
-    beforeUpdate: (before, patch) => {
+    beforeUpdate: (before, patch, actor) => {
+      // Lezárt rendelés (Kész/Kiszállítva/Számlázva) SZERVEREN kerül le a
+      // gépről — a v3 kliens-oldali fire-and-forget fetch-e árva
+      // hozzárendelést hagyhatott. Idempotens (gép nélkül nem csinál semmit),
+      // tehát a BUSY-retry újrafuttatása is biztonságos. A broadcast
+      // queueMicrotask-kal megy ki: a better-sqlite3 tranzakció szinkron,
+      // így a microtask már a commit UTÁN fut (44. döntés).
+      if (
+        typeof patch.status === 'string' &&
+        ['Kész', 'Kiszállítva', 'Számlázva'].includes(patch.status)
+      ) {
+        const levettuk = removePlanningForClosedOrder(String(before.id), getSqlite(), actor)
+        if (levettuk) {
+          queueMicrotask(() => {
+            broadcast('machine-planning', 'delete', String(before.id))
+            broadcast('machine-planning-log', 'create', String(before.id))
+          })
+        }
+      }
       if (patch.productId === undefined || patch.productId === before.productId) return
       if (patch.piecesPerBox !== undefined) return
       // Új termék → új befagyasztott érték; ha az új terméknek nincs db/doboza,

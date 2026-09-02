@@ -28,6 +28,7 @@ const ENTITY_LABELS: Record<AuditEntityType, string> = {
   tool: 'Eszköz',
   shift: 'Műszak',
   defect: 'Selejt',
+  machinePlanning: 'Géptervezés',
   inventory: 'Készlet',
   inventoryTransaction: 'Készletmozgás',
   deliveryNote: 'Szállítólevél',
