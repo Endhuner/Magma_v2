@@ -73,6 +73,12 @@ const ElozmenyekPage = lazy(() =>
 const TervezesPage = lazy(() =>
   import('./pages/gyartas/TervezesPage').then((m) => ({ default: m.TervezesPage })),
 )
+const GepekPage = lazy(() =>
+  import('./pages/gyartas/GepekPage').then((m) => ({ default: m.GepekPage })),
+)
+const KarbantartasPage = lazy(() =>
+  import('./pages/gyartas/KarbantartasPage').then((m) => ({ default: m.KarbantartasPage })),
+)
 
 /**
  * Ideiglenes üres oldal — a valódi tartalmat egy későbbi feladat adja
@@ -102,6 +108,8 @@ const OLDAL_PATH: Partial<Record<string, ComponentType>> = {
   '/gyartas': GyartasPage,
   '/gyartas/tervezes': TervezesPage,
   '/gyartas/elozmenyek': ElozmenyekPage,
+  '/gyartas/gepek': GepekPage,
+  '/gyartas/karbantartas': KarbantartasPage,
   '/jelenlet': KioszkPage,
   '/jelenlet/napi': NapiListaPage,
   '/jelenlet/havi-iv': HaviIvPage,
