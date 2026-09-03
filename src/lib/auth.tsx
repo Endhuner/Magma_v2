@@ -34,6 +34,7 @@ import { toast } from 'sonner'
 import { apiFetch } from '@/lib/apiFetch'
 import { DEV_AUTH_BYPASS } from '@/lib/config'
 import { errorToToast } from '@/lib/errorToToast'
+import { queryClient } from '@/lib/queryClient'
 import { onSessionExpired } from '@/lib/sessionWatch'
 
 export type UserRole = (typeof userSelectSchema.shape.role.options)[number]
@@ -67,6 +68,41 @@ export interface AuthContextValue {
 const BYPASS_USER: AuthUser = { id: 'dev-bypass', name: 'Fejlesztői admin', role: 'admin' }
 
 const AuthContext = createContext<AuthContextValue | null>(null)
+
+/**
+ * MUNKAMENET-VÁLTÁS ÉS A GYORSÍTÓTÁR (biztonsági javítás).
+ *
+ * A `queryClient` modul-szintű és `staleTime: 30_000`-rel dolgozik, tehát
+ * TÚLÉLI a felhasználó-váltást. A felülvizsgálat MÉRTE: az admin felvett egy
+ * karbantartást, kilépett, és az ugyanazon a lapbetöltésen belépő megtekintő
+ * képernyőjén ott volt a gép és a bizalmas leírás — hálózati hívás NÉLKÜL,
+ * mert a még friss gyorsítótár-bejegyzést a `useQuery` azonnal kiszolgálta. A
+ * szerver ugyanerre 403-at ad: nem ő szivárgott, a böngésző rajzolta újra az
+ * előző munkamenet másolatát. Ez a rendszer kemény invariánsát sérti.
+ *
+ * Ezért MINDEN ponton, ahol a munkamenet gazdát cserél — belépés, kilépés és a
+ * globális 401 —, eldobjuk a teljes kliens-gyorsítótárat, MIELŐTT az
+ * auth-állapot átbillen. Három hívóhely, mert három út vezet ki/be; a
+ * `munkamenetValtas.test.tsx` a belépés–kilépés–belépés kört méri.
+ *
+ * MIÉRT `clear()` és nem `invalidateQueries()`: az invalidálás csak ELAVULTTÁ
+ * tesz, az adat a gyorsítótárban MARAD, és a `useQuery` az újratöltés alatt is
+ * a régit adja vissza — pont a szivárgó villanás maradna meg. A `clear()`
+ * KITÖRÖL, így az új munkamenet első renderje „még nem tudjuk" állapotból
+ * indul: a `useLevels()` `null`-t ad (zárva bukás — a menü rejt, az útvonal-őr
+ * vár), az írás-gombok `false`-ot kapnak, a listák üresek.
+ *
+ * MIÉRT NEM VERSENYZIK: a `clear()` minden lekérdezést `destroy()`-ol, ami a
+ * FUTÓ lekérést is megszakítja (`cancel({ silent: true })`), tehát az előző
+ * felhasználó nevében indult, még függő válasz nem tudja visszatölteni a
+ * gyorsítótárat — külön `cancelQueries()` nem kell. Ráadásul MINDKÉT irányban
+ * törlünk: ha a kilépés és a belépés közé mégis bekerülne bármi, a belépés
+ * eldobja.
+ *
+ * Az SSE-t itt nem kell zárni: az `AuthGate` a `status`-ra kötött effektusban
+ * indítja/állítja le (`startSse()`), tehát a váltás magától zárja az előző
+ * munkamenet folyamát és nyit újat — a teszt ezt külön méri.
+ */
 
 export function useAuth(): AuthContextValue {
   const ctx = useContext(AuthContext)
@@ -120,6 +156,9 @@ export function AuthProvider({ children }: { children: ReactNode }): ReactElemen
         // „még nem léptem be" állapot: erre „a munkamenet lejárt" toastot adni
         // hazugság lenne, és minden oldalbetöltéskor felvillanna.
         if (statusRef.current !== 'auth') return
+        // Ez is munkamenet-vég, csak nem a felhasználó kezdeményezte: az adat
+        // nem maradhat a következő belépőnek (ld. a fenti blokkot).
+        queryClient.clear()
         setUser(null)
         setStatus('anon')
         toast.error('A munkamenet lejárt, jelentkezz be újra.')
@@ -129,6 +168,7 @@ export function AuthProvider({ children }: { children: ReactNode }): ReactElemen
 
   const login = useCallback(async (userId: string, pin: string) => {
     const me = await apiFetch<AuthUser>('/auth/login', { method: 'POST', body: { userId, pin } })
+    queryClient.clear() // munkamenet-váltás — ld. a fenti blokkot
     setUser(me)
     setStatus('auth')
   }, [])
@@ -141,6 +181,7 @@ export function AuthProvider({ children }: { children: ReactNode }): ReactElemen
       // de nem némán: a süti ilyenkor a szerveren maradhat.
       errorToToast(err, { fallback: 'A kilépés csak ezen a gépen történt meg.' })
     }
+    queryClient.clear() // munkamenet-váltás — ld. a fenti blokkot
     setUser(DEV_AUTH_BYPASS ? BYPASS_USER : null)
     setStatus(DEV_AUTH_BYPASS ? 'bypass' : 'anon')
   }, [])
