@@ -130,6 +130,39 @@ describe('készlet-erőforrások (60+63. döntés)', () => {
   })
 })
 
+describe('szállítás-erőforrás (10. terv 3. feladat)', () => {
+  it('alapértékek: operátor delivery-notes none (kereskedelmi papír), megtekintő read', () => {
+    expect(DEFAULT_ROLE_PERMISSIONS.operator['delivery-notes']).toBe('none')
+    expect(DEFAULT_ROLE_PERMISSIONS.viewer['delivery-notes']).toBe('read')
+  })
+
+  it('megtekintő: jegy-lista 200; operátor: 403 (none)', async () => {
+    const viewer = sessionCookies(app, 'viewer')
+    const lista = await app.inject({ method: 'GET', url: '/api/v1/delivery-notes', cookies: viewer })
+    expect(lista.statusCode).toBe(200)
+
+    const operatorLista = await app.inject({
+      method: 'GET', url: '/api/v1/delivery-notes', cookies: operator,
+    })
+    expect(operatorLista.statusCode).toBe(403)
+  })
+
+  it('kiállítás = delivery-notes:write — az operátor alapból 403-at kap', async () => {
+    const res = await app.inject({
+      method: 'POST', url: '/api/v1/delivery-notes/issue', cookies: operator,
+      payload: { type: 'delivery', orderIds: ['x'], issueDate: '2026-09-03', shipped: {} },
+    })
+    expect(res.statusCode).toBe(403)
+  })
+
+  it('SSE-átírás: a delivery-notes típus már NEM az orders jogot követi', () => {
+    // A megtekintő a saját read alapértékével kapja; az operátor nem — akkor
+    // sem, ha az orders-t megnyitnák neki (a jegy saját erőforrás lett).
+    expect(canSeeSseType('viewer', 'delivery-notes')).toBe(true)
+    expect(canSeeSseType('operator', 'delivery-notes')).toBe(false)
+  })
+})
+
 describe('a szerver kikényszeríti a mátrixot — vevők (nincs kódolt szerep-korlát)', () => {
   it("'none': már az OLVASÁS is 403 — a lista és az egy rekord is", async () => {
     const { id } = await seedCustomer(app, {}, admin)
@@ -557,5 +590,8 @@ describe('CODED_CAPS — a kódolt korlát tényleg zár', () => {
     // egyetlen kapu, a kapcsoló valódi jogot ad.
     expect(capAllows('inventory', 'write')).toBe(true)
     expect(capAllows('materials', 'write')).toBe(true)
+    // A szállítólevél-sor (10. terv 3. feladat): CODED_CAPS-sora nincs — a
+    // mátrix az egyetlen kapu, a write valódi kiállítás-jogot ad.
+    expect(capAllows('delivery-notes', 'write')).toBe(true)
   })
 })

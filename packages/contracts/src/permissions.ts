@@ -48,6 +48,9 @@ export const PERMISSION_RESOURCES = [
   // (polc, bevét, alapanyag-tároló) és az anyag-törzslista.
   'inventory',
   'materials',
+  // A szállítás-modul sora (10. terv 3. feladat): szállítólevél és CMR —
+  // lista, kiállítás, törlés. A kiállítás = write ezen a soron.
+  'delivery-notes',
   'users',
   'templates',
   'attendance',
@@ -114,6 +117,9 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<ConfigurableRole, RoleLevels> = {
     // hagyta jóvá (60.+63. döntés).
     inventory: 'read',
     materials: 'read',
+    // A jegy kereskedelmi papír (vevő-cím, adószám) → az operátornak zárva
+    // indul; a mátrixban megnyitható.
+    'delivery-notes': 'none',
     users: 'none',
     templates: 'none',
     // Bélyegzés és a saját havi ív — az offline bélyegzés POST, ezért `write`.
@@ -146,6 +152,12 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<ConfigurableRole, RoleLevels> = {
     // zárva-indul elvtől, mint fent); az Anyaglista viszont nem az irodáé.
     inventory: 'read',
     materials: 'none',
+    // FIGYELEM (rögzített hozzáférés-szabály, 10. terv 3. feladat): a `read`
+    // alapérték ELTÉRÉS a szigorú zárva-indul elvtől — a megtekintő a v3-ban
+    // látta a /szallitas listát, és a vevő-adatokat ma is olvassa
+    // (`customers: read`); a read csak a saját adatai új vetülete. Ha
+    // szigorúbb kell, itt `none`-ra állítandó.
+    'delivery-notes': 'read',
     users: 'none',
     templates: 'none',
     attendance: 'none',
@@ -221,8 +233,8 @@ export function migrateLegacyPdfKey(stored: unknown): unknown {
  *      teszt nélkül nem kerülhet be, tehát a szabály nem tud némán elrohadni.
  *
  * Ami NINCS a táblában, ott a mátrix az EGYETLEN kapu (`orders`, `customers`,
- * `products`, `inventory`, `materials`, `pdf-label`, `pdf-document`) — ott a
- * kapcsoló valódi jogot ad, és ezt a menü is követi.
+ * `products`, `inventory`, `materials`, `delivery-notes`, `pdf-label`,
+ * `pdf-document`) — ott a kapcsoló valódi jogot ad, és ezt a menü is követi.
  */
 export const CODED_CAPS: Partial<
   Record<PermissionResource, { max: PermissionLevel; reason: string }>
@@ -303,6 +315,10 @@ export const PERMISSION_RESOURCE_LABELS: Record<
   materials: {
     label: 'Anyaglista',
     hint: 'Alapanyagok és granulátumok törzslistája (név, típus, beszállító, egységár). Írás alapból csak admin, itt megnyitható.',
+  },
+  'delivery-notes': {
+    label: 'Szállítólevelek',
+    hint: 'Szállítólevél és CMR: lista, kiállítás, törlés. Írás: a kiállítás — a teljes folyamathoz emellett rendelés-írás (sorszám-pecsét), vevő-, sablon- és pdf-document-olvasás is kell. Alapból csak az admin állít ki.',
   },
   users: { label: 'Dolgozók', hint: 'Dolgozói törzsadat (a PIN-kezelés mindig adminjog)' },
   templates: {

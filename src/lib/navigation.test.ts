@@ -47,7 +47,10 @@ function szintek(
 }
 
 describe('visibleNav — az alapértelmezett látókör NEM változik', () => {
-  it('az operátor pontosan ugyanazt a 13 menüpontot látja, mint a javítás előtt', () => {
+  it('az operátor 12 menüpontot lát — a Szállítás a 10. terv 3. feladatával került mátrix mögé', () => {
+    // A /szallitas eddig resource nélkül mindenkinek látszott; a
+    // `delivery-notes` sor felvételével az operátor alapból (none) nem látja —
+    // a jegy kereskedelmi papír. A mátrixban megnyitható (ld. lenti teszt).
     expect(utak('operator', szintek('operator'))).toEqual([
       '/gyartas',
       '/gyartas/tervezes',
@@ -60,9 +63,12 @@ describe('visibleNav — az alapértelmezett látókör NEM változik', () => {
       '/keszlet',
       '/keszlet/anyaglista',
       '/keszlet/eszkozlista',
-      '/szallitas',
       '/dokumentumok/etikett',
     ])
+  })
+
+  it("a Szállítás az operátornak a mátrixból nyitható: `delivery-notes: read` előhozza", () => {
+    expect(utak('operator', szintek('operator', { 'delivery-notes': 'read' }))).toContain('/szallitas')
   })
 
   it('a megtekintő 7 menüpontot lát — az Előzmények a 9. terv SZÁNDÉKOS bővítése', () => {
@@ -154,7 +160,11 @@ describe('visibleNav — a kódolt alsó korlát megmarad (ÉS-kapcsolat)', () =
     expect(lathato).toContain('/jelenlet/napi')
     expect(lathato).toContain('/beallitasok/felhasznalok')
     expect(lathato).toContain('/rendelesek/vevok')
-    expect(lathato).toContain('/dokumentumok/szallitolevel')
+    // A /dokumentumok/szallitolevel menüpont TÖRÖLVE (10. terv 3. feladat):
+    // a v3-ban ugyanannak a listának admin-példánya volt — a v4-ben EGY lista
+    // van a /szallitas alatt, a láthatóságról a mátrix dönt.
+    expect(lathato).not.toContain('/dokumentumok/szallitolevel')
+    expect(lathato).toContain('/szallitas')
   })
 })
 

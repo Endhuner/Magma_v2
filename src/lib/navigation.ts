@@ -149,14 +149,18 @@ export const NAV: NavGroup[] = [
       { path: '/keszlet/eszkozlista', label: 'Eszközlista', roles: AO },
     ],
   },
-  { key: 'szallitas', label: 'Szállítás', icon: Truck, roles: ALL, path: '/szallitas' },
+  // A jegy-lista láthatóságát a mátrix `delivery-notes` sora dönti (10. terv
+  // 3. feladat) — eddig resource nélkül mindenki látta.
+  { key: 'szallitas', label: 'Szállítás', icon: Truck, roles: ALL, path: '/szallitas', resource: 'delivery-notes' },
   {
     key: 'dokumentumok',
     label: 'Dokumentumok',
     icon: Files,
     roles: ALL,
     items: [
-      { path: '/dokumentumok/szallitolevel', label: 'Szállítólevél / CMR', roles: ALL, resource: 'pdf-document' },
+      // A Szállítólevél / CMR menüpont TÖRÖLVE (10. terv 3. feladat): a v3-ban
+      // ez ugyanannak a listának admin-példánya volt (DocumentsPanel) — a
+      // v4-ben EGY lista van a /szallitas alatt, a mátrix dönt a láthatóságról.
       // Az etikett a MŰHELYÉ — saját erőforrás, ami nem nyitja meg a listákat.
       { path: '/dokumentumok/etikett', label: 'Etikett', roles: ALL, resource: 'pdf-label' },
       { path: '/dokumentumok/urlapok', label: 'Kitöltendő űrlapok', roles: ALL, resource: 'pdf-document' },

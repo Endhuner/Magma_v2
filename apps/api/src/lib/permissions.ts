@@ -188,8 +188,11 @@ const SSE_TYPE_RESOURCE: Record<string, PermissionResource> = {
   customers: 'customers',
   products: 'products',
   orders: 'orders',
-  // A szállítójegy a rendelés papírja (`order_ids`) — nincs saját erőforrása.
-  'delivery-notes': 'orders',
+  // SSE-ÁTÍRÁS (10. terv 3. feladat): a szállítójegy SAJÁT erőforrást kapott —
+  // korábban az `orders` alá tartozott. Aki eddig `orders: read`-del kapta a
+  // jegy-eseményeket (pecsét-broadcast), annak mostantól `delivery-notes` jog
+  // kell; a megtekintő az alapértékkel tovább látja, az operátor eddig sem.
+  'delivery-notes': 'delivery-notes',
   users: 'users',
   'document-templates': 'templates',
   'template-bindings': 'templates',

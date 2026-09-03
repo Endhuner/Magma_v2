@@ -101,7 +101,7 @@ describe('loadTemplateJob — delivery', () => {
 describe('loadTemplateJob — cmr', () => {
   beforeEach(async () => { await buildTestApp() })
 
-  it('a címzett a recipient JSON-ból, a hiányzó mező a vevőtől; a fuvarozó üresen indul', () => {
+  it('a címzett a recipient JSON-ból, a hiányzó mező a vevőtől; a fuvarozó „Kitöltendő" (61. döntés)', () => {
     const id = seedForest()
     const s = getSqlite()
     const tCmr = randomUUID()
@@ -116,7 +116,8 @@ describe('loadTemplateJob — cmr', () => {
     const job = loadTemplateJob('cmr', cmrNote)
     expect(job.data.fields.recipientName).toBe('Empfänger AG') // a jegy JSON-jából
     expect(job.data.fields.recipientCity).toBe('Stuttgart') // fallback: a vevő városa
-    expect(job.data.fields.carrierName).toBe('') // a 6. feladat overrides-a tölti majd
+    expect(job.data.fields.carrierName).toBe('Kitöltendő') // kézi kitöltés (61. döntés)
+    expect(job.data.fields.carrierAddress).toBe('') // a többi fuvarozó-mező üres marad
   })
 })
 

@@ -412,17 +412,19 @@ function loadNoteJob(kind: 'delivery' | 'cmr', noteId: string): TemplatePrintJob
 
   if (kind === 'cmr') {
     // A címzett a jegy recipient JSON-jából; fallback a vevő adataira.
-    // FIGYELEM: az export_data a séma szerint TÖMB (rendelésenkénti sorok) —
-    // fuvarozó-adat NEM onnan jön, hanem a kérés `overrides` mezőjéből
-    // (6. feladat): azt a nyomtatási dialógus adja meg, ahogy a v3-ban is
-    // kézzel töltötték. Itt üresen indul → a kitöltő kötőjelet ír.
     const recipient = parseJsonObject(note.recipient)
     fields.recipientName = str(recipient.name) || fields.customerName
     fields.recipientAddress = str(recipient.address) || fields.customerAddress
     fields.recipientCity = str(recipient.city) || fields.customerCity
     fields.recipientCountry = str(recipient.country) || fields.customerCountry
+    // FUVAROZÓ: kézi kitöltés marad (61. döntés) — a rovat „Kitöltendő"
+    // felirattal nyomtatódik, pontosan ahogy a v3 mind a 9 valós CMR-jénél
+    // papíron írták rá. Fuvarozó-mező és -dialógus NEM épül; ha valaha kell,
+    // az overrides-út (43. döntés) kész rá. A többi mező üresen indul → a
+    // kitöltő kötőjelet ír.
+    fields.carrierName = 'Kitöltendő'
     for (const key of [
-      'carrierName', 'carrierAddress', 'pickupLocation', 'deliveryLocation',
+      'carrierAddress', 'pickupLocation', 'deliveryLocation',
       'vehiclePlate', 'packaging', 'documentNumber',
     ]) {
       fields[key] = ''

@@ -188,6 +188,23 @@ export function bookInventory(
   return item.id
 }
 
+/**
+ * A rendelésre EDDIG levont nettó (out − in) a műszak NÉLKÜLI tranzakciókon
+ * (a v3 `partialShipment.ts:38-46` képlete). A `shift_id IS NULL` a
+ * szállítás-forrás jelölője. Az árva (törölt tételre mutató) sorok
+ * BELESZÁMÍTANAK — a plafon így csak kisebb lehet, dupla levonás nem
+ * születhet (biztonságos irány; a v3 is így számolt).
+ */
+export function netDeductedForOrder(orderId: string): number {
+  const row = getSqlite()
+    .prepare(
+      `SELECT COALESCE(SUM(CASE type WHEN 'out' THEN quantity WHEN 'in' THEN -quantity ELSE 0 END), 0) AS n
+         FROM inventory_transactions WHERE order_id = ? AND shift_id IS NULL`,
+    )
+    .get(orderId) as { n: number }
+  return Math.max(0, row.n)
+}
+
 export interface ReceiveInput {
   /** Alapértelmezés: 'termek' (productId kötelező); 'alapanyag' névvel megy. */
   itemType?: 'termek' | 'alapanyag'
