@@ -210,6 +210,9 @@ function urlapRendelesbol(sor: Rendeles): RendelesUrlap {
  * sort, és a „Bruttó súly (kg)" kilóg belőle. A többmezős sorok ezért
  * `grid grid-cols-2` rácsot használnak — ott a sáv `minmax(0, 1fr)`, tehát
  * a mezők egyenlő szélesek, és a harmadik mező a következő sorba kerül.
+ *
+ * Ezért NEM a közös `@/components/Mezo` (a Vevők/Termékek azonos másolatának
+ * helye): az a `min-w-0` valódi, itt megmért eltérés — nem duplikátum.
  */
 function Mezo({ label, children }: { label: string; children: ReactNode }): ReactElement {
   return (
@@ -288,8 +291,30 @@ const CELLA: Record<
     osztaly: 'num text-right',
     // Summary nélkül (jog-hiba, hálózati hiba, betöltés) kötőjel — NEM
     // heurisztika; betöltött summary-ban nem szereplő rendelés: 0 szállított.
-    ertek: (s, szallitott) =>
-      szallitott === undefined ? '—' : `${szam(szallitott)} / ${szam(s.amountPc)}`,
+    ertek: (s, szallitott) => {
+      if (szallitott === undefined) return '—'
+      // TÚLSZÁLLÍTÁS: örökölt, mennyiség nélküli jegynél a szerver a rendelt
+      // darabot tekinti szállítottnak — ha a rendelt azóta csökkent, a nyers
+      // tört „36 250 / 7250"-et írt, ami elsőre elrontott adatnak látszik. A
+      // hátralék-számítás helyes (0), csak a MEGJELENÍTÉS zavaró: a tört a
+      // rendeltnél áll meg, a többlet külön jelölésbe megy — a valós szám a
+      // jelölés címkéjében marad, nem tűnik el.
+      const tobblet = Number.isFinite(s.amountPc) ? Math.max(0, szallitott - s.amountPc) : 0
+      return (
+        <>
+          {szam(tobblet > 0 ? s.amountPc : szallitott)} / {szam(s.amountPc)}
+          {tobblet > 0 && (
+            <span
+              data-tulszallitas
+              title={`Túlszállítás: valójában ${szam(szallitott)} db ment ki, ${szam(tobblet)} db-bal több a rendeltnél.`}
+              className="ml-[6px] rounded-full bg-warn-soft px-[7px] py-[2px] text-[11px] font-medium text-warn"
+            >
+              +{szam(tobblet)}
+            </span>
+          )}
+        </>
+      )
+    },
   },
   boxesCount: { osztaly: 'num text-right', ertek: (s) => szam(s.boxesCount) },
   palletsCount: {

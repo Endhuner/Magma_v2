@@ -197,14 +197,40 @@ const FIELD_LABELS: Partial<Record<AuditEntityType, Record<string, string>>> = {
     direction: 'Irány',
     reason: 'Indok',
   },
+  // A jegy mezői a v4 OSZLOPNEVEIVEL (`db/schema.ts` deliveryNotes) — a diff a
+  // nyers sort kapja, tehát csak ezekre talál címkét. A korábbi térkép a v3
+  // neveire volt írva (`number`, `kind`, `customerId`), amiket a v4 nem ír:
+  // a sorszám-pecsételés `sequenceNumber` mezője emiatt NYERS ANGOL néven
+  // jelent meg a Változásnaplóban.
   deliveryNote: {
-    number: 'Sorszám',
-    kind: 'Jegy típusa',
-    customerId: 'Vevő',
+    type: 'Jegy típusa',
+    sequenceNumber: 'Sorszám',
+    // Pillanatkép a kiállításkori vevőről (0007) — a jelölővel együtt.
+    customer: 'Vevő (kiállításkori)',
+    customerAddress: 'Vevő címe (kiállításkori)',
+    customerCity: 'Vevő városa (kiállításkori)',
+    customerCountry: 'Vevő országa (kiállításkori)',
+    customerTaxNumber: 'Vevő adószáma (kiállításkori)',
+    customerLanguage: 'Vevő nyelve (kiállításkori)',
+    customerSnapshotAt: 'Pillanatkép ideje',
+    // A feladó (saját cég) pillanatképe (0008).
+    senderName: 'Feladó neve (kiállításkori)',
+    senderAddress: 'Feladó címe (kiállításkori)',
+    senderCity: 'Feladó városa (kiállításkori)',
+    senderCountry: 'Feladó országa (kiállításkori)',
+    senderTaxNumber: 'Feladó adószáma (kiállításkori)',
+    // Sablon-kötés: a kiállításkor befagyasztott sablon és verziója.
+    templateId: 'Sablon',
+    templateVersion: 'Sablon verziója',
+    orderIds: 'Rendelések',
+    fileName: 'Fájlnév',
+    exportDate: 'Export dátuma',
+    exportData: 'Export adat',
     issueDate: 'Kiállítás dátuma',
     linkedNoteId: 'Párosított jegy',
     shippedQuantities: 'Szállított mennyiségek',
     extraItems: 'Egyéb tételek',
+    recipient: 'Címzett',
   },
   documentTemplate: {
     kind: 'Sablon típusa',

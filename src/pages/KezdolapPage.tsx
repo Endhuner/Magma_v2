@@ -126,7 +126,11 @@ function MaiGyartas(): ReactElement {
     <Kartya kulcs="gyartas" cim="Mai gyártás" to="/gyartas">
       {today === undefined || db === undefined ? (
         <Toltes />
-      ) : db === 0 && today.shots === 0 && today.produced === 0 ? (
+      ) : // A SELEJT is a nap valós száma: műszak nélkül is rögzíthető
+      // (`POST /defects` nem kér `shiftId`-t). Enélkül a feltétel elnyelte —
+      // egy műszak nélküli, selejtes napon a kártya az egyetlen valós adatot
+      // hallgatta el.
+      db === 0 && today.shots === 0 && today.produced === 0 && today.defects === 0 ? (
         <Ures szoveg="Ma még nincs rögzített műszak." />
       ) : (
         <div className="grid grid-cols-4 gap-[10px]">

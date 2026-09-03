@@ -168,14 +168,19 @@ describe('hátralék és szállított oszlop a shipped-summary-ból', () => {
   }
 
   /** A „Szállított" oszlop cellája az első adatsorban. */
-  function szallitottCella(): string {
+  function szallitottCellaElem(): Element {
     const fejlec = [...container.querySelectorAll('thead th')].map((th) =>
       (th.textContent ?? '').trim(),
     )
     const oszlop = fejlec.findIndex((t) => t.startsWith('Szállított'))
     expect(oszlop, 'nincs „Szállított" oszlop a táblázatban').toBeGreaterThan(-1)
     const cella = container.querySelector('tbody tr.cursor-pointer')?.children[oszlop]
-    return (cella?.textContent ?? '').trim()
+    expect(cella, 'nincs Szállított-cella az adatsorban').toBeTruthy()
+    return cella as Element
+  }
+
+  function szallitottCella(): string {
+    return (szallitottCellaElem().textContent ?? '').trim()
   }
 
   it('a panel hátraléka a shipped-summary-ból számol, nem a deliveryNote-mező meglétéből', async () => {
@@ -199,6 +204,27 @@ describe('hátralék és szállított oszlop a shipped-summary-ból', () => {
   it('summary nélküli rendelésnél „0 / 500" — a jegy-nélküli rendelés semmit nem szállított', async () => {
     await renderel({})
     expect(szallitottCella()).toBe('0 / 500')
+  })
+
+  /**
+   * TÚLSZÁLLÍTÁS (10. terv záró felmérése). Örökölt, mennyiség nélküli jegynél
+   * a szerver a rendelt darabot tekinti szállítottnak — ha a rendelt mennyiség
+   * azóta csökkent, a nyers tört „800 / 500"-at írt, ami elsőre hibának
+   * látszik. A hátralék-számítás HELYES és marad (0); csak a MEGJELENÍTÉS
+   * változik: a tört a rendeltnél áll meg, a többlet külön jelölésben — a
+   * valós szám a jelölés címkéjében ott van, nem hazudjuk le.
+   */
+  it('túlszállításnál a tört a rendeltnél áll meg, a valós szám a jelölésben marad', async () => {
+    await renderel({ r1: 800 })
+
+    const cella = szallitottCellaElem()
+    expect((cella.textContent ?? '').trim()).toContain('500 / 500')
+    const jeloles = cella.querySelector('[data-tulszallitas]')
+    expect(jeloles, 'nincs túlszállítás-jelölés a cellában').not.toBeNull()
+    const cim = `${jeloles?.getAttribute('title') ?? ''} ${jeloles?.textContent ?? ''}`
+    // A VALÓS szállított darab és a többlet is kiolvasható a jelölésből.
+    expect(cim).toContain('800')
+    expect(cim).toContain('300')
   })
 
   it('summary nélkül (403) kötőjel, nem heurisztika', async () => {

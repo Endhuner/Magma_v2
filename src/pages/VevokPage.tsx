@@ -41,6 +41,7 @@ import {
   Plus,
   Trash,
 } from '@phosphor-icons/react'
+import { Mezo } from '@/components/Mezo'
 import { OldalsavPanel } from '@/components/OldalsavPanel'
 import { TablaAllapotSor } from '@/components/TablaAllapotSor'
 import { BTN, BTN2, FLD, TD, TH } from '@/components/tabla'
@@ -131,15 +132,6 @@ export function nyomtatottCimJavaslat(mezok: {
   street: string
 }): string {
   return `${mezok.postalCode} ${mezok.city}, ${mezok.street}`.trim()
-}
-
-function Mezo({ label, children }: { label: string; children: ReactNode }): ReactElement {
-  return (
-    <label className="flex flex-1 flex-col gap-[6px] text-[13px] font-medium text-fg-2">
-      {label}
-      {children}
-    </label>
-  )
 }
 
 // ---------------------------------------------------------------------------

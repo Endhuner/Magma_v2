@@ -126,4 +126,43 @@ describe('diffChanges', () => {
     const [change] = diffChanges('order', { piecesPerBox: 350 }, { piecesPerBox: 700 })
     expect(change?.label).toBe('Db / doboz')
   })
+
+  /**
+   * A szállítójegy címke-térképe a v3 mezőneveire volt írva (`number`, `kind`,
+   * `customerId`) — olyan oszlopokra, amiket a v4 nem ír. Emiatt a sorszám-
+   * pecsételés (`ensureSequenceStamped`) `sequenceNumber` mezője NYERS ANGOL
+   * néven jelent meg a Változásnaplóban. Ez a teszt a MA ÍRT mezőket méri.
+   */
+  it('a szállítójegy mezői magyar címkét kapnak (pecsét, pillanatkép, sablon-kötés)', () => {
+    const cimke = (mezo: string): string | undefined =>
+      diffChanges('deliveryNote', { [mezo]: null }, { [mezo]: 'x' })[0]?.label
+
+    // A pecsét — ez volt a bejelentett hiba.
+    expect(cimke('sequenceNumber')).toBe('Sorszám')
+    // A PATCH-elhető mezők (`deliveryNotes.ts` updateSchema).
+    expect(cimke('fileName')).toBe('Fájlnév')
+    // A pecséttel egy tranzakcióban írt pillanatkép, feladó és sablon-kötés.
+    for (const mezo of [
+      'customer',
+      'customerAddress',
+      'customerCity',
+      'customerCountry',
+      'customerTaxNumber',
+      'customerLanguage',
+      'customerSnapshotAt',
+      'senderName',
+      'senderAddress',
+      'senderCity',
+      'senderCountry',
+      'senderTaxNumber',
+      'templateId',
+      'templateVersion',
+      'type',
+      'orderIds',
+      'shippedQuantities',
+      'linkedNoteId',
+    ]) {
+      expect(cimke(mezo), `„${mezo}" nyers angol néven jelenne meg a naplóban`).not.toBe(mezo)
+    }
+  })
 })

@@ -37,6 +37,7 @@ import {
   Trash,
 } from '@phosphor-icons/react'
 import { IntegritasCella, type WithIntegrity } from '@/components/IntegritasCella'
+import { Mezo } from '@/components/Mezo'
 import { OldalsavPanel } from '@/components/OldalsavPanel'
 import { TablaAllapotSor } from '@/components/TablaAllapotSor'
 import { BTN, BTN2, FLD, TD, TH } from '@/components/tabla'
@@ -152,15 +153,6 @@ function urlapTermekbol(sor: Termek): TermekUrlap {
     autoUpdateInventory: sor.autoUpdateInventory,
     notes: sor.notes,
   }
-}
-
-function Mezo({ label, children }: { label: string; children: ReactNode }): ReactElement {
-  return (
-    <label className="flex flex-1 flex-col gap-[6px] text-[13px] font-medium text-fg-2">
-      {label}
-      {children}
-    </label>
-  )
 }
 
 // ---------------------------------------------------------------------------

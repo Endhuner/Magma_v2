@@ -269,6 +269,16 @@ const URES_OVERVIEW = {
   today: { shots: 0, produced: 0, defects: 0, activeMachines: 0 },
 }
 
+/**
+ * MŰSZAK NÉLKÜLI, DE SELEJTES nap. A selejt műszak nélkül is rögzíthető
+ * (`POST /defects` nem kér `shiftId`-t), tehát ez valós napi állapot — ilyenkor
+ * a selejt az EGYETLEN valós szám, amit a kártyának mutatnia kell.
+ */
+const CSAK_SELEJT = {
+  orders: [],
+  today: { shots: 0, produced: 0, defects: 4, activeMachines: 0 },
+}
+
 // ---------------------------------------------------------------------------
 
 describe('kezdőlap — a meglévő végpontokból, kártyánként jogosultság-függően', () => {
@@ -297,7 +307,7 @@ describe('kezdőlap — a meglévő végpontokból, kártyánként jogosultság-
   /** A megszólított útvonalak — a jogosulatlan kártya NEM is kérdezhet rá. */
   let hivottUtak: string[] = []
 
-  async function renderel(levels: RoleLevels, ures = false): Promise<void> {
+  async function renderel(levels: RoleLevels, ures = false, csakSelejt = false): Promise<void> {
     hivottUtak = []
     vi.stubGlobal(
       'fetch',
@@ -309,7 +319,8 @@ describe('kezdőlap — a meglévő végpontokból, kártyánként jogosultság-
         if (pathname.endsWith('/auth/me')) return json({ id: 'u1', name: 'Teszt', role: 'admin' })
         if (pathname.endsWith('/permissions/me')) return json({ role: 'admin', levels })
         if (pathname.endsWith('/production/overview')) {
-          return json(ures ? URES_OVERVIEW : OVERVIEW)
+          if (!ures) return json(OVERVIEW)
+          return json(csakSelejt ? CSAK_SELEJT : URES_OVERVIEW)
         }
         if (pathname.endsWith('/shifts')) return json(ures ? { items: [], total: 0 } : SHIFTS)
         if (pathname.endsWith('/orders')) return json(ures ? { items: [], total: 0 } : ORDERS)
@@ -422,6 +433,22 @@ describe('kezdőlap — a meglévő végpontokból, kártyánként jogosultság-
     expect(szoveg('keszlet')).toMatch(/küszöb/i)
     expect(szoveg('karbantartas')).toMatch(/nincs esedékes/i)
     expect(szoveg('szallitas')).toMatch(/nincs .*jegy/i)
+  })
+
+  /**
+   * A kezdőlap-ellenőrzés kötelező javítása: a „Ma még nincs rögzített műszak."
+   * üres állapot ELNYELTE a mai selejtet. A selejt műszak nélkül is rögzíthető,
+   * tehát egy műszak nélküli, selejtes napon a kártya az egyetlen valós számot
+   * hallgatta el.
+   */
+  it('(d) műszak nélküli, de SELEJTES nap: a selejt látszik, nem az üres állapot', async () => {
+    await renderel(TELJES, true, true)
+
+    const gyartas = szoveg('gyartas')
+    expect(gyartas, 'a selejtes nap nem lehet „nincs rögzített műszak"').not.toMatch(
+      /nincs .*műszak/i,
+    )
+    expect(gyartas).toContain('4')
   })
 
   it('(c2) egyetlen kártyához sincs jog → barátságos üres oldal, nem üres képernyő', async () => {
