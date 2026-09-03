@@ -187,6 +187,7 @@ export const NAV: NavGroup[] = [
       { path: '/beallitasok/felhasznalok', label: 'Felhasználók', roles: A, resource: 'users' },
       { path: '/beallitasok/sablonok', label: 'Sablonok', roles: A, resource: 'templates' },
       // Írás-képernyő, a PUT /settings/:key adminjogú (CODED_CAPS.settings).
+      { path: '/beallitasok/cegadatok', label: 'Cégadatok', roles: A, resource: 'settings', need: 'write' },
       { path: '/beallitasok/munkanaptar', label: 'Munkanaptár', roles: A, resource: 'settings', need: 'write' },
       { path: '/beallitasok/jogosultsagok', label: 'Jogosultságok', roles: A, resource: 'settings', need: 'write' },
       { path: '/beallitasok/riportok', label: 'Riportok', roles: A },

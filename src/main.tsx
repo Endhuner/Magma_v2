@@ -42,6 +42,9 @@ const MentettPage = lazy(() =>
 const MunkanaptarPage = lazy(() =>
   import('./pages/beallitasok/MunkanaptarPage').then((m) => ({ default: m.MunkanaptarPage })),
 )
+const CegadatokPage = lazy(() =>
+  import('./pages/beallitasok/CegadatokPage').then((m) => ({ default: m.CegadatokPage })),
+)
 const SablonokPage = lazy(() =>
   import('./pages/beallitasok/SablonokPage').then((m) => ({ default: m.SablonokPage })),
 )
@@ -107,6 +110,7 @@ function UresOldal({ title }: { title: string }): ReactElement {
  * a `NAV` duplikátuma, csak a már megvalósult lapok kivétele alóla.
  */
 const OLDAL_PATH: Partial<Record<string, ComponentType>> = {
+  '/beallitasok/cegadatok': CegadatokPage,
   '/beallitasok/felhasznalok': FelhasznalokPage,
   '/beallitasok/jogosultsagok': JogosultsagokPage,
   '/beallitasok/lomtar': LomtarPage,

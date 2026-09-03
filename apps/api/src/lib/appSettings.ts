@@ -224,6 +224,52 @@ export function saveWarehouseRacks(value: unknown, actor?: AuditActor): Warehous
   return writeSetting(WAREHOUSE_RACKS_KEY, warehouseRacksSchema, value, actor)
 }
 
+/* ------------------------------------------------------------------ *
+ * Cégadat (feladó) — 10. terv 7. feladat
+ * ------------------------------------------------------------------ */
+
+/** A saját cég (feladó) beállítás-kulcsa. */
+export const COMPANY_KEY = 'company'
+
+/** A v3 beégetett feladó-adata — ez az alapérték, amíg az admin nem ír felül. */
+export const DEFAULT_COMPANY = {
+  name: 'Magma Kft',
+  address: 'H-1211 Budapest, Déli utca 13.',
+  city: 'Budapest',
+  country: 'Magyarország',
+  taxNumber: 'HU10368152-2-43',
+}
+
+export type CompanyInfo = typeof DEFAULT_COMPANY
+
+/** Írás-séma: a név kötelező, ismeretlen mező 400 (`.strict()`). */
+export const companySchema = z
+  .object({
+    name: z.string().min(1).max(200),
+    address: z.string().max(200),
+    city: z.string().max(100),
+    country: z.string().max(100),
+    taxNumber: z.string().max(50),
+  })
+  .strict()
+
+/**
+ * A feladó MAI adata — a pecsét (`sequenceStamp`) is ezt fagyasztja a jegyre,
+ * a papír pedig ebből kapja a `sender*` mezőket (`templateRender`).
+ *
+ * OLVASÁSKOR engedékeny: a tárolt blob RÉSZLEGES is lehet (a 0008 előtti kézi
+ * beállítások), a hiányzó mezőket az alapérték tölti — sérült JSON-nál WARN és
+ * teljes alapérték. Nyomtatás közben a beégetett feladó jobb, mint a bukás.
+ */
+export function companyInfo(log?: FastifyBaseLogger): CompanyInfo {
+  return { ...DEFAULT_COMPANY, ...readSetting(COMPANY_KEY, companySchema.partial(), {}, log) }
+}
+
+/** A cégadat mentése. A már pecsételt bizonylatokat NEM érinti (0008). */
+export function saveCompany(value: unknown, actor?: AuditActor): CompanyInfo {
+  return writeSetting(COMPANY_KEY, companySchema, value, actor)
+}
+
 /**
  * Anyag-könyvelési vízválasztó tételenként: { itemId → YYYY-MM-DD }. Az élő
  * becslés csak az ENNÉL KÉSŐBBI műszakokat számolja fogyásnak (63. döntés).

@@ -38,12 +38,15 @@
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify'
 import {
   ATTENDANCE_SETTINGS_KEY,
+  COMPANY_KEY,
   WAREHOUSE_RACKS_KEY,
   WORK_CALENDAR_KEY,
+  companyInfo,
   getAttendanceSettings,
   getWarehouseRacks,
   getWorkCalendar,
   saveAttendanceSettings,
+  saveCompany,
   saveWarehouseRacks,
   saveWorkCalendar,
 } from '../lib/appSettings.js'
@@ -82,6 +85,11 @@ const SETTINGS: Record<
   // `settings: read` elég; a PUT — mint minden beállításé — admin. A
   // `material-booked-through` BELSŐ kulcs, ide szándékosan NEM kerül be.
   [WAREHOUSE_RACKS_KEY]: { get: getWarehouseRacks, save: saveWarehouseRacks },
+  // A saját cég (feladó) adata (10. terv 7. feladat). A GET szándékosan
+  // `settings: read` — a feladó minden kinyomtatott szállítólevélen ott áll,
+  // nem titok. A módosítás CSAK a jövőbeli pecsétekre hat: a már kiállított
+  // bizonylat feladóját a `sender_*` fagyasztás védi (0008).
+  [COMPANY_KEY]: { get: companyInfo, save: saveCompany },
 }
 
 function entryFor(key: string): (typeof SETTINGS)[string] {

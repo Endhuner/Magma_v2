@@ -7,6 +7,10 @@
  * ugyanazt futtatja a böngészőben.
  */
 import { getSqlite } from '../db/connection.js'
+// A feladó (cég) egyetlen forrása az `appSettings.ts` — ott van az írási útja
+// (validálás), itt csak használjuk. A meglévő hívók kedvéért újraexportáljuk.
+export { companyInfo } from './appSettings.js'
+import { companyInfo } from './appSettings.js'
 import {
   fillTemplate,
   type PermissionResource,
@@ -16,33 +20,6 @@ import {
 import { NotFoundError, ValidationError } from './errors.js'
 
 type Row = Record<string, unknown>
-
-/* ------------------------------------------------------------------ *
- * Feladó (cég) — app_settings `company`, a v3 beégetett értékei alapértékként
- * ------------------------------------------------------------------ */
-
-const DEFAULT_COMPANY = {
-  name: 'Magma Kft',
-  address: 'H-1211 Budapest, Déli utca 13.',
-  city: 'Budapest',
-  country: 'Magyarország',
-  taxNumber: 'HU10368152-2-43',
-}
-
-/** A feladó MAI adata — a pecsét (sequenceStamp) is ezt fagyasztja a jegyre. */
-export function companyInfo(): typeof DEFAULT_COMPANY {
-  const row = getSqlite()
-    .prepare(`SELECT value FROM app_settings WHERE key = 'company'`)
-    .get() as { value?: string } | undefined
-  if (row?.value === undefined || row.value === '') return DEFAULT_COMPANY
-  try {
-    return { ...DEFAULT_COMPANY, ...(JSON.parse(row.value) as Partial<typeof DEFAULT_COMPANY>) }
-  } catch {
-    // ponytail: szándékos — sérült beállítás-JSON esetén a beégetett alapérték
-    // jobb, mint a bukott nyomtatás. Beállítás-írási út még nincs; ha lesz, OTT validáljon.
-    return DEFAULT_COMPANY
-  }
-}
 
 /* ------------------------------------------------------------------ *
  * Segédek

@@ -117,6 +117,10 @@ const FIELD_LABELS: Partial<Record<AuditEntityType, Record<string, string>>> = {
     plannedProductionHours: 'Tervezett óra',
     deliveryNote: 'Szállítólevél',
     cmr: 'CMR',
+    // Az Etikett-áttekintő kézi pipái (10. terv 6. feladat). Enélkül a
+    // Változásnapló a nyers angol mezőnevet írta ki egy magyar listában.
+    labelDoneAt: 'Etikett kész',
+    palletLabelDoneAt: 'Raklapcímke kész',
   },
   customer: {
     language: 'Nyelv',
