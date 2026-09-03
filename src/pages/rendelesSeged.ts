@@ -100,13 +100,10 @@ export function datumMegjelenit(nyers: string | null | undefined): string {
 /**
  * Hátralék = rendelt − szállított, sosem negatív (a túlszállítás nem tartozás).
  *
- * ponytail: a „szállított" mai forrása a szállítólevél MEGLÉTE, nem a
- * jegyenkénti mennyiség. A `delivery_notes.shipped_quantities` a valós adatban
- * mind a 30 soron NULL, a `delivery-notes` resource pedig még nincs
- * felregisztrálva (`apps/api/src/routes/` — nincs `deliveryNotes.ts`), tehát a
- * részszállítás ma nem lekérdezhető. Ez pontosan a `templateRender.ts`
- * dokumentált tartaléka (`sq.qtyPc ?? order.amountPc`). Ha megjön a
- * `shippedForOrder`, a HÍVÁS cserélődik, ez a függvény marad.
+ * A szállított forrása a `GET /delivery-notes/shipped-summary` (59. döntés):
+ * rendelésenkénti VALÓS összeg a jegyek `shipped_quantities`-éből — örökölt,
+ * mennyiség nélküli jegy = teljes szállítás, a CMR kimarad (a kísérő SZL viszi
+ * a mennyiséget). Az elavult `orders.delivery_note` héj-mező nem forrás többé.
  */
 export function hatralek(rendelt: number, szallitott: number): number {
   return Math.max(0, rendelt - szallitott)
@@ -257,6 +254,9 @@ export const OSZLOPOK = [
   { id: 'designation', cimke: 'Megnevezés' },
   { id: 'material', cimke: 'Anyag' },
   { id: 'amountPc', cimke: 'Mennyiség' },
+  // Szállított/rendelt a shipped-summary-ból (59. döntés) — nem szerver-mező,
+  // ezért nem rendezhető; a cella a `RendelesekPage`-ben kap adatot.
+  { id: 'szallitott', cimke: 'Szállított' },
   { id: 'boxesCount', cimke: 'Dobozok' },
   { id: 'palletsCount', cimke: 'Raklapok' },
   { id: 'grossWeightKg', cimke: 'Bruttó súly (kg)' },
@@ -264,24 +264,27 @@ export const OSZLOPOK = [
   { id: 'plannedProductionHours', cimke: 'Tervezett óra' },
   { id: 'ownOrderNumber', cimke: 'Saját rend. szám' },
   { id: 'orderNumber', cimke: 'Vevő rend. száma' },
-  { id: 'deliveryNote', cimke: 'Szállítólevél' },
-  { id: 'cmr', cimke: 'CMR' },
+  // A régi `deliveryNote`/`cmr` oszlop KIVEZETVE (10. terv): az elavult
+  // `orders.delivery_note`/`cmr` héj-mezőket semmi új nem írja, a jegyek a
+  // Szállítás képernyőn élnek. Mentett nézetből az `oszlopokRendezve` ejti ki.
   { id: 'notes', cimke: 'Jegyzet' },
 ] as const
 
 export type OszlopId = (typeof OSZLOPOK)[number]['id']
 
-/** Az alapértelmezett készlet: pontosan a 7. terv kilenc oszlopa. */
+/**
+ * Az alapértelmezett készlet: a 7. terv oszlopai, a kivezetett
+ * szállítólevél/CMR héj-oszlopok helyén a valós Szállított oszloppal.
+ */
 export const ALAP_OSZLOPOK: readonly OszlopId[] = [
   'status',
   'requiredDate',
   'customer',
   'product',
   'amountPc',
+  'szallitott',
   'ownOrderNumber',
   'orderNumber',
-  'deliveryNote',
-  'cmr',
 ]
 
 function ismertOszlop(ertek: unknown): ertek is OszlopId {

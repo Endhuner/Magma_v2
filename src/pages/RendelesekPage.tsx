@@ -21,12 +21,14 @@
  * de ez a felület nem olvassa és nem írja; rendezni csak a fejlécekkel lehet, a
  * szerver `sortable` készletéből.
  *
- * ÍTÉLET — a szállítólevél és a CMR csak OSZLOP, nem űrlap-mező. Az 53. döntés
- * megfigyelése szerint a tényleges mérföldkő ezek kiállítása, de az állapotot
- * EMBER lépteti, és a jegyet a szállítólevél-folyamat írja — ez a képernyő nem
- * hamisíthat jegy-számot egy szabad szöveges mezőből.
+ * ÍTÉLET — a szállított mennyiség SZÁRMAZTATOTT adat (59. döntés): a
+ * `GET /delivery-notes/shipped-summary` rendelésenkénti valós összegéből jön,
+ * nem az elavult `orders.delivery_note`/`cmr` héj-mezőkből — azokat ez a
+ * képernyő már se nem olvassa, se nem írja. A jegyeket a Szállítás képernyő
+ * kezeli; az állapotot itt is EMBER lépteti (53. döntés).
  */
 import { useState, type ReactElement, type ReactNode } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import {
   Archive,
   CaretDown,
@@ -43,8 +45,9 @@ import { KeresoValaszto, type KeresoElem } from '@/components/KeresoValaszto'
 import { OldalsavPanel } from '@/components/OldalsavPanel'
 import { TablaAllapotSor } from '@/components/TablaAllapotSor'
 import { BTN, BTN2, FLD, TD, TH } from '@/components/tabla'
+import { apiFetch } from '@/lib/apiFetch'
 import { useCanWrite } from '@/lib/permissions'
-import { useCreate, useList, useRemove, useUpdate, type Versioned } from '@/lib/queries'
+import { keys, useCreate, useList, useRemove, useUpdate, type Versioned } from '@/lib/queries'
 import { szamMezobe, szamMezobol } from '@/lib/szamMezo'
 import {
   AKTIV_ALLAPOTOK,
@@ -108,8 +111,6 @@ interface Rendeles extends Versioned {
    * migráció által üresen hagyott 10 sornál: ott a termék mai értéke a tartalék.
    */
   piecesPerBox: number | null
-  deliveryNote: string
-  cmr: string
   status: RendelesAllapot
 }
 
@@ -239,8 +240,15 @@ function szam(ertek: number | null | undefined): string {
 /**
  * Oszlop-azonosító → cella. A `cimke` és a sorrend az `OSZLOPOK`-ból jön; itt
  * csak az van, amit a séma nem tud megmondani: a cella osztálya és tartalma.
+ *
+ * A második paraméter a rendelés VALÓS szállított összege a shipped-summary-ból
+ * (59. döntés) — `undefined`, amíg/ha a summary nem érhető el. Csak a
+ * `szallitott` oszlop használja; a többi cella a sorból él.
  */
-const CELLA: Record<OszlopId, { osztaly: string; ertek: (sor: Rendeles) => ReactNode }> = {
+const CELLA: Record<
+  OszlopId,
+  { osztaly: string; ertek: (sor: Rendeles, szallitott: number | undefined) => ReactNode }
+> = {
   status: {
     osztaly: '',
     ertek: (s) => (
@@ -275,6 +283,13 @@ const CELLA: Record<OszlopId, { osztaly: string; ertek: (sor: Rendeles) => React
   },
   material: { osztaly: 'text-fg-2', ertek: (s) => s.material || '—' },
   amountPc: { osztaly: 'num text-right', ertek: (s) => szam(s.amountPc) },
+  szallitott: {
+    osztaly: 'num text-right',
+    // Summary nélkül (jog-hiba, hálózati hiba, betöltés) kötőjel — NEM
+    // heurisztika; betöltött summary-ban nem szereplő rendelés: 0 szállított.
+    ertek: (s, szallitott) =>
+      szallitott === undefined ? '—' : `${szam(szallitott)} / ${szam(s.amountPc)}`,
+  },
   boxesCount: { osztaly: 'num text-right', ertek: (s) => szam(s.boxesCount) },
   palletsCount: {
     osztaly: 'num text-right',
@@ -297,11 +312,6 @@ const CELLA: Record<OszlopId, { osztaly: string; ertek: (sor: Rendeles) => React
     ertek: (s) => s.ownOrderNumber || '—',
   },
   orderNumber: { osztaly: 'num text-fg-2', ertek: (s) => s.orderNumber || '—' },
-  deliveryNote: {
-    osztaly: 'num text-fg-2',
-    ertek: (s) => s.deliveryNote || '—',
-  },
-  cmr: { osztaly: 'num text-fg-2', ertek: (s) => s.cmr || '—' },
   notes: {
     osztaly: 'max-w-[240px] truncate text-fg-2',
     ertek: (s) => s.notes || '—',
@@ -349,6 +359,15 @@ export function RendelesekPage(): ReactElement {
     sort: nezet.sort,
     limit: 500,
   })
+  // Rendelésenkénti VALÓS szállított összeg (59. döntés). A kulcs a
+  // `delivery-notes` resource-prefixszel kezdődik, így az SSE-invalidálás
+  // (24. döntés) kiállításkor automatikusan frissíti. Hibánál (pl. 403) a
+  // `data` üres marad → az oszlop kötőjelet mutat, heurisztika nincs.
+  const szallitasOsszesito = useQuery({
+    queryKey: [...keys.resource('delivery-notes'), 'shipped-summary'],
+    queryFn: () => apiFetch<Record<string, number>>('/delivery-notes/shipped-summary'),
+  })
+  const szallitasSummary = szallitasOsszesito.data
   const vevok = useList<VevoOpcio>('customers', { sort: 'name', limit: 500 })
   const termekek = useList<TermekOpcio>('products', { sort: 'productName', limit: 500 })
   // Az év-választó opciói SZŰRETLEN listából jönnek: a fő lekérdezés éppen az
@@ -611,12 +630,11 @@ export function RendelesekPage(): ReactElement {
     nezet.allapotok.length > 0
 
   const rendeltDb = szamMezobol(urlap.amountPc) ?? 0
-  // ponytail: a „szállított" mai egyetlen jele a kiállított szállítólevél — a
-  // jegyenkénti mennyiség (`delivery_notes.shipped_quantities`) a valós adatban
-  // mindenhol NULL, és a `delivery-notes` resource sincs felregisztrálva. Ha
-  // megjön a `shippedForOrder`, CSAK ez a sor cserélődik.
+  // A szállított forrása a GET /delivery-notes/shipped-summary (59. döntés) —
+  // örökölt, mennyiség nélküli jegy = teljes szállítás, a CMR kimarad. Az
+  // elavult `orders.delivery_note` héj-mező nem forrás többé.
   const szallitottDb =
-    panel?.mod === 'szerkesztes' && panel.sor.deliveryNote.trim() !== '' ? rendeltDb : 0
+    panel?.mod === 'szerkesztes' ? (szallitasSummary?.[panel.sor.id] ?? 0) : 0
 
   return (
     <div className="flex flex-col gap-[14px]">
@@ -813,7 +831,12 @@ export function RendelesekPage(): ReactElement {
                 >
                   {oszlopok.map((id) => (
                     <td key={id} className={`${TD} ${CELLA[id].osztaly}`}>
-                      {CELLA[id].ertek(sor)}
+                      {CELLA[id].ertek(
+                        sor,
+                        szallitasSummary === undefined
+                          ? undefined
+                          : (szallitasSummary[sor.id] ?? 0),
+                      )}
                     </td>
                   ))}
                 </tr>
@@ -1065,8 +1088,8 @@ export function RendelesekPage(): ReactElement {
               <p className="text-[12px] text-fg-2">
                 Hátralék:{' '}
                 <span className="num font-medium text-fg">{hatralek(rendeltDb, szallitottDb)}</span>{' '}
-                db — a szállítólevél kiállítása számít teljes szállításnak (részszállítás
-                jegyenkénti mennyisége még nem lekérdezhető).
+                db — a kiállított szállítólevelek valós mennyiségeiből számolva (örökölt,
+                mennyiség nélküli jegy teljes szállításnak számít).
               </p>
             )}
           </Csoport>

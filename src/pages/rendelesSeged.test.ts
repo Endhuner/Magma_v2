@@ -218,10 +218,10 @@ describe('a nézet megjegyzése eszközönként (52. döntés)', () => {
 
 describe('oszlop-készletek (8. terv, 4. pont)', () => {
   it('kanonikus sorrendbe rakja a bejelölés sorrendjétől függetlenül', () => {
-    expect(oszlopokRendezve(['cmr', 'status', 'amountPc'])).toEqual([
+    expect(oszlopokRendezve(['notes', 'status', 'amountPc'])).toEqual([
       'status',
       'amountPc',
-      'cmr',
+      'notes',
     ])
   })
 
@@ -231,9 +231,10 @@ describe('oszlop-készletek (8. terv, 4. pont)', () => {
     ])
   })
 
-  it('első nyitáskor a mai kilenc oszlop, mentett készlet nélkül', () => {
+  it('első nyitáskor a mai nyolc oszlop — a Szállított benne (59. döntés), a kivezetett szállítólevél/CMR héj-oszlop nem', () => {
     expect(oszlopokOlvas()).toEqual(ALAP_OSZLOP_NEZET)
-    expect(ALAP_OSZLOPOK).toHaveLength(9)
+    expect(ALAP_OSZLOPOK).toHaveLength(8)
+    expect(ALAP_OSZLOPOK).toContain('szallitott')
   })
 
   it('körbejár: amit kiírunk, azt olvassuk vissza', () => {
@@ -259,11 +260,13 @@ describe('oszlop-készletek (8. terv, 4. pont)', () => {
   it('a látható oszlopokból az ismeretlen kiesik, a többi marad', () => {
     tarhelyetAd({
       'pp-rendelesek-oszlopok': JSON.stringify({
-        oszlopok: ['cmr', 'surfaceTreatment', 'status'],
+        // A `cmr` egy RÉGEBBI verzió oszlopa volt (kivezetve) — pont úgy esik
+        // ki, mint bármelyik ismeretlen név, a mentett nézet többi része él.
+        oszlopok: ['cmr', 'notes', 'surfaceTreatment', 'status'],
         keszletek: [],
       }),
     })
-    expect(oszlopokOlvas().oszlopok).toEqual(['status', 'cmr'])
+    expect(oszlopokOlvas().oszlopok).toEqual(['status', 'notes'])
   })
 
   it('a névtelen, azonosító nélküli és üres készlet kiesik, a jó marad', () => {
@@ -274,13 +277,13 @@ describe('oszlop-készletek (8. terv, 4. pont)', () => {
           { id: 'a', nev: '  ', oszlopok: ['status'] },
           { id: '', nev: 'Névtelen id', oszlopok: ['status'] },
           { id: 'c', nev: 'Csupa ismeretlen', oszlopok: ['pos', 'invoiced'] },
-          { id: 'd', nev: 'Jó', oszlopok: ['cmr', 'status', 'pos'] },
+          { id: 'd', nev: 'Jó', oszlopok: ['notes', 'status', 'pos'] },
           'nem is objektum',
         ],
       }),
     })
     expect(oszlopokOlvas().keszletek).toEqual([
-      { id: 'd', nev: 'Jó', oszlopok: ['status', 'cmr'] },
+      { id: 'd', nev: 'Jó', oszlopok: ['status', 'notes'] },
     ])
   })
 
