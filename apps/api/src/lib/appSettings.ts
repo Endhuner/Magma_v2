@@ -193,6 +193,65 @@ export function saveWorkCalendar(value: unknown, actor?: AuditActor): WorkCalend
   return writeSetting(WORK_CALENDAR_KEY, workCalendarSchema, value, actor)
 }
 
+/* ------------------------------------------------------------------ *
+ * Készlet-kulcsok (10. terv 2. feladat)
+ * ------------------------------------------------------------------ */
+
+/** A polc-nézet állvány-konfigurációjának kulcsa. */
+export const WAREHOUSE_RACKS_KEY = 'warehouse-racks'
+
+export const warehouseRacksSchema = z.array(
+  z.object({
+    id: z.string().min(1),
+    name: z.string().min(1),
+    levels: z.number().int().min(1).max(20),
+    binsPerLevel: z.number().int().min(1).max(50),
+  }),
+)
+
+export type WarehouseRacks = z.infer<typeof warehouseRacksSchema>
+
+/**
+ * Alapérték: üres — a valós adatban a kulcs testreszabva ÁT VAN migrálva
+ * (A/B/C állvány, 4×3). Polc-szerkesztő UI nem épül (YAGNI): adminnak ott a
+ * PUT /settings/warehouse-racks.
+ */
+export function getWarehouseRacks(log?: FastifyBaseLogger): WarehouseRacks {
+  return readSetting(WAREHOUSE_RACKS_KEY, warehouseRacksSchema, [], log)
+}
+
+export function saveWarehouseRacks(value: unknown, actor?: AuditActor): WarehouseRacks {
+  return writeSetting(WAREHOUSE_RACKS_KEY, warehouseRacksSchema, value, actor)
+}
+
+/**
+ * Anyag-könyvelési vízválasztó tételenként: { itemId → YYYY-MM-DD }. Az élő
+ * becslés csak az ENNÉL KÉSŐBBI műszakokat számolja fogyásnak (63. döntés).
+ *
+ * BELSŐ kulcs: a routes/settings SETTINGS map-jébe NEM kerül be (ismeretlen
+ * kulcs ott 404 marad) — kizárólag a material-status/material-action végpont
+ * olvassa/írja.
+ */
+export const MATERIAL_BOOKED_THROUGH_KEY = 'material-booked-through'
+
+export const materialBookedThroughSchema = z.record(
+  z.string(),
+  z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+)
+
+export type MaterialBookedThrough = z.infer<typeof materialBookedThroughSchema>
+
+export function getMaterialBookedThrough(log?: FastifyBaseLogger): MaterialBookedThrough {
+  return readSetting(MATERIAL_BOOKED_THROUGH_KEY, materialBookedThroughSchema, {}, log)
+}
+
+export function saveMaterialBookedThrough(
+  value: unknown,
+  actor?: AuditActor,
+): MaterialBookedThrough {
+  return writeSetting(MATERIAL_BOOKED_THROUGH_KEY, materialBookedThroughSchema, value, actor)
+}
+
 /**
  * Munkanap-függvény a tárolt naptárból. A jelenlét-route-ok EZT adják át a
  * `dayBreakdown` / `monthlySummary` / `workdaysBetween` hívásoknak — nem a

@@ -36,6 +36,7 @@ import { useAuth } from '@/lib/auth'
 import { useCanWrite } from '@/lib/permissions'
 import { keys, useList, useRemove, useUpdate, type Versioned } from '@/lib/queries'
 import { queryClient } from '@/lib/queryClient'
+import { AnyagTarolo } from '@/pages/keszlet/AnyagTarolo'
 import { MuszakDialog, type MuszakMentesValasz } from './MuszakDialog'
 import { SelejtDialog } from './SelejtDialog'
 import {
@@ -260,6 +261,10 @@ export function GyartasPage(): ReactElement {
 
   return (
     <div className="flex flex-col gap-[14px]">
+      {/* --- Kompakt anyag-sáv (a 9. terv ígérete): becsült alapanyag-készlet
+          tételenként, piros ha ≤ 0; jog vagy adat híján nem renderel semmit. --- */}
+      <AnyagTarolo compact />
+
       {/* --- Napi csempék (operátornak elrejtve — elrendezés, nem védelem) --- */}
       {!operator && today !== undefined && (
         <div className="grid grid-cols-2 gap-[10px] sm:grid-cols-4">

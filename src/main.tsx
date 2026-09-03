@@ -79,6 +79,12 @@ const GepekPage = lazy(() =>
 const KarbantartasPage = lazy(() =>
   import('./pages/gyartas/KarbantartasPage').then((m) => ({ default: m.KarbantartasPage })),
 )
+const KeszletPage = lazy(() =>
+  import('./pages/keszlet/KeszletPage').then((m) => ({ default: m.KeszletPage })),
+)
+const AnyaglistaPage = lazy(() =>
+  import('./pages/keszlet/AnyaglistaPage').then((m) => ({ default: m.AnyaglistaPage })),
+)
 
 /**
  * Ideiglenes üres oldal — a valódi tartalmat egy későbbi feladat adja
@@ -110,6 +116,9 @@ const OLDAL_PATH: Partial<Record<string, ComponentType>> = {
   '/gyartas/elozmenyek': ElozmenyekPage,
   '/gyartas/gepek': GepekPage,
   '/gyartas/karbantartas': KarbantartasPage,
+  // Az eszközlista SZÁNDÉKOSAN nincs itt — UresOldal marad (64. döntés).
+  '/keszlet': KeszletPage,
+  '/keszlet/anyaglista': AnyaglistaPage,
   '/jelenlet': KioszkPage,
   '/jelenlet/napi': NapiListaPage,
   '/jelenlet/havi-iv': HaviIvPage,

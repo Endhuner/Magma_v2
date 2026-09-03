@@ -192,6 +192,167 @@ describe('/api/v1/inventory', () => {
   })
 })
 
+describe('alapanyag-tároló (63. döntés)', () => {
+  const MA = new Date().toISOString().slice(0, 10)
+  const TEGNAP = new Date(Date.now() - 24 * 3600 * 1000).toISOString().slice(0, 10)
+  const TEGNAPELOTT = new Date(Date.now() - 2 * 24 * 3600 * 1000).toISOString().slice(0, 10)
+
+  /** Alapanyag-tétel + anyagos termék + rendelés + tegnapi műszak 1000 lövéssel. */
+  function anyagSeed(): void {
+    const conn = getSqlite()
+    conn
+      .prepare(
+        `insert into inventory_items (id, product_id, product_name, item_type, quantity, last_updated)
+         values ('anyag-1', '', 'Z410 tömb', 'alapanyag', 100, '2026-09-01T10:00:00.000Z')`,
+      )
+      .run()
+    conn
+      .prepare(
+        `insert into products (id, customer_id, customer_name_snapshot, product_name, material,
+                               nest_count, weight_per_piece, spru_weight)
+         values ('termek-z', 'vevo-1', 'Seidel', 'Zárófedél', 'Z410', 2, 10, 0)`,
+      )
+      .run()
+    conn
+      .prepare(
+        `insert into orders (id, customer_id, customer_name_snapshot, product_id, product_name)
+         values ('rend-z', 'vevo-1', 'Seidel', 'termek-z', 'Zárófedél')`,
+      )
+      .run()
+    conn
+      .prepare(
+        `insert into production_shifts (id, order_id, date, shift, shots_count, produced_quantity)
+         values ('m-z', 'rend-z', ?, 'de', 1000, 2000)`,
+      )
+      .run(TEGNAP)
+  }
+
+  it('GET /inventory/material-status: bookedKg/unbookedConsumptionKg/estimatedKg; üres vízválasztó = MA (új tétel nem megy azonnal mínuszba)', async () => {
+    anyagSeed()
+    const res = await app.inject({ method: 'GET', url: '/api/v1/inventory/material-status', cookies: admin })
+    expect(res.statusCode).toBe(200)
+    const { items } = res.json() as { items: Record<string, unknown>[] }
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({
+      itemId: 'anyag-1',
+      name: 'Z410 tömb',
+      bookedKg: 100,
+      unbookedConsumptionKg: 0, // a vízválasztó alapból MA — a tegnapi műszak nem számít
+      estimatedKg: 100,
+      lastStocktakeAt: null,
+      matchedProductCount: 1,
+    })
+
+    // A vízválasztót tegnapelőttre állítva a tegnapi műszak már számít:
+    // 1000 × (2 × 10 g) / 1000 = 20 kg.
+    getSqlite()
+      .prepare(`insert into app_settings (key, value, updated_at) values ('material-booked-through', ?, ?)`)
+      .run(JSON.stringify({ 'anyag-1': TEGNAPELOTT }), new Date().toISOString())
+    const utana = await app.inject({ method: 'GET', url: '/api/v1/inventory/material-status', cookies: admin })
+    expect((utana.json() as { items: Record<string, unknown>[] }).items[0]).toMatchObject({
+      unbookedConsumptionKg: 20,
+      estimatedKg: 80,
+    })
+  })
+
+  it('POST /inventory/material-action bevét/visszaolvasztás: type in, quantity += kg, v3 notes-formátum', async () => {
+    anyagSeed()
+    const bevet = await app.inject({
+      method: 'POST', url: '/api/v1/inventory/material-action', cookies: admin,
+      payload: { itemId: 'anyag-1', kind: 'bevet', kg: 25 },
+    })
+    expect(bevet.statusCode).toBe(200)
+    const vissza = await app.inject({
+      method: 'POST', url: '/api/v1/inventory/material-action', cookies: admin,
+      payload: { itemId: 'anyag-1', kind: 'visszaolvasztas', kg: 5 },
+    })
+    expect(vissza.statusCode).toBe(200)
+
+    const qty = (getSqlite().prepare(`select quantity from inventory_items where id = 'anyag-1'`).get() as {
+      quantity: number
+    }).quantity
+    expect(qty).toBe(130)
+    const txk = getSqlite()
+      .prepare(
+        `select type, quantity, notes from inventory_transactions where inventory_item_id = 'anyag-1' order by created_at`,
+      )
+      .all() as Array<{ type: string; quantity: number; notes: string }>
+    expect(txk).toEqual([
+      { type: 'in', quantity: 25, notes: '[bevét] Anyag bevételezés: 25 kg' },
+      { type: 'in', quantity: 5, notes: '[visszaolvasztás] Visszaolvasztás bevét: 5 kg' },
+    ])
+
+    const nulla = await app.inject({
+      method: 'POST', url: '/api/v1/inventory/material-action', cookies: admin,
+      payload: { itemId: 'anyag-1', kind: 'bevet', kg: 0 },
+    })
+    expect(nulla.statusCode).toBe(400)
+  })
+
+  it('leltár ABSZOLÚT: a mért kg lesz a quantity; type adjustment, quantity = előjeles eltérés; a vízválasztó a MAI napra áll', async () => {
+    anyagSeed()
+    const res = await app.inject({
+      method: 'POST', url: '/api/v1/inventory/material-action', cookies: admin,
+      payload: { itemId: 'anyag-1', kind: 'leltar', kg: 80 },
+    })
+    expect(res.statusCode).toBe(200)
+
+    const qty = (getSqlite().prepare(`select quantity from inventory_items where id = 'anyag-1'`).get() as {
+      quantity: number
+    }).quantity
+    expect(qty).toBe(80)
+    const tx = getSqlite()
+      .prepare(
+        `select type, quantity, notes from inventory_transactions where inventory_item_id = 'anyag-1' order by created_at desc limit 1`,
+      )
+      .get() as { type: string; quantity: number; notes: string }
+    expect(tx.type).toBe('adjustment')
+    expect(tx.quantity).toBe(-20)
+    expect(tx.notes).toBe('[leltár] Mért készlet: 80 kg (eltérés a könyvelthez: -20 kg)')
+
+    const beallitas = getSqlite()
+      .prepare(`select value from app_settings where key = 'material-booked-through'`)
+      .get() as { value: string }
+    expect(JSON.parse(beallitas.value)).toEqual({ 'anyag-1': MA })
+
+    // A leltár után a státusz lastStocktakeAt-ja is él.
+    const statusz = await app.inject({ method: 'GET', url: '/api/v1/inventory/material-status', cookies: admin })
+    const sor = (statusz.json() as { items: Record<string, unknown>[] }).items[0]
+    expect(sor.lastStocktakeAt).not.toBeNull()
+    expect(sor).toMatchObject({ bookedKg: 80, unbookedConsumptionKg: 0, estimatedKg: 80 })
+  })
+
+  it('POST /inventory/receive alapanyag-ágon: névvel új alapanyag-tétel születik (kg), ismételt bevét ugyanarra a névre += ', async () => {
+    const uj = await app.inject({
+      method: 'POST', url: '/api/v1/inventory/receive', cookies: admin,
+      payload: { itemType: 'alapanyag', materialName: 'Z410 tömb', quantity: 50, supplier: 'BASF' },
+    })
+    expect(uj.statusCode).toBe(201)
+    const sor = getSqlite()
+      .prepare(`select id, item_type, quantity, product_id from inventory_items where product_name = 'Z410 tömb'`)
+      .get() as { id: string; item_type: string; quantity: number; product_id: string }
+    expect(sor).toMatchObject({ item_type: 'alapanyag', quantity: 50, product_id: '' })
+
+    const ismet = await app.inject({
+      method: 'POST', url: '/api/v1/inventory/receive', cookies: admin,
+      payload: { itemType: 'alapanyag', materialName: 'Z410 tömb', quantity: 25 },
+    })
+    expect(ismet.statusCode).toBe(201)
+    const utana = getSqlite()
+      .prepare(`select count(*) as n, sum(quantity) as q from inventory_items where product_name = 'Z410 tömb'`)
+      .get() as { n: number; q: number }
+    expect(utana).toEqual({ n: 1, q: 75 })
+  })
+
+  it('nem-alapanyag tételre material-action → 400', async () => {
+    const res = await app.inject({
+      method: 'POST', url: '/api/v1/inventory/material-action', cookies: admin,
+      payload: { itemId: 't-a', kind: 'bevet', kg: 10 },
+    })
+    expect(res.statusCode).toBe(400)
+  })
+})
+
 describe('/api/v1/materials — crudFactory', () => {
   it('POST + GET a gyáron át; a createdBy-t semmi nem írja', async () => {
     const uj = await app.inject({

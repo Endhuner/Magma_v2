@@ -189,7 +189,11 @@ export function bookInventory(
 }
 
 export interface ReceiveInput {
-  productId: string
+  /** Alapértelmezés: 'termek' (productId kötelező); 'alapanyag' névvel megy. */
+  itemType?: 'termek' | 'alapanyag'
+  productId?: string
+  /** Alapanyag-ág: a tétel neve (ezen párosít a materialCalc név-egyezése). */
+  materialName?: string
   quantity: number
   location?: string
   supplier?: string
@@ -217,6 +221,76 @@ export function receiveInventory(input: ReceiveInput, actor: AuditActor): Receiv
   }
   const sqlite = getSqlite()
 
+  // Alapanyag-ág (v3 „Új tétel" alapanyag-típusa): termék-kötés nélkül, név
+  // szerint upsertel — a név a materialCalc párosítási kulcsa. A további
+  // kg-mozgásokat az anyag-műveletek viszik, ez csak a tétel születése/bevéte.
+  if (input.itemType === 'alapanyag') {
+    const nev = (input.materialName ?? '').trim()
+    if (nev === '') {
+      throw new ValidationError('Az alapanyag neve kötelező.', {
+        fields: { materialName: 'Adj meg nevet (pl. „Z410 tömb").' },
+      })
+    }
+    const run = sqlite.transaction((): ReceiveResult => {
+      const now = nowIso()
+      const existing = sqlite
+        .prepare(
+          `SELECT id, product_name, quantity FROM inventory_items
+            WHERE item_type = 'alapanyag' AND product_name = ?`,
+        )
+        .get(nev) as ItemRef | undefined
+
+      let itemId: string
+      if (existing) {
+        itemId = existing.id
+        sqlite
+          .prepare(
+            `UPDATE inventory_items
+                SET quantity = quantity + ?,
+                    location = CASE WHEN ? <> '' THEN ? ELSE location END,
+                    last_updated = ?
+              WHERE id = ?`,
+          )
+          .run(input.quantity, input.location ?? '', input.location ?? '', now, existing.id)
+        auditQuantityChange(existing.id, nev, existing.quantity, existing.quantity + input.quantity, actor)
+      } else {
+        itemId = randomUUID()
+        sqlite
+          .prepare(
+            `INSERT INTO inventory_items
+               (id, product_id, product_name, drawing_number, customer_id, customer_name_snapshot,
+                quantity, total_shots, nest_count, item_type, location, last_updated, created_at)
+             VALUES (?, '', ?, '', NULL, '', ?, 0, NULL, 'alapanyag', ?, ?, ?)`,
+          )
+          .run(itemId, nev, input.quantity, input.location ?? '', now, now)
+        recordAudit(
+          { entityType: 'inventory', entityId: itemId, entityName: nev, action: 'create', actor },
+          sqlite,
+        )
+      }
+
+      const reszek = ['Raktári bevét']
+      if (input.supplier !== undefined && input.supplier !== '') reszek.push(`Beszállító: ${input.supplier}`)
+      if (input.notes !== undefined && input.notes !== '') reszek.push(input.notes)
+      sqlite
+        .prepare(
+          `INSERT INTO inventory_transactions (id, inventory_item_id, type, quantity, order_id, shift_id, notes, user_id, created_at)
+           VALUES (?, ?, 'in', ?, NULL, NULL, ?, ?, ?)`,
+        )
+        .run(randomUUID(), itemId, input.quantity, reszek.join(' · '), actor.userId, now)
+
+      return { itemId, created: existing === undefined }
+    })
+    return withBusyRetry(() => run.immediate())
+  }
+
+  if (input.productId === undefined || input.productId === '') {
+    throw new ValidationError('A termék kiválasztása kötelező.', {
+      fields: { productId: 'Válassz terméket.' },
+    })
+  }
+  const productId = input.productId
+
   const run = sqlite.transaction((): ReceiveResult => {
     const product = sqlite
       .prepare(
@@ -224,7 +298,7 @@ export function receiveInventory(input: ReceiveInput, actor: AuditActor): Receiv
                 nest_count, warehouse
            FROM products WHERE id = ?`,
       )
-      .get(input.productId) as
+      .get(productId) as
       | {
           id: string
           customer_id: string | null
@@ -243,7 +317,7 @@ export function receiveInventory(input: ReceiveInput, actor: AuditActor): Receiv
         `SELECT id, product_name, quantity FROM inventory_items
           WHERE item_type = 'termek' AND product_id = ?`,
       )
-      .get(input.productId) as ItemRef | undefined
+      .get(productId) as ItemRef | undefined
 
     let itemId: string
     if (existing) {

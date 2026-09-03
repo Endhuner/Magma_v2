@@ -38,10 +38,13 @@
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify'
 import {
   ATTENDANCE_SETTINGS_KEY,
+  WAREHOUSE_RACKS_KEY,
   WORK_CALENDAR_KEY,
   getAttendanceSettings,
+  getWarehouseRacks,
   getWorkCalendar,
   saveAttendanceSettings,
+  saveWarehouseRacks,
   saveWorkCalendar,
 } from '../lib/appSettings.js'
 import { ROLE_PERMISSIONS_KEY } from '@produktivpro/contracts'
@@ -75,6 +78,10 @@ const SETTINGS: Record<
   // minden beállításé — adminjog; ismeretlen erőforrás, ismeretlen szint vagy
   // egy `admin` kulcs 400-at ad (`rolePermissionsSchema`, `.strict()`).
   [ROLE_PERMISSIONS_KEY]: { get: getRolePermissions, save: saveRolePermissions },
+  // A polc-nézet állvány-konfigja (10. terv 2. feladat). A GET-hez a meglévő
+  // `settings: read` elég; a PUT — mint minden beállításé — admin. A
+  // `material-booked-through` BELSŐ kulcs, ide szándékosan NEM kerül be.
+  [WAREHOUSE_RACKS_KEY]: { get: getWarehouseRacks, save: saveWarehouseRacks },
 }
 
 function entryFor(key: string): (typeof SETTINGS)[string] {
