@@ -55,7 +55,9 @@ function json(body: unknown, status = 200): Response {
 
 const SZINTEK: RoleLevels = {
   ...(Object.fromEntries(PERMISSION_RESOURCES.map((r) => [r, 'none'])) as RoleLevels),
-  orders: 'read',
+  // `write`, mert az utolsó eset a panelen MENT — a szállított oszlop
+  // származtatott adata a mentés után is helyes kell legyen.
+  orders: 'write',
   customers: 'read',
   products: 'read',
 }
@@ -145,6 +147,11 @@ describe('hátralék és szállított oszlop a shipped-summary-ból', () => {
         </AppRoot>,
       )
     })
+    await varakoz()
+  }
+
+  /** Néhány kör, hogy a lekérdezések és az invalidálás leülepedjenek. */
+  async function varakoz(): Promise<void> {
     for (let i = 0; i < 6; i++) {
       await act(async () => {
         await new Promise((r) => setTimeout(r, 20))
@@ -197,5 +204,75 @@ describe('hátralék és szállított oszlop a shipped-summary-ból', () => {
   it('summary nélkül (403) kötőjel, nem heurisztika', async () => {
     await renderel(403)
     expect(szallitottCella()).toBe('—')
+  })
+
+  /**
+   * ÉLŐBEN REPRODUKÁLT hiba (5. feladat ellenőrzése, M261019): a szállított
+   * összeg SZÁRMAZTATOTT — örökölt, mennyiség nélküli jegynél a szerver a
+   * rendelt mennyiséget adja vissza. A mennyiség átírása tehát a summary-t is
+   * elmozdítja, de a `useUpdate` csak az `orders` kulcsot dobja el, így a
+   * panel és a lista a BEPISZKOLT cache-ből hamis számot mutatott.
+   */
+  it('a mennyiség mentése után a szállított a szerver ÚJ összegét mutatja (örökölt jegy = teljes szállítás)', async () => {
+    // A kiszolgáló-utánzat egyetlen állapota: a rendelt mennyiség. Örökölt
+    // jegy van a rendelésen, ezért a summary MINDIG ezt tükrözi.
+    let mennyiseg = 10000
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const href =
+          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+        const { pathname } = new URL(href, 'http://localhost')
+        const sor = { ...RENDELES, amountPc: mennyiseg }
+        if (pathname.endsWith('/auth/me')) return json({ id: 'u1', name: 'Iroda', role: 'admin' })
+        if (pathname.endsWith('/permissions/me')) return json({ role: 'admin', levels: SZINTEK })
+        if (pathname.endsWith('/orders/r1') && init?.method === 'PATCH') {
+          mennyiseg = Number((JSON.parse(String(init.body)) as { amountPc: number }).amountPc)
+          return json({ ...RENDELES, amountPc: mennyiseg })
+        }
+        if (pathname.endsWith('/delivery-notes/shipped-summary')) return json({ r1: mennyiseg })
+        if (pathname.endsWith('/orders')) return json({ items: [sor], total: 1 })
+        if (pathname.endsWith('/customers')) return json({ items: [VEVO], total: 1 })
+        return json({ items: [], total: 0 })
+      }),
+    )
+    await act(async () => {
+      root.render(
+        <AppRoot>
+          <RendelesekPage />
+        </AppRoot>,
+      )
+    })
+    await varakoz()
+
+    await sorNyit()
+    const mezo = [...container.querySelectorAll('label')]
+      .find((l) => (l.textContent ?? '').startsWith('Mennyiség (db)'))
+      ?.querySelector('input')
+    expect(mezo, 'nincs „Mennyiség (db)" mező a panelen').toBeTruthy()
+    // Kontrollált React-input: natív érték-setter + input esemény
+    // (a `rendelesDbDoboz.test.tsx` mintája).
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set as (
+      this: HTMLInputElement,
+      v: string,
+    ) => void
+    await act(async () => {
+      if (mezo) {
+        setter.call(mezo, '12000')
+        mezo.dispatchEvent(new Event('input', { bubbles: true }))
+      }
+    })
+    const mentes = [...container.querySelectorAll('button')].find(
+      (b) => (b.textContent ?? '').trim() === 'Mentés',
+    )
+    expect(mentes, 'nincs Mentés gomb a panelen').toBeTruthy()
+    await act(async () => {
+      mentes?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await varakoz()
+
+    // A szerver 12 000-et szállítottnak tekint (örökölt jegy) — a listának is
+    // ezt kell mutatnia, nem a mentés előtti 10 000-et.
+    expect(szallitottCella().replace(/ /g, ' ')).toBe('12 000 / 12 000')
   })
 })

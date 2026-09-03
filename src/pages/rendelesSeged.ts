@@ -361,7 +361,8 @@ export function oszlopokOlvas(): OszlopNezet {
   const oszlopok = Array.isArray(mentett.oszlopok) ? oszlopokRendezve(mentett.oszlopok) : []
   return {
     // Az ÜRES oszlop-lista — az állapotokkal ellentétben — nem érvényes nézet:
-    // oszlop nélkül nincs táblázat. Ilyenkor az alapértelmezett kilenc jön.
+    // oszlop nélkül nincs táblázat. Ilyenkor az alapértelmezett nyolc jön (a
+    // két héj-oszlop — deliveryNote/cmr — helyén ma egyetlen `szallitott` áll).
     oszlopok: oszlopok.length === 0 ? [...ALAP_OSZLOPOK] : oszlopok,
     keszletek: keszletekErvenyes(mentett.keszletek),
   }

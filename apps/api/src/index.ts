@@ -67,6 +67,7 @@ import { productionRoutes } from './routes/production.js'
 import { planningRoutes } from './routes/planning.js'
 import { inventoryRoutes } from './routes/inventory.js'
 import { deliveryNotesRoutes } from './routes/deliveryNotes.js'
+import { labelsRoutes } from './routes/labels.js'
 
 /** `config.logLevel` + `config.logFormat` → Fastify/pino logger-opciók. */
 function buildLoggerOptions() {
@@ -133,6 +134,7 @@ export async function buildApp(): Promise<FastifyInstance> {
       await api.register(planningRoutes)
       await api.register(inventoryRoutes)
       await api.register(deliveryNotesRoutes)
+      await api.register(labelsRoutes)
     },
     { prefix: '/api/v1' },
   )

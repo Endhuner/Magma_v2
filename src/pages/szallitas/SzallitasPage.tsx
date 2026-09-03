@@ -22,6 +22,7 @@ import { BTN, BTN2, FLD, TD, TH } from '@/components/tabla'
 import { TablaAllapotSor } from '@/components/TablaAllapotSor'
 import { apiFetch } from '@/lib/apiFetch'
 import { formatHuDateTime } from '@/lib/formatDate'
+import { pdfLetoltes, type PdfValasz } from '@/lib/pdfLetoltes'
 import { useCanWrite, useLevels } from '@/lib/permissions'
 import { keys, useList, useRemove, useUpdate, type Versioned } from '@/lib/queries'
 import { queryClient } from '@/lib/queryClient'
@@ -54,13 +55,6 @@ interface JegySor extends Versioned {
   customerSnapshotAt: string
   linkedNoteId: string | null
   createdAt: string
-}
-
-interface PdfValasz {
-  filename: string
-  pdfBase64: string
-  warnings: string[]
-  sequenceNumber?: string
 }
 
 const TIPUS_CIMKE: Record<JegySor['type'], string> = { delivery: 'SZL', cmr: 'CMR' }
@@ -127,15 +121,8 @@ export function SzallitasPage(): ReactElement {
         body: { kind: jegy.type, entityId: jegy.id },
       }),
     onSuccess: async (valasz) => {
-      // base64 → Blob-letöltés (a pdf.ts fejléce szerinti kliens-minta).
-      const bytes = Uint8Array.from(atob(valasz.pdfBase64), (c) => c.charCodeAt(0))
-      const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }))
-      const a = document.createElement('a')
-      a.href = url
-      a.download = valasz.filename
-      a.click()
-      URL.revokeObjectURL(url)
-      for (const figyelmeztetes of valasz.warnings) toast.warning(figyelmeztetes)
+      // base64 → Blob-letöltés + figyelmeztetések (`lib/pdfLetoltes.ts`).
+      pdfLetoltes(valasz)
       // Első nyomtatásnál a szerver pecsételt — a lista mutassa a sorszámot.
       await queryClient.invalidateQueries({ queryKey: keys.resource('delivery-notes') })
     },

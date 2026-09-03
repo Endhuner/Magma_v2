@@ -88,6 +88,9 @@ const AnyaglistaPage = lazy(() =>
 const SzallitasPage = lazy(() =>
   import('./pages/szallitas/SzallitasPage').then((m) => ({ default: m.SzallitasPage })),
 )
+const EtikettPage = lazy(() =>
+  import('./pages/dokumentumok/EtikettPage').then((m) => ({ default: m.EtikettPage })),
+)
 
 /**
  * Ideiglenes üres oldal — a valódi tartalmat egy későbbi feladat adja
@@ -123,6 +126,7 @@ const OLDAL_PATH: Partial<Record<string, ComponentType>> = {
   '/keszlet': KeszletPage,
   '/keszlet/anyaglista': AnyaglistaPage,
   '/szallitas': SzallitasPage,
+  '/dokumentumok/etikett': EtikettPage,
   '/jelenlet': KioszkPage,
   '/jelenlet/napi': NapiListaPage,
   '/jelenlet/havi-iv': HaviIvPage,

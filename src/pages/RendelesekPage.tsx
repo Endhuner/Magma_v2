@@ -48,6 +48,7 @@ import { BTN, BTN2, FLD, TD, TH } from '@/components/tabla'
 import { apiFetch } from '@/lib/apiFetch'
 import { useCanWrite } from '@/lib/permissions'
 import { keys, useCreate, useList, useRemove, useUpdate, type Versioned } from '@/lib/queries'
+import { queryClient } from '@/lib/queryClient'
 import { szamMezobe, szamMezobol } from '@/lib/szamMezo'
 import {
   AKTIV_ALLAPOTOK,
@@ -604,7 +605,23 @@ export function RendelesekPage(): ReactElement {
     if (panel?.mod === 'uj') {
       letrehoz.mutate(patch, { onSuccess: () => setPanel(null) })
     } else if (panel?.mod === 'szerkesztes') {
-      modosit.mutate({ alap: panel.sor, patch }, { onSuccess: () => setPanel(null) })
+      modosit.mutate(
+        { alap: panel.sor, patch },
+        {
+          onSuccess: () => {
+            setPanel(null)
+            // A szállított összeg SZÁRMAZTATOTT: örökölt (mennyiség nélküli)
+            // jegynél a szerver a RENDELT mennyiséget adja szállítottnak, így
+            // az `amountPc` átírása a summary-t is elmozdítja. A `useUpdate`
+            // csak az `orders` kulcsot dobja el, ezért a jegy-összesítőt itt
+            // kell invalidálni — enélkül a lista és a panel hátraléka a
+            // bepiszkolt cache-ből hamis számot mutat (élőben: M261019).
+            void queryClient.invalidateQueries({
+              queryKey: [...keys.resource('delivery-notes'), 'shipped-summary'],
+            })
+          },
+        },
+      )
     }
   }
 
