@@ -38,7 +38,15 @@ interface Cegadat {
 const MEZOK: Array<{ kulcs: keyof Cegadat; cimke: string; sugo: string }> = [
   { kulcs: 'name', cimke: 'Cégnév *', sugo: 'A bizonylatok feladó-blokkjának első sora.' },
   { kulcs: 'address', cimke: 'Cím', sugo: 'Irányítószám, település, utca — ahogy a papíron áll.' },
-  { kulcs: 'city', cimke: 'Város', sugo: 'A CMR berakodási helyének városa.' },
+  {
+    kulcs: 'city',
+    cimke: 'Város',
+    // Mérve: az ÉLŐ CMR-sablon a berakodási helyre beégetett szöveget nyomtat,
+    // a `{{senderCity}}` helyőrzőt nem használja — a régi súgó („a CMR
+    // berakodási helyének városa") hazudott. Amíg a sablon nem helyőrzős, ez a
+    // mező csak azoknak a sablonoknak szól, amik hivatkoznak rá.
+    sugo: 'Csak azokon a sablonokon jelenik meg, amelyek a {{senderCity}} helyőrzőt használják.',
+  },
   { kulcs: 'country', cimke: 'Ország', sugo: '' },
   { kulcs: 'taxNumber', cimke: 'Adószám', sugo: '' },
 ]
@@ -140,6 +148,20 @@ export function CegadatokPage(): ReactElement {
         <p className="rounded-[10px] bg-panel px-[14px] py-[10px] text-[13px] leading-[1.55] text-fg-2">
           A már kiállított (sorszámozott) bizonylatokat nem érinti — a feladó adata a kiállításkor a
           jegyre fagy. A módosítás csak az ezután kiállított papírokon jelenik meg.
+        </p>
+
+        {/*
+          Mérve (7. feladat ellenőrzése): a két élő szállítólevél-sablon
+          láblécében és az élő CMR berakodási helyén a cégadat LITERÁLKÉNT áll,
+          nem helyőrzőként — így egy szállítólevél fejléce az új céget, lábléce
+          a régit nyomtatta. A sablon-adat javítása a Sablonok képernyőé; itt
+          legalább nem érheti meglepetés a felhasználót.
+        */}
+        <p className="rounded-[10px] border border-warn bg-warn-soft px-[14px] py-[10px] text-[13px] leading-[1.55] text-warn">
+          Figyelem: ha egy dokumentum-sablon a cégadatot beírt szövegként tartalmazza (nem{' '}
+          <code className="font-mono text-[12px]">{'{{senderName}}'}</code> és társai helyőrzőként),
+          azt ez a mentés NEM írja át. Módosítás után nézd át a Sablonok képernyőn a szállítólevél-
+          és CMR-sablonok fej- és láblécét.
         </p>
       </section>
     </div>

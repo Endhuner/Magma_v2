@@ -73,6 +73,7 @@ const { planningRoutes } = await import('../routes/planning.js')
 const { inventoryRoutes } = await import('../routes/inventory.js')
 const { deliveryNotesRoutes } = await import('../routes/deliveryNotes.js')
 const { labelsRoutes } = await import('../routes/labels.js')
+const { formsRoutes } = await import('../routes/forms.js')
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 /** A valódi migrációs mappa — nem `config.migrationsDir` (ld. a fejléc-megjegyzést). */
@@ -135,6 +136,7 @@ export async function buildTestApp(opts: { auth?: boolean } = {}): Promise<Fasti
       await api.register(inventoryRoutes)
       await api.register(deliveryNotesRoutes)
       await api.register(labelsRoutes)
+      await api.register(formsRoutes)
     },
     { prefix: '/api/v1' },
   )

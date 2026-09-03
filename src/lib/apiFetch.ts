@@ -118,12 +118,11 @@ async function testetOlvas(res: Response): Promise<unknown> {
 }
 
 /**
- * Hívás az API-ra.
- *
- * @param path a `/api/v1` prefix NÉLKÜL, perjellel kezdve — pl. `/auth/login`.
- * @throws ApiError minden nem 2xx válaszra és minden hálózati hibára.
+ * A kérés maga: süti, fejlécek, törzs-alak és a HIBA-szerződés egy helyen.
+ * Csak a sikeres (2xx) `Response`-szal tér vissza — a törzset a hívó olvassa,
+ * mert az lehet JSON (`apiFetch`) vagy bináris letöltés (`apiFetchBlob`).
  */
-export async function apiFetch<T = unknown>(path: string, opts: ApiFetchOptions = {}): Promise<T> {
+async function kerest(path: string, opts: ApiFetchOptions): Promise<Response> {
   const { body, headers, ...rest } = opts
 
   const fejlecek = new Headers(headers)
@@ -170,6 +169,18 @@ export async function apiFetch<T = unknown>(path: string, opts: ApiFetchOptions 
     // Nem a mi borítékunk: a nyers tartalom SOHA nem megy a felhasználó elé.
     throw new ApiError('INTERNAL', statuszUzenet(res.status), { status: res.status, requestId })
   }
+  return res
+}
+
+/**
+ * Hívás az API-ra.
+ *
+ * @param path a `/api/v1` prefix NÉLKÜL, perjellel kezdve — pl. `/auth/login`.
+ * @throws ApiError minden nem 2xx válaszra és minden hálózati hibára.
+ */
+export async function apiFetch<T = unknown>(path: string, opts: ApiFetchOptions = {}): Promise<T> {
+  const res = await kerest(path, opts)
+  const requestId = res.headers.get('x-request-id') ?? ''
 
   if (res.status === 204) return undefined as T
   const test = await testetOlvas(res)
@@ -183,4 +194,20 @@ export async function apiFetch<T = unknown>(path: string, opts: ApiFetchOptions 
     })
   }
   return test as T
+}
+
+/**
+ * Bináris válasz letöltése — UGYANAZZAL a hiba-szerződéssel, mint az
+ * `apiFetch` (403/400 boríték, hálózati hiba). A fájlnév a szerver
+ * `content-disposition` fejlécéből jön: a nyomtatvány nevét a kitöltő végpont
+ * mondja meg, nem a képernyő.
+ */
+export async function apiFetchBlob(
+  path: string,
+  opts: ApiFetchOptions = {},
+): Promise<{ blob: Blob; fileName: string }> {
+  const res = await kerest(path, opts)
+  const fejlec = res.headers.get('content-disposition') ?? ''
+  const talalat = /filename="([^"]+)"/.exec(fejlec)
+  return { blob: await res.blob(), fileName: talalat?.[1] ?? 'letoltes' }
 }

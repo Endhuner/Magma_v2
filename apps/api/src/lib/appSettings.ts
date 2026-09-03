@@ -260,9 +260,18 @@ export const companySchema = z
  * OLVASÁSKOR engedékeny: a tárolt blob RÉSZLEGES is lehet (a 0008 előtti kézi
  * beállítások), a hiányzó mezőket az alapérték tölti — sérült JSON-nál WARN és
  * teljes alapérték. Nyomtatás közben a beégetett feladó jobb, mint a bukás.
+ *
+ * A `.strip()` KELL: a `.partial()` örökölné az írási út `.strict()`-jét, és egy
+ * IDEGEN kulcsot (pl. kézzel beírt `email`) tartalmazó blobnál az egész olvasás
+ * elbukna — a rendszer némán a TELJES beégetett alapértékre esne vissza, azaz a
+ * mentett cégnév eltűnne a nyomtatott bizonylatról. Így az ismeretlen kulcs
+ * kiesik, a mentett mezők megmaradnak. (Az írási út `.strict()`-je marad.)
  */
 export function companyInfo(log?: FastifyBaseLogger): CompanyInfo {
-  return { ...DEFAULT_COMPANY, ...readSetting(COMPANY_KEY, companySchema.partial(), {}, log) }
+  return {
+    ...DEFAULT_COMPANY,
+    ...readSetting(COMPANY_KEY, companySchema.partial().strip(), {}, log),
+  }
 }
 
 /** A cégadat mentése. A már pecsételt bizonylatokat NEM érinti (0008). */

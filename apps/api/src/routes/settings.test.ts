@@ -107,6 +107,18 @@ describe('GET/PUT /api/v1/settings/company', () => {
     expect(loadTemplateJob('delivery', noteId).data.fields.senderName).toBe('Magma Kft')
   })
 
+  it('IDEGEN kulcsot tartalmazó tárolt blob: az ismeretlen mező kiesik, a mentett név MEGMARAD (nem esik teljes alapértékre)', () => {
+    // Kézzel szerkesztett (vagy régebbi) beállítás-blob: a `.partial()` a
+    // `.strict()`-et örökölné, és az `email` miatt az EGÉSZ olvasás elbukna —
+    // a nyomtatott bizonylatra a beégetett 'Magma Kft' kerülne a mentett név
+    // helyett. Élőben mérve a 7. feladat ellenőrzésén.
+    getSqlite()
+      .prepare(`INSERT INTO app_settings (key, value) VALUES ('company', ?)`)
+      .run(JSON.stringify({ name: 'Kezi Kft', email: 'iroda@kezi.hu' }))
+    expect(companyInfo().name).toBe('Kezi Kft')
+    expect(companyInfo().taxNumber).toBe('HU10368152-2-43') // a hiányzót az alapérték tölti
+  })
+
   it('PUT adminjog; a settings:read szerep GET-je 200 (a feladó a nyomtatott papíron úgyis publikus)', async () => {
     const get = await app.inject({ method: 'GET', url: '/api/v1/settings/company', cookies: operator })
     expect(get.statusCode).toBe(200)
