@@ -37,6 +37,7 @@ import {
 import { getSqlite } from '../db/connection.js'
 import { auditActorFrom, recordAudit } from '../lib/auditService.js'
 import { requireAuth } from '../lib/authGuards.js'
+import { ValidationError } from '../lib/errors.js'
 import { registerCrudRoutes } from '../lib/crudFactory.js'
 import { filledForms } from '../db/schema.js'
 import { requirePermission } from '../lib/permissions.js'
@@ -91,6 +92,11 @@ function toWinAnsi(s: string): string {
   return s.replace(/ő/g, 'ö').replace(/ű/g, 'ü').replace(/Ő/g, 'Ö').replace(/Ű/g, 'Ü')
 }
 
+/** Cella-érték nyomtatható szövegként (üres, ha nincs). */
+function szoveg(v: unknown): string {
+  return v === null || v === undefined ? '' : String(v)
+}
+
 /** Az eredeti MOHU-munkafüzet kitöltve, xlsx-bájtokként. */
 async function fillMohu(d: MohuInput): Promise<Buffer> {
   const wb = new ExcelJS.Workbook()
@@ -106,7 +112,22 @@ async function fillMohu(d: MohuInput): Promise<Buffer> {
   if (d.vehiclePlate) ws.getCell('N23').value = d.vehiclePlate // Jármű rendszám
   if (d.trailerPlate) ws.getCell('N24').value = d.trailerPlate // Pótkocsi rendszám
   if (d.netQuantity) ws.getCell('T33').value = Number(d.netQuantity) || d.netQuantity
-  if (d.wasteName) ws.getCell('J33').value = d.wasteName // Hulladék megnevezés
+
+  if (d.wasteName) {
+    // A megnevezés (J33) mellé a HAK-kódot (D33:F33) és a hivatalos
+    // specifikációt (G33:I33) MI írjuk ki, a nyomtatvány saját „Specifikáció
+    // segédlet" lapjáról. Ha csak a J33-at írnánk át, a sablonból ÖRÖKÖLT
+    // gyorsítótárazott kód ottmaradna, és a leadott papíron a megnevezés meg a
+    // kód ellentmondana egymásnak (a v3 hibája). Ismeretlen megnevezésre a két
+    // rovat ÜRESEN marad — a foglalkoztató a kézzel tölti, hamis kód nélkül.
+    ws.getCell('J33').value = d.wasteName
+    const seged = wb.getWorksheet('Specifikáció segédlet')
+    const sor = seged
+      ?.getRows(2, seged.rowCount)
+      ?.find((r) => String(r.getCell(1).value ?? '').trim() === d.wasteName)
+    for (const cella of ['D33', 'E33', 'F33']) ws.getCell(cella).value = szoveg(sor?.getCell(3).value)
+    for (const cella of ['G33', 'H33', 'I33']) ws.getCell(cella).value = szoveg(sor?.getCell(2).value)
+  }
 
   // Szállítás módja: a jelölőnégyzet eredeti Wingdings-glyphje törékeny, ezért
   // egyértelmű Unicode ballot-boxszal írjuk felül a cellát.
@@ -125,17 +146,34 @@ async function fillIntermetal(d: IntermetalInput): Promise<Buffer> {
   const { height: H } = page.getSize()
   const font = await pdf.embedFont(StandardFonts.Helvetica)
 
-  // A koordináták „top" alapúak (a lap tetejétől), a PDF viszont alulról mér.
-  const draw = (text: string, x: number, top: number, size = 11): void => {
-    page.drawText(toWinAnsi(text), { x, y: H - top - size + 1, size, font })
+  /**
+   * A koordináták „top" alapúak (a lap tetejétől), a PDF viszont alulról mér.
+   *
+   * A `mezo` a hibaüzenethez kell: a WinAnsi betűkészlet a horvát Ć-t, a
+   * lengyel ł-t vagy egy beragadt emojit nem tudja kódolni, és a pdf-lib
+   * ilyenkor dob. Enélkül a felhasználó egy nyers „Váratlan hiba"-t kapna —
+   * így megtudja, MELYIK mezőt és MIT kell átírnia.
+   */
+  const draw = (mezo: string, text: string, x: number, top: number, size = 11): void => {
+    try {
+      page.drawText(toWinAnsi(text), { x, y: H - top - size + 1, size, font })
+    } catch (err) {
+      const karakter = /"(.+?)"/.exec(err instanceof Error ? err.message : '')?.[1] ?? text
+      throw new ValidationError('A nyomtatvány betűkészlete nem ismeri a beírt karaktert.', {
+        fields: {
+          [mezo]: `A nyomtatvány betűkészlete ezt a karaktert nem tudja megjeleníteni: „${karakter}".`,
+        },
+        cause: err,
+      })
+    }
   }
 
-  if (d.docNumber) draw(d.docNumber, 345, 174) // okmány száma, a pontsor FÖLÉ
-  if (d.signerName) draw(d.signerName, 112, 221) // „Alulírott …", a pontsor FÖLÉ
-  if (d.date) draw(`Kelt: ${d.date}`, 64, 690, 10) // az aláírás-sor mellett balra
+  if (d.docNumber) draw('docNumber', d.docNumber, 345, 174) // okmány száma, a pontsor FÖLÉ
+  if (d.signerName) draw('signerName', d.signerName, 112, 221) // „Alulírott …", a pontsor FÖLÉ
+  if (d.date) draw('date', `Kelt: ${d.date}`, 64, 690, 10) // az aláírás-sor mellett balra
 
   const cat = INTERMETAL_CATEGORIES.find((c) => c.label === d.category)
-  if (cat) draw('X', 89, cat.top) // a kategória golyója mellé
+  if (cat) draw('category', 'X', 89, cat.top) // a kategória golyója mellé
 
   return Buffer.from(await pdf.save())
 }

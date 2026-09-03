@@ -81,6 +81,41 @@ describe('POST /api/v1/forms/mohu', () => {
     expect(audit.n).toBe(1)
   })
 
+  it('a HAK-kód és a specifikáció a megnevezéshez igazodik: listás névre kitöltve, ismeretlenre ÜRES', async () => {
+    // A nyomtatvány saját VLOOKUP-jai a „Specifikáció segédlet" lap pontos
+    // feliratait keresik. Ha csak a J33-at írnánk át, a sablonból ÖRÖKÖLT
+    // gyorsítótárazott HAK-kód ottmaradna — a leadott papíron a megnevezés és
+    // a kód ELLENTMONDANA egymásnak.
+    const listas = await app.inject({
+      method: 'POST',
+      url: '/api/v1/forms/mohu',
+      cookies: admin,
+      payload: {
+        date: '2026-09-03',
+        transportMode: 'Begyűjtés',
+        wasteName: 'Papír hulladék hullámkarton ömlesztett intézményi',
+      },
+    })
+    const wsListas = await readXlsx(listas.rawPayload)
+    expect(wsListas.getCell('D33').value).toBe('15 01 01')
+    expect(wsListas.getCell('G33').value).toBe('Papír és karton csomagolás hulladéka (EPR)')
+
+    const ismeretlen = await app.inject({
+      method: 'POST',
+      url: '/api/v1/forms/mohu',
+      cookies: admin,
+      payload: {
+        date: '2026-09-03',
+        transportMode: 'Begyűjtés',
+        wasteName: 'Vas és acél hulladék',
+      },
+    })
+    const wsIsmeretlen = await readXlsx(ismeretlen.rawPayload)
+    expect(wsIsmeretlen.getCell('J33').value).toBe('Vas és acél hulladék')
+    expect(wsIsmeretlen.getCell('D33').value).toBe('')
+    expect(wsIsmeretlen.getCell('G33').value).toBe('')
+  })
+
   it('a szállítás módja kötelező és zárt lista; ismeretlen érték → 400 fields.transportMode', async () => {
     const res = await app.inject({
       method: 'POST',
@@ -114,6 +149,22 @@ describe('POST /api/v1/forms/intermetal', () => {
     expect(res.headers['content-disposition']).toContain('Intermetal_nyilatkozat_2026-09-03.pdf')
     expect(res.rawPayload.subarray(0, 5).toString()).toBe('%PDF-')
     expect(filledFormCount('intermetal')).toBe(1)
+  })
+
+  it('a betűkészlet által nem ábrázolható karakter → 400 a MEZŐ nevével, nem 500', async () => {
+    // A pdf-lib szabvány betűkészlete (WinAnsi) a horvát Ć-t, a lengyel ł-t
+    // vagy egy emojit nem tudja kódolni — eddig ez nyers 500-at adott.
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/forms/intermetal',
+      cookies: admin,
+      payload: { signerName: 'Ćurić Ivan', category: 'Csomagolási hulladék' },
+    })
+    expect(res.statusCode).toBe(400)
+    const boritek = res.json() as { error: { fields?: Record<string, string> } }
+    expect(boritek.error.fields).toHaveProperty('signerName')
+    expect(boritek.error.fields?.signerName).toContain('Ć')
+    expect(filledFormCount('intermetal')).toBe(0)
   })
 
   it('ismeretlen kategória → 400 fields.category, rekord nem születik', async () => {

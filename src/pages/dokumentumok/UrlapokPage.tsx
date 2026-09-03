@@ -14,7 +14,11 @@ import { useMemo, useState, type FormEvent, type ReactElement } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { DownloadSimple, Trash } from '@phosphor-icons/react'
 import { toast } from 'sonner'
-import { INTERMETAL_CATEGORIES, MOHU_TRANSPORT_MODES } from '@produktivpro/contracts'
+import {
+  INTERMETAL_CATEGORIES,
+  MOHU_TRANSPORT_MODES,
+  MOHU_WASTE_NAMES,
+} from '@produktivpro/contracts'
 import { TablaAllapotSor } from '@/components/TablaAllapotSor'
 import { BTN, BTN2, FLD, TD, TH } from '@/components/tabla'
 import { apiFetchBlob } from '@/lib/apiFetch'
@@ -256,12 +260,24 @@ export function UrlapokPage(): ReactElement {
                 />
               </label>
               <label className="flex flex-col gap-[5px]">
-                <span className="text-[12px] font-medium text-fg-2">Hulladék megnevezése</span>
+                <span className="text-[12px] font-medium text-fg-2">
+                  Hulladék megnevezése (ha eltér az alapértelmezettől)
+                </span>
                 <input
+                  list="urlap-hulladeknevek"
                   value={mohu.wasteName}
                   onChange={(e) => setMohu({ ...mohu, wasteName: e.target.value })}
                   className={FLD}
                 />
+                <datalist id="urlap-hulladeknevek">
+                  {MOHU_WASTE_NAMES.map((nev) => (
+                    <option key={nev} value={nev} />
+                  ))}
+                </datalist>
+                <span className="text-[11.5px] leading-[1.45] text-fg-2">
+                  A HAK-kód és a hivatalos specifikáció csak a listás megnevezésekre töltődik ki
+                  magától; egyéni névnél ez a két rovat üresen marad.
+                </span>
               </label>
             </div>
 

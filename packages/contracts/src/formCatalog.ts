@@ -18,6 +18,23 @@
 export const MOHU_TRANSPORT_MODES = ['Begyűjtés', 'Áttárolás'] as const
 export type MohuTransportMode = (typeof MOHU_TRANSPORT_MODES)[number]
 
+/**
+ * A MOHU-nyomtatvány „Specifikáció segédlet" lapjának megnevezései — a J33
+ * cella VLOOKUP-kulcsai. CSAK a kliens választékához (datalist): a szerver a
+ * HAK-kódot és a specifikációt magából a sablonfájlból olvassa ki, tehát ha ez
+ * a lista valaha elavul, a felajánlás lesz szegényebb — hamis kód nem kerülhet
+ * a papírra. Szabad szöveg továbbra is beírható (a foglalkoztató hulladéka nem
+ * feltétlenül szerepel a listán), csak akkor a két származtatott rovat üres.
+ */
+export const MOHU_WASTE_NAMES = [
+  'LDPE fólia hulladék natúr 95/5 ömlesztett intézményi',
+  'LDPE fólia hulladék natúr 80/20 ömlesztett intézményi',
+  'LDPE fólia hulladék színes 60/40 ömlesztett intézményi',
+  'Papír hulladék hullámkarton ömlesztett intézményi',
+  'Papír hulladék reklámhordozó öml int',
+  'Papír hulladék vegyes ömlesztett, intézményi',
+] as const
+
 /** Az Intermetal nyilatkozat kilenc hulladék-kategóriája, a jelölő-golyó helyével. */
 export const INTERMETAL_CATEGORIES: ReadonlyArray<{ label: string; top: number }> = [
   { label: 'Építési-bontási hulladék', top: 418 },
