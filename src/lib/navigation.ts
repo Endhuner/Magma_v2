@@ -33,7 +33,7 @@
  *   /jelenlet/napi          → requireRole('admin')  (mások munkaideje HR-adat)
  *   /jelenlet               → a kioszk a műhelyé, nincs mátrix-sora
  *   /beallitasok/*          → adminjogú képernyők (users/settings írás)
- *   a Készlet AO-i          → még nincs szerver-erőforrásuk
+ *   /keszlet/eszkozlista    → „hamarosan"-oldal, még nincs szerver-erőforrása
  *
  * A GYÁRTÁS öt eleme (9. terv 1. feladata): a v3-as AO-szűkítés (előzmények/
  * gépek/karbantartás) a mátrixba költözött — az alapértékekkel az EFFEKTÍV
@@ -143,8 +143,9 @@ export const NAV: NavGroup[] = [
     icon: Package,
     roles: ALL,
     items: [
-      { path: '/keszlet', label: 'Készlet', roles: ALL },
-      { path: '/keszlet/anyaglista', label: 'Anyaglista', roles: AO },
+      { path: '/keszlet', label: 'Készlet', roles: ALL, resource: 'inventory' },
+      { path: '/keszlet/anyaglista', label: 'Anyaglista', roles: ALL, resource: 'materials' },
+      // Marad „hamarosan" (64. döntés) — resource-ot majd a saját terve ad.
       { path: '/keszlet/eszkozlista', label: 'Eszközlista', roles: AO },
     ],
   },

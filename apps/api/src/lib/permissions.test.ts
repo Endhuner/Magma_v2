@@ -93,6 +93,43 @@ describe('gyártás-erőforrások (58. döntés)', () => {
   })
 })
 
+describe('készlet-erőforrások (60+63. döntés)', () => {
+  it('operátor: inventory read, materials read; megtekintő: inventory read, materials none', () => {
+    expect(DEFAULT_ROLE_PERMISSIONS.operator.inventory).toBe('read')
+    expect(DEFAULT_ROLE_PERMISSIONS.operator.materials).toBe('read')
+    expect(DEFAULT_ROLE_PERMISSIONS.viewer.inventory).toBe('read')
+    expect(DEFAULT_ROLE_PERMISSIONS.viewer.materials).toBe('none')
+  })
+
+  it('operátor alapból: készlet-lista 200, raktári bevét 403 (read), anyaglista 200', async () => {
+    const lista = await app.inject({ method: 'GET', url: '/api/v1/inventory', cookies: operator })
+    expect(lista.statusCode).toBe(200)
+
+    const bevet = await app.inject({
+      method: 'POST', url: '/api/v1/inventory/receive', cookies: operator,
+      payload: { productId: 'nincs-ilyen', quantity: 1 },
+    })
+    expect(bevet.statusCode).toBe(403)
+
+    const anyagok = await app.inject({ method: 'GET', url: '/api/v1/materials', cookies: operator })
+    expect(anyagok.statusCode).toBe(200)
+  })
+
+  it('megtekintő alapból: készlet-lista 200, anyaglista 403 (none)', async () => {
+    const viewer = sessionCookies(app, 'viewer')
+    const lista = await app.inject({ method: 'GET', url: '/api/v1/inventory', cookies: viewer })
+    expect(lista.statusCode).toBe(200)
+
+    const anyagok = await app.inject({ method: 'GET', url: '/api/v1/materials', cookies: viewer })
+    expect(anyagok.statusCode).toBe(403)
+  })
+
+  it('SSE: a megtekintő nem kapja a materials típust, az operátor kapja az inventory-t', () => {
+    expect(canSeeSseType('viewer', 'materials')).toBe(false)
+    expect(canSeeSseType('operator', 'inventory')).toBe(true)
+  })
+})
+
 describe('a szerver kikényszeríti a mátrixot — vevők (nincs kódolt szerep-korlát)', () => {
   it("'none': már az OLVASÁS is 403 — a lista és az egy rekord is", async () => {
     const { id } = await seedCustomer(app, {}, admin)
@@ -516,5 +553,9 @@ describe('CODED_CAPS — a kódolt korlát tényleg zár', () => {
     expect(capAllows('production', 'write')).toBe(true)
     expect(capAllows('production-planning', 'write')).toBe(true)
     expect(capAllows('machines', 'write')).toBe(true)
+    // A készlet-sorok (10. terv): CODED_CAPS-soruk NINCS — a mátrix az
+    // egyetlen kapu, a kapcsoló valódi jogot ad.
+    expect(capAllows('inventory', 'write')).toBe(true)
+    expect(capAllows('materials', 'write')).toBe(true)
   })
 })

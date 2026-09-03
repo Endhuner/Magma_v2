@@ -210,6 +210,10 @@ const SSE_TYPE_RESOURCE: Record<string, PermissionResource> = {
   'machine-planning-log': 'production-planning',
   machines: 'machines',
   maintenance: 'machines',
+  // Készlet-modul (10. terv 1. feladata): a tétel-mozgások és az anyag-törzs
+  // a két új mátrix-sor alá tartoznak.
+  inventory: 'inventory',
+  materials: 'materials',
 }
 
 /**

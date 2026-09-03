@@ -23,12 +23,14 @@
  * Ismert perem (kimondva): a lomtárból visszaállított műszak készletet NEM
  * könyvel újra (a generikus restoreFromTrash nem tud horgot) — a
  * visszaállítás admin-művelet, a készletet kézzel kell egyeztetni; a v3-ban
- * is így volt. Készlet-broadcast nincs: az `inventory` SSE-típusnak még
- * nincs erőforrása (a Készlet-terv dolga).
+ * is így volt. A készlet-könyvelés (bookInventory) a közös
+ * `inventoryService`-ben él (10. terv); a mutációk a commit UTÁN
+ * `inventory`-broadcastot is kiadnak az érintett tételre.
  */
 import { randomUUID } from 'node:crypto'
 import { isoDate, producedFrom, splitShift } from '@produktivpro/contracts'
 import { getSqlite } from '../db/connection.js'
+import { bookInventory } from './inventoryService.js'
 import { removePlanningForClosedOrder } from './planningService.js'
 import { NotFoundError, ValidationError, withBusyRetry } from './errors.js'
 import { recordAudit, diffChanges, type AuditActor } from './auditService.js'
@@ -118,107 +120,6 @@ function defectsTotalOf(orderId: string): number {
   return row.n
 }
 
-/**
- * Készlet-tétel keresés — háromlépcsős, a schema.ts inventory_items
- * kommentje szerint: productId → vevő+rajzszám → vevő+terméknév; üres string
- * nem találat.
- */
-function findInventoryItem(
-  order: OrderRow,
-  product: ProductRow | undefined,
-): { id: string } | undefined {
-  const sqlite = getSqlite()
-  if (order.product_id !== '') {
-    const byProduct = sqlite
-      .prepare(`SELECT id FROM inventory_items WHERE item_type = 'termek' AND product_id = ?`)
-      .get(order.product_id) as { id: string } | undefined
-    if (byProduct) return byProduct
-  }
-  const customerId = order.customer_id ?? ''
-  const drawing = product?.drawing_number ?? ''
-  if (customerId !== '' && drawing !== '') {
-    const byDrawing = sqlite
-      .prepare(
-        `SELECT id FROM inventory_items
-          WHERE item_type = 'termek' AND customer_id = ? AND drawing_number = ?`,
-      )
-      .get(customerId, drawing) as { id: string } | undefined
-    if (byDrawing) return byDrawing
-  }
-  const name = order.product_name
-  if (customerId !== '' && name !== '') {
-    return sqlite
-      .prepare(
-        `SELECT id FROM inventory_items
-          WHERE item_type = 'termek' AND customer_id = ? AND product_name = ?`,
-      )
-      .get(customerId, name) as { id: string } | undefined
-  }
-  return undefined
-}
-
-/**
- * Készlet-könyvelés egy tranzakción BELÜL: a tétel mennyisége és összlövése
- * a deltával mozdul, és születik egy inventory_transactions sor. Ha nincs
- * tétel és a darab-delta nem pozitív, nem hozunk létre újat. A termék
- * `auto_update_inventory = 0` kapcsolója kihagyja a könyvelést (v3-viselkedés).
- */
-function bookInventory(
-  order: OrderRow,
-  product: ProductRow | undefined,
-  pieceDelta: number,
-  shotsDelta: number,
-  type: 'in' | 'out',
-  shiftId: string | null,
-  actor: AuditActor,
-): void {
-  if (product !== undefined && product.auto_update_inventory === 0) return
-  const sqlite = getSqlite()
-  const now = nowIso()
-
-  let item = findInventoryItem(order, product)
-  if (!item) {
-    if (pieceDelta <= 0) return
-    const id = randomUUID()
-    sqlite
-      .prepare(
-        `INSERT INTO inventory_items
-           (id, product_id, product_name, drawing_number, customer_id, customer_name_snapshot,
-            quantity, total_shots, nest_count, item_type, last_updated, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, 'termek', ?, ?)`,
-      )
-      .run(
-        id,
-        order.product_id,
-        order.product_name !== '' ? order.product_name : (product?.product_name ?? ''),
-        product?.drawing_number ?? '',
-        order.customer_id,
-        order.customer_name_snapshot,
-        product?.nest_count ?? null,
-        now,
-        now,
-      )
-    item = { id }
-  }
-
-  sqlite
-    .prepare(
-      `UPDATE inventory_items
-          SET quantity = quantity + ?, total_shots = COALESCE(total_shots, 0) + ?, last_updated = ?
-        WHERE id = ?`,
-    )
-    .run(pieceDelta, shotsDelta, now, item.id)
-
-  sqlite
-    .prepare(
-      `INSERT INTO inventory_transactions (id, inventory_item_id, type, quantity, order_id, shift_id, notes, user_id, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, '', ?, ?)`,
-    )
-    // Az előjel a sorban marad: 'in' pozitív bevét (javításnál lehet negatív
-    // delta is), 'out' a kivét abszolút darabszáma — az irányt a type mondja.
-    .run(randomUUID(), item.id, type, type === 'out' ? Math.abs(pieceDelta) : pieceDelta, order.id, shiftId, actor.userId, nowIso())
-}
-
 /** Append-only termelési naplósor — kizárólag a tranzakciókon belülről. */
 function writeProductionLog(
   orderId: string,
@@ -285,13 +186,18 @@ export interface ShiftSaveResult {
 
 /** A tranzakción kívül, commit UTÁN kiadandó SSE-események. */
 type PendingBroadcast = [
-  'shifts' | 'defects' | 'orders' | 'production-overview',
+  'shifts' | 'defects' | 'orders' | 'production-overview' | 'inventory',
   'create' | 'update' | 'delete',
   string,
 ]
 
 function emit(events: PendingBroadcast[]): void {
   for (const [type, action, id] of events) broadcast(type, action, id)
+}
+
+/** A bookInventory eredményéből commit utáni készlet-jelzés, ha volt könyvelés. */
+function pushInventoryEvent(events: PendingBroadcast[], itemId: string | undefined): void {
+  if (itemId !== undefined) events.push(['inventory', 'update', itemId])
 }
 
 export function saveShift(input: ShiftSaveInput, actor: AuditActor): ShiftSaveResult {
@@ -364,7 +270,7 @@ export function saveShift(input: ShiftSaveInput, actor: AuditActor): ShiftSaveRe
       },
       sqlite,
     )
-    bookInventory(order, product, capped.producedQuantity, capped.shotsCount, 'in', shiftId, actor)
+    pushInventoryEvent(events, bookInventory(order, product, capped.producedQuantity, capped.shotsCount, 'in', shiftId, actor))
     events.push(['shifts', 'create', shiftId])
 
     let rollover: ShiftSaveResult['rollover'] = null
@@ -390,7 +296,7 @@ export function saveShift(input: ShiftSaveInput, actor: AuditActor): ShiftSaveRe
         },
         sqlite,
       )
-      bookInventory(target, product, split.rollover.producedQuantity, split.rollover.shotsCount, 'in', rolloverId, actor)
+      pushInventoryEvent(events, bookInventory(target, product, split.rollover.producedQuantity, split.rollover.shotsCount, 'in', rolloverId, actor))
       autoStatusToGyartasban(target)
       // A rendelés-jelzés akkor is jár, ha a státusz nem váltott — a
       // haladás-számok (producedTotal) változtak, az élő nézet ebből frissül.
@@ -488,7 +394,7 @@ export function updateShift(current: ShiftRow, patch: ShiftPatchInput, actor: Au
     const pieceDelta = newProduced - current.produced_quantity
     const shotsDelta = newShots - current.shots_count
     if (order !== undefined && (pieceDelta !== 0 || shotsDelta !== 0)) {
-      bookInventory(order, product, pieceDelta, shotsDelta, 'in', current.id, actor)
+      pushInventoryEvent(events, bookInventory(order, product, pieceDelta, shotsDelta, 'in', current.id, actor))
     }
     if (order !== undefined) {
       writeProductionLog(
@@ -545,7 +451,7 @@ export function deleteShift(id: string, actor: AuditActor): void {
       .get(row.order_id) as OrderRow | undefined
     if (order !== undefined) {
       const product = loadProduct(order.product_id)
-      bookInventory(order, product, -row.produced_quantity, -row.shots_count, 'out', row.id, actor)
+      pushInventoryEvent(events, bookInventory(order, product, -row.produced_quantity, -row.shots_count, 'out', row.id, actor))
       writeProductionLog(
         order.id, order.product_id, 'Műszak törölve',
         `${row.date} ${row.shift} — ${row.shots_count} lövés, ${row.produced_quantity} db`,
@@ -627,7 +533,7 @@ export function saveDefect(input: DefectSaveInput, actor: AuditActor): DefectRow
         id, order.id, input.shiftId ?? null, input.quantity, input.reason,
         input.date ?? isoDate(new Date()), actor.userId, now, now,
       )
-    bookInventory(order, product, -input.quantity, 0, 'out', input.shiftId ?? null, actor)
+    pushInventoryEvent(events, bookInventory(order, product, -input.quantity, 0, 'out', input.shiftId ?? null, actor))
     recordAudit(
       {
         entityType: 'defect',
@@ -675,7 +581,7 @@ export function updateDefect(current: DefectRow, patch: DefectPatchInput, actor:
     const delta = newQuantity - current.quantity
     if (delta !== 0) {
       const order = loadOrder(current.order_id)
-      bookInventory(order, loadProduct(order.product_id), -delta, 0, delta > 0 ? 'out' : 'in', current.shift_id, actor)
+      pushInventoryEvent(events, bookInventory(order, loadProduct(order.product_id), -delta, 0, delta > 0 ? 'out' : 'in', current.shift_id, actor))
     }
     recordAudit(
       {
@@ -716,7 +622,7 @@ export function deleteDefect(id: string, actor: AuditActor): void {
       )
       .get(row.order_id) as OrderRow | undefined
     if (order !== undefined) {
-      bookInventory(order, loadProduct(order.product_id), row.quantity, 0, 'in', row.shift_id, actor)
+      pushInventoryEvent(events, bookInventory(order, loadProduct(order.product_id), row.quantity, 0, 'in', row.shift_id, actor))
     }
     moveToTrash({ entityType: 'defect', entityId: id, actor }, sqlite)
     events.push(['defects', 'delete', id])

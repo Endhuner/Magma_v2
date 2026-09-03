@@ -44,6 +44,10 @@ export const PERMISSION_RESOURCES = [
   'production',
   'production-planning',
   'machines',
+  // A készlet-modul két sora (10. terv, 60.+63. döntés): késztermék-készlet
+  // (polc, bevét, alapanyag-tároló) és az anyag-törzslista.
+  'inventory',
+  'materials',
   'users',
   'templates',
   'attendance',
@@ -102,6 +106,14 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<ConfigurableRole, RoleLevels> = {
     production: 'write',
     'production-planning': 'read',
     machines: 'read',
+    // FIGYELEM (rögzített hozzáférés-szabály, 10. terv): a `read` alapérték
+    // ELTÉRÉS a kereskedelmi „zárva indul" elvtől — a v3 /keszlet minden
+    // szerepnek látszott, a műhely a polcot nézi; az Anyaglista a v3-ban
+    // admin+operátor volt. Írás (bevét/leltár/anyag-művelet/hely) alapból
+    // csak admin, a mátrixban megnyitható. A felhasználó a terv-review-ban
+    // hagyta jóvá (60.+63. döntés).
+    inventory: 'read',
+    materials: 'read',
     users: 'none',
     templates: 'none',
     // Bélyegzés és a saját havi ív — az offline bélyegzés POST, ezért `write`.
@@ -130,6 +142,10 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<ConfigurableRole, RoleLevels> = {
     production: 'read',
     'production-planning': 'read',
     machines: 'none',
+    // A megtekintő a v3-ban látta a /keszlet listát (read — eltérés a
+    // zárva-indul elvtől, mint fent); az Anyaglista viszont nem az irodáé.
+    inventory: 'read',
+    materials: 'none',
     users: 'none',
     templates: 'none',
     attendance: 'none',
@@ -205,8 +221,8 @@ export function migrateLegacyPdfKey(stored: unknown): unknown {
  *      teszt nélkül nem kerülhet be, tehát a szabály nem tud némán elrohadni.
  *
  * Ami NINCS a táblában, ott a mátrix az EGYETLEN kapu (`orders`, `customers`,
- * `products`, `pdf-label`, `pdf-document`) — ott a kapcsoló valódi jogot ad,
- * és ezt a menü is követi.
+ * `products`, `inventory`, `materials`, `pdf-label`, `pdf-document`) — ott a
+ * kapcsoló valódi jogot ad, és ezt a menü is követi.
  */
 export const CODED_CAPS: Partial<
   Record<PermissionResource, { max: PermissionLevel; reason: string }>
@@ -279,6 +295,14 @@ export const PERMISSION_RESOURCE_LABELS: Record<
   machines: {
     label: 'Gépek',
     hint: 'Gép-törzsadat és karbantartási napló. Írás alapból csak admin, itt megnyitható.',
+  },
+  inventory: {
+    label: 'Készlet',
+    hint: 'Késztermék-készlet, polc-nézet, raktári bevét, alapanyag-tároló. Olvasás: a lista és a polc. Írás: bevét, leltár, anyag-műveletek, hely és tétel szerkesztése — alapból csak admin, itt megnyitható.',
+  },
+  materials: {
+    label: 'Anyaglista',
+    hint: 'Alapanyagok és granulátumok törzslistája (név, típus, beszállító, egységár). Írás alapból csak admin, itt megnyitható.',
   },
   users: { label: 'Dolgozók', hint: 'Dolgozói törzsadat (a PIN-kezelés mindig adminjog)' },
   templates: {
