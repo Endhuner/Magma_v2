@@ -1,0 +1,211 @@
+/**
+ * A /szallitas tiszta segédrétege (10. terv 4. feladat) — szűrés, statisztika,
+ * örökölt-jelző, túligénylés-figyelmeztetés és a nézet-megjegyzés (52. döntés
+ * mintája, a `rendelesSeged` / `keszletSeged` precedense).
+ */
+
+/* ------------------------------------------------------------------ *
+ * Szűrés
+ * ------------------------------------------------------------------ */
+
+/** A `GET /delivery-notes` sorának a szűréshez kellő szelete. */
+export interface SzurhetoJegy {
+  type: string
+  sequenceNumber: string
+  customer: string
+  fileName: string
+  issueDate: string | null
+  createdAt: string
+}
+
+export type JegyTipusSzuro = 'mind' | 'delivery' | 'cmr'
+
+export interface SzallitasSzuro {
+  tipus?: JegyTipusSzuro
+  /** Szabadszöveg: sorszám / vevő / fájlnév. */
+  szoveg?: string
+  /** Zárt dátum-intervallum (`YYYY-MM-DD`), üres = nincs határ. */
+  tol?: string
+  ig?: string
+}
+
+/** Ékezet-érzéketlen kulcs (a `keszletSeged` keresőjének idiómája). */
+function kulcs(nyers: string): string {
+  return nyers
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase()
+    .trim()
+}
+
+/**
+ * A jegy napja: a kiállítás dátuma, vagy — 9 örökölt jegyen üres — a
+ * létrehozás napja. A szűrő és az „e havi" statisztika közös alapja.
+ */
+export function jegyDatum(jegy: Pick<SzurhetoJegy, 'issueDate' | 'createdAt'>): string {
+  const issue = jegy.issueDate ?? ''
+  return issue !== '' ? issue : jegy.createdAt.slice(0, 10)
+}
+
+export function szurtJegyek<T extends SzurhetoJegy>(
+  jegyek: readonly T[],
+  szuro: SzallitasSzuro,
+): T[] {
+  const tu = kulcs(szuro.szoveg ?? '')
+  return jegyek.filter((j) => {
+    if (szuro.tipus !== undefined && szuro.tipus !== 'mind' && j.type !== szuro.tipus) return false
+    const nap = jegyDatum(j)
+    if (szuro.tol !== undefined && szuro.tol !== '' && nap < szuro.tol) return false
+    if (szuro.ig !== undefined && szuro.ig !== '' && nap > szuro.ig) return false
+    if (tu !== '') {
+      const talalat = [j.sequenceNumber, j.customer, j.fileName].some((mezo) =>
+        kulcs(mezo).includes(tu),
+      )
+      if (!talalat) return false
+    }
+    return true
+  })
+}
+
+/* ------------------------------------------------------------------ *
+ * Statisztika — a SZŰRT halmazra (a kártya-felirat mondja is ki)
+ * ------------------------------------------------------------------ */
+
+export interface SzallitasStatisztika {
+  ossz: number
+  szl: number
+  cmr: number
+  /** A megadott hónapban (`YYYY-MM`) kelt jegyek darabszáma. */
+  eHavi: number
+}
+
+export function statisztika(
+  jegyek: readonly SzurhetoJegy[],
+  honap: string,
+): SzallitasStatisztika {
+  let szl = 0
+  let cmr = 0
+  let eHavi = 0
+  for (const j of jegyek) {
+    if (j.type === 'cmr') cmr += 1
+    else szl += 1
+    if (jegyDatum(j).startsWith(honap)) eHavi += 1
+  }
+  return { ossz: jegyek.length, szl, cmr, eHavi }
+}
+
+/* ------------------------------------------------------------------ *
+ * Örökölt jegy — pillanatkép nélkül (30 migrált jegy)
+ * ------------------------------------------------------------------ */
+
+/**
+ * Pillanatkép nélküli (v3-ból örökölt) jegy: nyomtatása a MAI törzsből és
+ * sablonból megy — ezt a lista badge-tooltipje mondja ki.
+ *
+ * A sorszám-feltétel a friss v4-jegyet védi: annak az ELSŐ nyomtatásig
+ * szintén nincs pillanatképe (a pecsét írja, `sequenceStamp.ts`), de nem
+ * örökölt — sorszáma viszont csak az örökölt (v3-ban már kinyomtatott)
+ * jegynek van pillanatkép nélkül.
+ */
+export function orokolt(jegy: { customerSnapshotAt: string; sequenceNumber: string }): boolean {
+  return jegy.customerSnapshotAt === '' && jegy.sequenceNumber !== ''
+}
+
+/* ------------------------------------------------------------------ *
+ * Túligénylés — figyelmeztet, de enged (7.4 spec-szabály)
+ * ------------------------------------------------------------------ */
+
+/**
+ * Kért > hátralék → figyelmeztetés-szöveg; különben `null`. A mentést NEM
+ * tiltja — a levonást a szerver nettó-plafonja úgyis védi.
+ */
+export function tuligenyles(kert: number, hatralek: number): string | null {
+  if (kert <= hatralek) return null
+  return `A kért ${kert} db túllépi a ${hatralek} db hátralékot — a rendszer engedi, a készlet-levonást a rendelt mennyiség plafonja védi.`
+}
+
+/* ------------------------------------------------------------------ *
+ * Sorszám-felirat (50. döntés: a pecsét az első nyomtatásé)
+ * ------------------------------------------------------------------ */
+
+export const NINCS_SORSZAM = '(nincs sorszám — az első nyomtatás adja)'
+
+export function sorszamFelirat(sequenceNumber: string): string {
+  return sequenceNumber !== '' ? sequenceNumber : NINCS_SORSZAM
+}
+
+/* ------------------------------------------------------------------ *
+ * Dátum-gyorsgombok
+ * ------------------------------------------------------------------ */
+
+export type DatumGyors = 'mind' | 'ma' | '7nap' | '30nap' | 'egyeni'
+
+/**
+ * A gyorsgomb zárt tartománya a mai naphoz képest. Sztring-alapú dátum-matek
+ * `Date`-tel, de UTC-délben — a dátum-only érték így nem csúszik át másik
+ * napra semmilyen időzónában (a `rendelesSeged.datumMegjelenit` óvatossága).
+ */
+export function gyorsTartomany(gyors: DatumGyors, ma: string): { tol: string; ig: string } {
+  if (gyors === 'mind' || gyors === 'egyeni') return { tol: '', ig: '' }
+  const napok = gyors === 'ma' ? 0 : gyors === '7nap' ? 6 : 29
+  const d = new Date(`${ma}T12:00:00Z`)
+  d.setUTCDate(d.getUTCDate() - napok)
+  return { tol: d.toISOString().slice(0, 10), ig: ma }
+}
+
+/* ------------------------------------------------------------------ *
+ * Nézet-megjegyzés (52. döntés)
+ * ------------------------------------------------------------------ */
+
+const NEZET_KULCS = 'pp-szallitas-nezet'
+
+export interface SzallitasNezet {
+  szoveg: string
+  tipus: JegyTipusSzuro
+  gyors: DatumGyors
+  /** Egyéni tartomány — csak `gyors === 'egyeni'` mellett érdekes. */
+  tol: string
+  ig: string
+}
+
+export const ALAP_NEZET: SzallitasNezet = { szoveg: '', tipus: 'mind', gyors: 'mind', tol: '', ig: '' }
+
+function ervenyes<T extends string>(ertek: unknown, keszlet: readonly T[], alap: T): T {
+  return typeof ertek === 'string' && (keszlet as readonly string[]).includes(ertek)
+    ? (ertek as T)
+    : alap
+}
+
+function isoVagyUres(ertek: unknown): string {
+  return typeof ertek === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(ertek) ? ertek : ''
+}
+
+/** A mentett nézet, vagy az alapnézet — mezőnként ellenőrizve. */
+export function nezetOlvas(): SzallitasNezet {
+  let nyers: unknown
+  try {
+    const tarolt = localStorage.getItem(NEZET_KULCS)
+    if (tarolt === null) return ALAP_NEZET
+    nyers = JSON.parse(tarolt)
+  } catch {
+    return ALAP_NEZET
+  }
+  if (nyers === null || typeof nyers !== 'object') return ALAP_NEZET
+  const m = nyers as Record<string, unknown>
+  return {
+    szoveg: typeof m.szoveg === 'string' ? m.szoveg : '',
+    tipus: ervenyes(m.tipus, ['mind', 'delivery', 'cmr'] as const, 'mind'),
+    gyors: ervenyes(m.gyors, ['mind', 'ma', '7nap', '30nap', 'egyeni'] as const, 'mind'),
+    tol: isoVagyUres(m.tol),
+    ig: isoVagyUres(m.ig),
+  }
+}
+
+/** A nézet mentése. Privát módban némán elmarad. */
+export function nezetIr(nezet: SzallitasNezet): void {
+  try {
+    localStorage.setItem(NEZET_KULCS, JSON.stringify(nezet))
+  } catch {
+    // Nem tudjuk elmenteni; a felület ettől még működik.
+  }
+}

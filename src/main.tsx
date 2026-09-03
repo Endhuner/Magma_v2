@@ -85,6 +85,9 @@ const KeszletPage = lazy(() =>
 const AnyaglistaPage = lazy(() =>
   import('./pages/keszlet/AnyaglistaPage').then((m) => ({ default: m.AnyaglistaPage })),
 )
+const SzallitasPage = lazy(() =>
+  import('./pages/szallitas/SzallitasPage').then((m) => ({ default: m.SzallitasPage })),
+)
 
 /**
  * Ideiglenes üres oldal — a valódi tartalmat egy későbbi feladat adja
@@ -119,6 +122,7 @@ const OLDAL_PATH: Partial<Record<string, ComponentType>> = {
   // Az eszközlista SZÁNDÉKOSAN nincs itt — UresOldal marad (64. döntés).
   '/keszlet': KeszletPage,
   '/keszlet/anyaglista': AnyaglistaPage,
+  '/szallitas': SzallitasPage,
   '/jelenlet': KioszkPage,
   '/jelenlet/napi': NapiListaPage,
   '/jelenlet/havi-iv': HaviIvPage,
