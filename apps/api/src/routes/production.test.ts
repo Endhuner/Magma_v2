@@ -650,4 +650,33 @@ describe('lomtár-visszaállítás és a fagyott fészek', () => {
     expect(await patch(100)).toBe(400)
     expect(inventoryRowOf('termek-f')).toMatchObject({ quantity: 400 })
   })
+
+  it('F6/ÖRÖKÖLT: a 0011 ELŐTTI (nest_count IS NULL) műszakon sem szivárog vissza a termék MAI fészke', async () => {
+    const res = await postShift({ orderId: 'rend-a', date: '2026-09-02', shift: 'de', startShots: 0, endShots: 100 })
+    const { shift } = res.json() as { shift: { id: string } }
+    // ÖRÖKÖLT ALAK: az éles adatbázis MINDEN műszaka ilyen (a 0011 csak
+    // NULL-alapértékkel bővített, visszatöltés nélkül).
+    getSqlite().prepare(`update production_shifts set nest_count = null where id = ?`).run(shift.id)
+    expect(inventoryRowOf('termek-f')).toMatchObject({ quantity: 400 })
+
+    const patch = async (shotsCount: number): Promise<number> => {
+      const sor = getSqlite()
+        .prepare(`select updated_at from production_shifts where id = ?`)
+        .get(shift.id) as { updated_at: string }
+      const r = await app.inject({
+        method: 'PATCH', url: `/api/v1/shifts/${shift.id}`,
+        headers: { 'x-if-unmodified-since': sor.updated_at },
+        payload: { shotsCount },
+      })
+      expect(r.statusCode).toBe(200)
+      return (r.json() as { producedQuantity: number }).producedQuantity
+    }
+
+    expect(await patch(0)).toBe(0)
+    getSqlite().prepare(`update products set nest_count = 40 where id = 'termek-f'`).run()
+    // A visszafejtett arány (400/100 = 4) a 0-ra javításkor a SORBA fagy, tehát
+    // a törzsadat átírása után sincs 4000 db a semmiből.
+    expect(await patch(100)).toBe(400)
+    expect(inventoryRowOf('termek-f')).toMatchObject({ quantity: 400 })
+  })
 })

@@ -76,11 +76,18 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     clearFailures(userId, ip)
 
     const now = new Date().toISOString()
-    // A `sessionEpoch` nullázása: a belépés ÚJRANYITJA a munkamenetet, tehát a
-    // korábbi kilépés korszaka nem évelteti el a most kiadott tokent (akkor sem,
-    // ha a kettő ugyanabba a másodpercbe esik — a JWT `iat` másodperc-felbontású).
+    // A `sessionEpoch` a belépés MÁSODPERCÉRE áll (lefelé kerekítve), nem
+    // nullára. A nullázás a korábbi kilépést csinálta volna vissza: egy
+    // kiszivárgott, MÁR visszavont token a következő belépéstől újra dolgozott
+    // volna a lejáratáig. Így a most kiadott token (`iat` = ugyanez a másodperc)
+    // érvényes marad, a korábbi másodpercekben kiadottak viszont VÉGLEG
+    // elévülnek. A kerekítés kell: a JWT `iat` másodperc-felbontású.
+    // ponytail: a plafon EGY másodperc — a belépéssel azonos másodpercben
+    // kiadott régi token túléli. Ha valaha ennél élesebb (vagy eszközönkénti)
+    // kiléptetés kell, ott jön a jti-tiltólista; egy oszlop ezt nem tudja.
+    const korszak = new Date(Math.floor(Date.now() / 1000) * 1000).toISOString()
     withBusyRetry(() =>
-      db.update(users).set({ lastLoginAt: now, sessionEpoch: null }).where(eq(users.id, user.id)).run(),
+      db.update(users).set({ lastLoginAt: now, sessionEpoch: korszak }).where(eq(users.id, user.id)).run(),
     )
 
     // Az `expiresIn` a `registerAuthPlugins` regisztrációjából jön

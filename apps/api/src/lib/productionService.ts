@@ -422,7 +422,7 @@ export function updateShift(current: ShiftRow, patch: ShiftPatchInput, actor: Au
       .prepare(
         `UPDATE production_shifts
             SET shots_count = ?, produced_quantity = ?, end_shots_absolute = ?,
-                machine_id = ?, notes = ?, updated_at = ?
+                machine_id = ?, notes = ?, nest_count = ?, updated_at = ?
           WHERE id = ?`,
       )
       .run(
@@ -431,6 +431,12 @@ export function updateShift(current: ShiftRow, patch: ShiftPatchInput, actor: Au
         patch.endShotsAbsolute !== undefined ? patch.endShotsAbsolute : current.end_shots_absolute,
         patch.machineId !== undefined ? patch.machineId : current.machine_id,
         patch.notes ?? current.notes,
+        // A HASZNÁLT arányt vissza is írjuk: a 0011 ELŐTTI sorok (`nest_count`
+        // IS NULL — az éles adatbázisban MINDEGYIK ilyen) így az első
+        // javításkor befagynak. Enélkül a 0 lövésre javított örökölt sor a
+        // következő javításnál a termék MAI fészkére esett vissza, és a
+        // 400 → 0 → 4000 körút a semmiből teremtett 3600 db-ot.
+        frozenNest,
         now,
         current.id,
       )

@@ -319,6 +319,39 @@ describe('kilépés = szerver-oldali visszavonás (munkamenet F1)', () => {
     expect(res.statusCode).toBe(200)
   })
 
+  it('az ÚJ BELÉPÉS nem élesztheti újra a már visszavont tokent', async () => {
+    felvesz('u-1', 'operator')
+    // A kiszivárgott token KORÁBBAN keletkezett (a valós eset: ellopják, majd a
+    // dolgozó kilép, majd a következő műszakban újra belép). A `iat`
+    // másodperc-felbontású, ezért a próba két másodperccel korábbra teszi.
+    const sutik = {
+      [COOKIE_NAME]: app.jwt.sign({
+        sub: 'u-1', name: 'Teszt Elek', role: 'operator', iat: Math.floor(Date.now() / 1000) - 2,
+      }),
+    }
+    expect((await app.inject({ method: 'GET', url: '/vedett', cookies: sutik })).statusCode).toBe(200)
+    await app.inject({ method: 'POST', url: '/api/v1/auth/logout', cookies: sutik })
+    expect((await app.inject({ method: 'GET', url: '/vedett', cookies: sutik })).statusCode).toBe(401)
+
+    // A dolgozó a következő műszakban ÚJRA belép — ettől a kiszivárgott,
+    // korábban visszavont token NEM lehet megint érvényes.
+    const { hashPin } = await import('./passwords.js')
+    getSqlite().prepare(`update users set pin_hash = ? where id = 'u-1'`).run(hashPin('1234'))
+    const belepes = await app.inject({
+      method: 'POST', url: '/api/v1/auth/login', payload: { userId: 'u-1', pin: '1234' },
+    })
+    expect(belepes.statusCode).toBe(200)
+
+    expect((await app.inject({ method: 'GET', url: '/vedett', cookies: sutik })).statusCode).toBe(401)
+    // …az új belépés sütije viszont dolgozik.
+    const uj = belepes.cookies.find((c) => c.name === COOKIE_NAME)
+    expect(uj).toBeDefined()
+    const friss = await app.inject({
+      method: 'GET', url: '/vedett', cookies: { [COOKIE_NAME]: (uj as { value: string }).value },
+    })
+    expect(friss.statusCode).toBe(200)
+  })
+
   it('a munkamenet-korszak a felhasználó-CRUD-on át NEM írható', async () => {
     // A `users` gyár a generált insert-sémán megy: az új oszlop enélkül némán
     // írhatóvá vált volna (kizárás vagy visszavont token újraélesztése).
