@@ -6,6 +6,10 @@
  * kizárólag a `price-lists` mátrix-sor (a nav-bejegyzés `resource`-a) — az
  * árazás pénzügyi adat, operátornak és megtekintőnek alapból `none`.
  *
+ * „SZERSZÁMÁR" MEZŐ SINCS: a v3-ban az „Ajánlatba emelés"-t táplálta, és mivel
+ * az nem épült meg, a beírt érték SEHOVÁ nem ment — a darabárba nem, sehová.
+ * Egy pénzügyi mező, ami némán elnyeli az adatot, rosszabb, mint a hiánya.
+ *
  * „AJÁNLATBA EMELÉS" GOMB SZÁNDÉKOSAN NINCS (66. döntés): az Ajánlatok lista,
  * a QuoteDialog és a Quotation-PDF nem épül meg — nincs hova emelni. A
  * kalkulátor önálló számoló, az ajánlat Wordben készül.
@@ -36,7 +40,6 @@ interface Bemenet {
   cycleTimeS: string
   machineName: string
   mpbEurPerKg: string
-  toolPriceEur: string
 }
 
 const URES: Bemenet = {
@@ -47,7 +50,6 @@ const URES: Bemenet = {
   cycleTimeS: '',
   machineName: DEFAULT_QUOTE_CALC_SETTINGS.machines[0].name,
   mpbEurPerKg: '',
-  toolPriceEur: '',
 }
 
 export function KalkulatorPage(): ReactElement {
@@ -175,14 +177,6 @@ export function KalkulatorPage(): ReactElement {
                   onChange={(e) => mezo({ mpbEurPerKg: e.target.value })}
                   inputMode="decimal"
                   placeholder={String(beallitas.defaultMpbEurPerKg)}
-                  className={`${FLD} num min-w-0 text-right font-normal`}
-                />
-              </Mezo>
-              <Mezo label="Szerszámár (€)">
-                <input
-                  value={b.toolPriceEur}
-                  onChange={(e) => mezo({ toolPriceEur: e.target.value })}
-                  inputMode="decimal"
                   className={`${FLD} num min-w-0 text-right font-normal`}
                 />
               </Mezo>
@@ -396,6 +390,16 @@ export function KalkulatorPage(): ReactElement {
                     </span>
                   </span>
                 </div>
+                {/* Kerekítés-optika: a fenti tételek KEREKÍTVE látszanak, az
+                    össz darabár viszont a kerekítetlen értékekből számol — a
+                    kettő az utolsó jegyben eltérhet (3,6677 + 12,1622 =
+                    15,8299, a pontos összeg 15,8298). A végösszeget nem
+                    rontjuk el a látszatért, inkább kimondjuk. */}
+                <p className="text-[12px] text-fg-2">
+                  A tételek kerekített értékek; az össz darabár a kerekítetlen
+                  tételekből számol, ezért az utolsó jegyben eltérhet a fenti
+                  sorok összegétől. A végösszeg a pontosabb.
+                </p>
               </div>
 
               <div className="flex flex-col gap-[9px] rounded-[var(--radius-lg)] border border-border bg-surface px-[14px] py-[13px]">
@@ -424,8 +428,7 @@ export function KalkulatorPage(): ReactElement {
 
           <p className="text-[12px] leading-[1.6] text-fg-2">
             A <strong>munkadíj a gép lövésárából és a fészekszámból</strong> számol — a ciklusidő és
-            a gép óradíja csak kijelzett kapacitás-adat, az árba nem megy bele. A szerszámár szintén
-            külön tétel, a darabárban nincs benne.
+            a gép óradíja csak kijelzett kapacitás-adat, az árba nem megy bele.
             <br />
             Nyomtatható összefoglaló nincs — az ajánlat Wordben készül (66. döntés).
           </p>

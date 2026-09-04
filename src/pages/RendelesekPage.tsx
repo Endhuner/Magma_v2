@@ -963,11 +963,12 @@ export function RendelesekPage(): ReactElement {
       {arOszlopLatszik && (arLekerdezes.data?.parositatlan ?? 0) > 0 && (
         <p className="rounded-[var(--radius-lg)] border border-warn bg-warn-soft px-[14px] py-[10px] text-[13px] text-warn">
           <strong>
-            {arLekerdezes.data?.parositatlan} rendelés nem párosul árlistára
+            Az összes rendelés közül {arLekerdezes.data?.parositatlan} nem
+            párosul árlistára
           </strong>{' '}
-          — ezeknél a darabár és a munkadíj üres. A párosítás a vevőnév és a
-          rajzszám alapján megy; ami nincs a vevő árlistáján, annak nincs
-          szerződéses darabára.
+          — nem csak a most szűrt sorok közül. Ezeknél a darabár és a munkadíj
+          üres. A párosítás a vevőnév és a rajzszám alapján megy; ami nincs a
+          vevő árlistáján, annak nincs szerződéses darabára.
         </p>
       )}
 
