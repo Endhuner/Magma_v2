@@ -23,12 +23,17 @@ import {
  * Szöveg → szám, magyar tizedesvesszővel. Ami nem szám (üres, betű), az a
  * tartalékot adja — a mezők szövegként élnek, hogy a félkész bevitel is
  * látszódjon.
+ *
+ * A NEGATÍV is a tartalékra esik. Ezen a lapon egyetlen mező sincs, ahol a
+ * mínusznak értelme volna (súly, fészek, ciklusidő, MPB, fix költség, árfolyam,
+ * lövésár): egy közös őr itt olcsóbb, mint hívónként — és e nélkül egy elgépelt
+ * „-5" MPB néma negatív darabárat adott.
  */
 export function szam(nyers: string, tartalek = 0): number {
   const trimmelt = nyers.trim().replace(',', '.')
   if (trimmelt === '') return tartalek
   const ertek = Number(trimmelt)
-  return Number.isFinite(ertek) ? ertek : tartalek
+  return Number.isFinite(ertek) && ertek >= 0 ? ertek : tartalek
 }
 
 /** A számításhoz szükséges három mező (a felületen csillaggal jelölve). */
@@ -101,6 +106,30 @@ function tarolGepek(nyers: unknown): QuoteMachine[] {
 }
 
 /**
+ * A két OSZTÓ-beállítás őre, EGY helyen: az árfolyam és a gépek lövésára.
+ * Mindkettő nevezőben áll a munkadíj-képletben, tehát a nulla nem „üres”, hanem
+ * hazug ár — a kiürített árfolyam-mező korábban ilyet rögzített, és túlélte az
+ * újratöltést is (a Beállítások blokk alapból csukva, semmi nem jelezte).
+ *
+ * Az író ÉS az olvasó is átengedi rajta a beállítást, így a már elrontott
+ * böngésző-bejegyzés a következő betöltéskor magától gyógyul.
+ */
+export function beallitasErvenyes(beallitas: QuoteCalcSettings): QuoteCalcSettings {
+  const alap = DEFAULT_QUOTE_CALC_SETTINGS
+  return {
+    ...beallitas,
+    eurHuf: beallitas.eurHuf > 0 ? beallitas.eurHuf : alap.eurHuf,
+    machines: beallitas.machines.map((gep) => {
+      if (gep.shotFeeHuf > 0) return gep
+      // A gépek neve a defaultokból jön (a felületen csak a két szám írható),
+      // ezért a névre keresés gyakorlatilag mindig talál.
+      const alapGep = alap.machines.find((g) => g.name === gep.name)
+      return alapGep ? { ...gep, shotFeeHuf: alapGep.shotFeeHuf } : gep
+    }),
+  }
+}
+
+/**
  * A tárolt beállítás mezőnként ellenőrizve. A paraméter a NYERS szöveg (nem a
  * kulcs), hogy a függvény tiszta és tesztelhető maradjon.
  *
@@ -112,7 +141,7 @@ export function beallitasOlvas(nyersSzoveg: string | null): QuoteCalcSettings {
   try {
     const nyers = JSON.parse(nyersSzoveg) as Record<string, unknown>
     if (typeof nyers !== 'object' || nyers === null) return DEFAULT_QUOTE_CALC_SETTINGS
-    return {
+    return beallitasErvenyes({
       eurHuf: tarolSzam(nyers, 'eurHuf'),
       machines: tarolGepek(nyers.machines),
       burnRate: tarolSzam(nyers, 'burnRate'),
@@ -120,7 +149,7 @@ export function beallitasOlvas(nyersSzoveg: string | null): QuoteCalcSettings {
       workHoursPerDay: tarolSzam(nyers, 'workHoursPerDay'),
       workdaysPerMonth: tarolSzam(nyers, 'workdaysPerMonth'),
       defaultMpbEurPerKg: tarolSzam(nyers, 'defaultMpbEurPerKg'),
-    }
+    })
   } catch {
     return DEFAULT_QUOTE_CALC_SETTINGS
   }

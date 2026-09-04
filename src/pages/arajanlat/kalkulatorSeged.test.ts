@@ -8,7 +8,13 @@
  */
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_QUOTE_CALC_SETTINGS } from '@produktivpro/contracts'
-import { beallitasOlvas, kesz, szam, utomunkaOsszeg } from './kalkulatorSeged'
+import {
+  beallitasErvenyes,
+  beallitasOlvas,
+  kesz,
+  szam,
+  utomunkaOsszeg,
+} from './kalkulatorSeged'
 
 describe('szam — a numpad vesszője nem lehet néma NaN', () => {
   it('magyar tizedesvessző elfogadva, üres/betű → tartalék', () => {
@@ -59,5 +65,36 @@ describe('beallitasOlvas — a sérült tárhely nem viheti el a lapot', () => {
 
   it('üres gép-lista → a defaultok (számolni gép nélkül nem lehet)', () => {
     expect(beallitasOlvas(JSON.stringify({ machines: [] })).machines).toHaveLength(3)
+  })
+})
+
+describe('a NEGATÍV pénzügyi bemenet nem szülhet néma negatív árat', () => {
+  it('a negatív szám a tartalékra esik — az MPB és a fix költség közös olvasóján', () => {
+    expect(szam('-5', 3)).toBe(3)
+    expect(szam('-0,5')).toBe(0)
+    expect(szam('4,25')).toBe(4.25)
+  })
+})
+
+describe('beallitasErvenyes — a kiürített mező nem rögzülhet hamis árfolyamként', () => {
+  it('a nulla/negatív árfolyam a defaultra esik, a jó érték marad', () => {
+    expect(beallitasErvenyes({ ...DEFAULT_QUOTE_CALC_SETTINGS, eurHuf: 0 }).eurHuf).toBe(
+      DEFAULT_QUOTE_CALC_SETTINGS.eurHuf,
+    )
+    expect(beallitasErvenyes({ ...DEFAULT_QUOTE_CALC_SETTINGS, eurHuf: 400 }).eurHuf).toBe(400)
+  })
+
+  it('a nulla lövésár a gép SAJÁT alapértékére esik (különben 70%-os alá-árazás)', () => {
+    const rontott = {
+      ...DEFAULT_QUOTE_CALC_SETTINGS,
+      machines: DEFAULT_QUOTE_CALC_SETTINGS.machines.map((g) => ({ ...g, shotFeeHuf: 0 })),
+    }
+    expect(beallitasErvenyes(rontott).machines).toEqual(DEFAULT_QUOTE_CALC_SETTINGS.machines)
+  })
+
+  it('a tárolt, már elrontott beállítás VISSZAOLVASÁSKOR is gyógyul', () => {
+    expect(beallitasOlvas(JSON.stringify({ eurHuf: 0 })).eurHuf).toBe(
+      DEFAULT_QUOTE_CALC_SETTINGS.eurHuf,
+    )
   })
 })

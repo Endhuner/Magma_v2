@@ -4,6 +4,7 @@ import {
   calcPriceListItem,
   dedupePriceListItems,
   normKey,
+  priceListItemSchema,
   pricesForOrder,
   resolveItemSource,
 } from './materialPriceCalc.ts'
@@ -207,5 +208,19 @@ describe('dedupePriceListItems — a 68. döntés adattisztítása', () => {
   })
   it('a mezők SORRENDJE nem számít (JSON-kulcssorrend-független)', () => {
     expect(dedupePriceListItems([{ a: 1, b: 2 }, { b: 2, a: 1 }]).removed).toBe(1)
+  })
+})
+
+describe('priceListItemSchema — a NEGYEDIK árképző szám is zárva', () => {
+  const jo = { partNumber: 'ZF-1', name: 'próba', weightG: 10, basePricePer100Eur: 12.5 }
+
+  it('a negatív alapár nem menthető (a súly, a leégés és a két anyagár mintájára)', () => {
+    expect(priceListItemSchema.safeParse(jo).success).toBe(true)
+    expect(priceListItemSchema.safeParse({ ...jo, basePricePer100Eur: -999 }).success).toBe(false)
+  })
+
+  it('a null alapár TOVÁBBRA is jó — az élő adatban van ár nélküli tétel', () => {
+    expect(priceListItemSchema.safeParse({ ...jo, basePricePer100Eur: null }).success).toBe(true)
+    expect(priceListItemSchema.safeParse({ partNumber: 'ZF-2' }).success).toBe(true)
   })
 })

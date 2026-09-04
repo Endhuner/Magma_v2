@@ -17,6 +17,7 @@ import { BTN2, FLD } from '@/components/tabla'
 import { Mezo } from '@/components/Mezo'
 import {
   beallitasBetolt,
+  beallitasErvenyes,
   beallitasIr,
   beallitasTorol,
   hu,
@@ -60,10 +61,13 @@ export function KalkulatorPage(): ReactElement {
     setB({ ...b, ...patch })
   }
 
-  /** A beállítás mentése azonnal az eszközre — nincs „Mentés" gomb. */
+  /** A beállítás mentése azonnal az eszközre — nincs „Mentés" gomb. Az őr a
+   *  KÖZÖS íróban van: a kiürített árfolyam- vagy lövésár-mező a defaultra esik
+   *  vissza, nem rögzül nullaként. */
   function beallitastFrissit(kovetkezo: QuoteCalcSettings): void {
-    setBeallitas(kovetkezo)
-    beallitasIr(kovetkezo)
+    const ervenyes = beallitasErvenyes(kovetkezo)
+    setBeallitas(ervenyes)
+    beallitasIr(ervenyes)
   }
 
   function gepetFrissit(index: number, patch: { shotFeeHuf?: number; maxShotWeightG?: number }): void {
@@ -280,7 +284,7 @@ export function KalkulatorPage(): ReactElement {
                     <input
                       value={String(beallitas.eurHuf)}
                       onChange={(e) =>
-                        beallitastFrissit({ ...beallitas, eurHuf: szam(e.target.value, 1) })
+                        beallitastFrissit({ ...beallitas, eurHuf: szam(e.target.value) })
                       }
                       inputMode="decimal"
                       className={`${FLD} num min-w-0 text-right font-normal`}

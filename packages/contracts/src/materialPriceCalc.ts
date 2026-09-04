@@ -273,7 +273,10 @@ export const priceListItemSchema = z
     name: z.string().max(200).optional(),
     lotSize: z.union([z.string().max(40), z.number()]).nullable().optional(),
     weightG: z.number().nonnegative().nullable().optional(),
-    basePricePer100Eur: z.number().nullable().optional(),
+    // A NEGYEDIK árképző szám. A `burnRate` / `mpbEurPerKg` / `currentMpEurPerKg`
+    // mellé ez is `nonnegative`: a `calcPriceListItem` EBBŐL képzi az aktuális
+    // árat, tehát egy negatív alapár néma negatív darabárat szülne.
+    basePricePer100Eur: z.number().nonnegative().nullable().optional(),
   })
   .strict()
 
