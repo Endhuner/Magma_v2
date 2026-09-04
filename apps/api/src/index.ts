@@ -67,6 +67,7 @@ import { productionRoutes } from './routes/production.js'
 import { planningRoutes } from './routes/planning.js'
 import { inventoryRoutes } from './routes/inventory.js'
 import { deliveryNotesRoutes } from './routes/deliveryNotes.js'
+import { priceListsRoutes } from './routes/priceLists.js'
 import { labelsRoutes } from './routes/labels.js'
 import { formsRoutes } from './routes/forms.js'
 
@@ -135,6 +136,7 @@ export async function buildApp(): Promise<FastifyInstance> {
       await api.register(planningRoutes)
       await api.register(inventoryRoutes)
       await api.register(deliveryNotesRoutes)
+      await api.register(priceListsRoutes)
       await api.register(labelsRoutes)
       await api.register(formsRoutes)
     },

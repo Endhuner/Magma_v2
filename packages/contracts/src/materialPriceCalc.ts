@@ -1,0 +1,278 @@
+/**
+ * Mozgó anyagáras árlista-mag (11. terv 1. feladat, 68. döntés) — a v3
+ * `src/lib/materialPriceCalc.ts` hű portja, a `shipmentCalc.ts` /
+ * `productionCalc.ts` idiómájában: tiszta függvények, se DB, se hálózat. A
+ * szerver (`/price-lists/rows`, `/price-lists/order-prices`, ETL) és a kliens
+ * (Árak képernyő élő újraszámolása) UGYANEZT a képletet futtatja.
+ *
+ * A képletek a vevős Excelekből származnak (Ela/Seidel/Systec „aktuális
+ * árak"): a szerződéses anyagár-bázistól (MPB) való eltérés — leégéssel
+ * növelve — súlyarányosan korrigálja a 100 db-os alapárat. A teszt az
+ * Ela-Excel tényleges értékeire és a spec 10.7 munkadíj-invariánsára mér.
+ *
+ * HÁROM KIMONDOTT ELTÉRÉS a v3-tól:
+ *  1. a `periodAverages` NEM jött át (67. döntés — nulla hívója lenne);
+ *  2. mezőnevek a v4 sémájára (`customerNameSnapshot`, `weightPerPiece:
+ *     number | null`) — a v3 magyar-vesszős string-parse-a elhagyva, a v4-ben
+ *     a szám már szám, az értelmezhetetlen eredeti a `*_raw` oszlopban él
+ *     (ugyanaz a port-egyszerűsítés, mint a `materialCalc.ts`-nél);
+ *  3. új export: `dedupePriceListItems` — a 68. döntés tisztítási szabályának
+ *     EGYETLEN TS-implementációja (a `0010` migráció SQL-párját egy teszt köti
+ *     hozzá).
+ */
+import { z } from 'zod'
+
+/** Egy árlista ár-paraméterei. A mezőnevek SZÁNDÉKOSAN a `price_lists` soréi. */
+export interface PriceListParams {
+  /** Leégés (Abbrand) — vevőnként eltér (Ela/Seidel 6%, Systec 5%). */
+  burnRate: number
+  /** Szerződéses anyagár-bázis €/kg. */
+  mpbEurPerKg: number
+  /** Aktuális anyagár €/kg (kézzel átírva, ld. 67. döntés). */
+  currentMpEurPerKg: number
+}
+
+/** Egy tétel a számításhoz elég szelete. */
+export interface PriceListItemInput {
+  weightG: number
+  basePricePer100Eur: number
+}
+
+export interface PriceListItemResult {
+  /** Diff. durch MP per kg. */
+  diffPerKg: number
+  /** Diff + Abbrand per kg. */
+  diffWithBurnPerKg: number
+  /** Preis-Diff. / 100 St. */
+  correctionPer100Eur: number
+  /** Aktueller Preis / 100 St. */
+  currentPricePer100Eur: number
+  currentPricePerPieceEur: number
+}
+
+export function calcPriceListItem(
+  item: PriceListItemInput,
+  params: PriceListParams,
+): PriceListItemResult {
+  const diffPerKg = params.currentMpEurPerKg - params.mpbEurPerKg
+  const diffWithBurnPerKg = diffPerKg * (1 + params.burnRate)
+  // g → kg/100 db: ×100/1000 = /10
+  const correctionPer100Eur = (item.weightG * diffWithBurnPerKg) / 10
+  const currentPricePer100Eur = item.basePricePer100Eur + correctionPer100Eur
+  return {
+    diffPerKg,
+    diffWithBurnPerKg,
+    correctionPer100Eur,
+    currentPricePer100Eur,
+    currentPricePerPieceEur: currentPricePer100Eur / 100,
+  }
+}
+
+/** Párosítási kulcs: nagybetűs, whitespace-mentes. Üres = SOHA nem találat. */
+export function normKey(v: string | null | undefined): string {
+  return (v ?? '').toUpperCase().replace(/\s+/g, '')
+}
+
+/**
+ * Terméktörzs-kapcsolat: a megnevezés és a súly ÉLŐBEN a termékből jön, ha a
+ * cikkszám (rajzszám) egyezik — így a termék-módosítás azonnal átvezet az
+ * árlistákra és az Árak képernyőre.
+ */
+export interface ResolvedItemSource {
+  name: string
+  weightG: number | null
+  /** true, ha a terméktörzsből jön (van egyező rajzszámú termék). */
+  linked: boolean
+  productId?: string
+}
+
+/** A termék árlista-szempontból elég szelete (a v4 mezőneveivel). */
+export interface PriceProductLike {
+  id: string
+  customerNameSnapshot?: string | null
+  drawingNumber?: string | null
+  productName?: string | null
+  weightPerPiece?: number | null
+}
+
+/** Rajzszám szerinti kereső-index a termékekhez (hívásonként egyszer építsd). */
+export function buildProductIndex(
+  products: readonly PriceProductLike[],
+): Map<string, PriceProductLike[]> {
+  const map = new Map<string, PriceProductLike[]>()
+  for (const pr of products) {
+    const key = normKey(pr.drawingNumber)
+    if (!key) continue
+    const list = map.get(key)
+    if (list) list.push(pr)
+    else map.set(key, [pr])
+  }
+  return map
+}
+
+/** Egy árlista-tétel a párosításhoz elég szelete. */
+export interface PriceListItemLike {
+  partNumber: string
+  name?: string | null
+  weightG?: number | null
+  basePricePer100Eur?: number | null
+}
+
+export function resolveItemSource(
+  item: PriceListItemLike,
+  customerName: string,
+  productIndex: Map<string, PriceProductLike[]>,
+): ResolvedItemSource {
+  const fallback: ResolvedItemSource = {
+    name: item.name ?? '',
+    weightG: item.weightG ?? null,
+    linked: false,
+  }
+  const candidates = productIndex.get(normKey(item.partNumber))
+  if (candidates === undefined || candidates.length === 0) return fallback
+  // Több jelöltnél a vevő-név egyezés dönt (a törzsben hosszabb a név,
+  // pl. „Ela Solutions Kft." ↔ árlista: „Ela").
+  const cust = normKey(customerName)
+  const product =
+    candidates.length === 1
+      ? candidates[0]
+      : (candidates.find((c) => normKey(c.customerNameSnapshot).includes(cust)) ?? candidates[0])
+  const w = product.weightPerPiece
+  return {
+    name: product.productName !== null && product.productName !== undefined && product.productName !== ''
+      ? product.productName
+      : fallback.name,
+    // A törzs súlya csak akkor nyer, ha értelmes szám — a `weight_per_piece_raw`-os
+    // (NULL súlyú) terméknél a TÁROLT árlista-súly marad, különben 0-s árat adnánk.
+    weightG: typeof w === 'number' && Number.isFinite(w) && w > 0 ? w : fallback.weightG,
+    linked: true,
+    productId: product.id,
+  }
+}
+
+/** Rendeléshez tartozó darabárak a vevői árlistákból. */
+export interface OrderPiecePrices {
+  /** Aktuális darabár €/db (élő anyagárral, MP). */
+  currentPerPiece: number
+  /** Munkadíj €/db (anyagár nélkül — a képlet MP = 0-val). */
+  laborPerPiece: number
+}
+
+/** Egy árlista a párosításhoz elég szelete. */
+export interface PriceListLike extends PriceListParams {
+  customerName: string
+  items: readonly PriceListItemLike[]
+}
+
+/** A rendelés a párosításhoz elég szelete (a v4 mezőneveivel). */
+export interface PriceOrderLike {
+  customerNameSnapshot?: string | null
+  /** A v3 `productName`-je: a RAJZSZÁM, nem a megnevezés. */
+  productName?: string | null
+}
+
+/**
+ * Rendelés darabárai a vevői árlistákból:
+ *  - árlista: a rendelés vevő-neve TARTALMAZZA az árlista rövid nevét
+ *    (pl. „Ela Solutions Kft." ↔ „Ela");
+ *  - tétel: a rendelés termékneve (rajzszám) egyezik a tétel cikkszámával;
+ *  - súly élőben a terméktörzsből (`resolveItemSource`).
+ *
+ * `null`, ha nincs egyezés — a hívó ebből ír kötőjelet. Nulla súlynál és
+ * hiányzó alapárnál is `null`: a 0 €-s ár rosszabb, mint a kötőjel.
+ */
+export function pricesForOrder(
+  order: PriceOrderLike,
+  priceLists: readonly PriceListLike[],
+  productIndex: Map<string, PriceProductLike[]>,
+): OrderPiecePrices | null {
+  const orderCust = normKey(order.customerNameSnapshot)
+  const drawing = normKey(order.productName)
+  if (!drawing) return null
+  for (const pl of priceLists) {
+    const listCust = normKey(pl.customerName)
+    if (!listCust || !orderCust.includes(listCust)) continue
+    const item = pl.items.find((i) => normKey(i.partNumber) === drawing)
+    if (item === undefined || item.basePricePer100Eur === null || item.basePricePer100Eur === undefined)
+      continue
+    const src = resolveItemSource(item, pl.customerName, productIndex)
+    const weightG = src.weightG ?? 0
+    if (!weightG) continue
+    const input = { weightG, basePricePer100Eur: item.basePricePer100Eur }
+    return {
+      currentPerPiece: calcPriceListItem(input, pl).currentPricePerPieceEur,
+      // Munkadíj = anyagár nélküli ár: ugyanez a képlet MP = 0-val.
+      laborPerPiece: calcPriceListItem(input, { ...pl, currentMpEurPerKg: 0 })
+        .currentPricePerPieceEur,
+    }
+  }
+  return null
+}
+
+/**
+ * A 68. döntés tisztítási szabálya: CSAK a BÁJTRA azonos (kulcssorrend-
+ * független) tételeket vonja össze, az ELSŐ előfordulás helyén, a sorrend
+ * megtartásával.
+ *
+ * Amihez NEM nyúl: eltérő ár, eltérő NÉV, üres cikkszám. A Systec 5 jelöltje
+ * (kód-utótagos megnevezés, illetve a `6.50.10.00.20-W1L+R` alatti KÉT valódi
+ * termék) így megmarad — azt ember dönti el, nem gép.
+ *
+ * A kulcs a kulcsnév szerint rendezett `JSON.stringify` — ugyanaz a szabály,
+ * amit a `0010_arlista_duplikatumok.sql` a `GROUP BY json_each.value`-val
+ * valósít meg; a két implementációt a valós három árlistán egy teszt köti
+ * össze (`migrations.test.ts`).
+ */
+export function dedupePriceListItems<T>(items: readonly T[]): { items: T[]; removed: number } {
+  const latott = new Set<string>()
+  const out: T[] = []
+  for (const item of items) {
+    const kulcs = stabilKulcs(item)
+    if (latott.has(kulcs)) continue
+    latott.add(kulcs)
+    out.push(item)
+  }
+  return { items: out, removed: items.length - out.length }
+}
+
+/** Kulcssorrend-független JSON-alak — a `JSON.stringify` replacere rendez. */
+function stabilKulcs(value: unknown): string {
+  return JSON.stringify(value, (_kulcs, ertek: unknown) => {
+    if (typeof ertek !== 'object' || ertek === null || Array.isArray(ertek)) return ertek
+    const rekord = ertek as Record<string, unknown>
+    return Object.fromEntries(Object.keys(rekord).sort().map((k) => [k, rekord[k]]))
+  })
+}
+
+/* ------------------------------------------------------------------ *
+ * A JSON-mezők validálása
+ * ------------------------------------------------------------------ */
+
+/**
+ * A `price_lists.items` tétel-sémája. NEM elhagyható: a generált kontraktus az
+ * `items`-t TEXT-nek látja (`z.string()`), a `crudFactory` `jsonFields`-e pedig
+ * csak (de)szerializál — séma nélkül bármilyen szemét beírható lenne egy
+ * PÉNZÜGYI mezőbe.
+ *
+ * A `lotSize` union SZÁNDÉKOS: az élő adatban a Systecnél `"10000"` string, az
+ * Elánál és a Seidelnél üres string vagy szám — a v3 nem tipizálta. Nem
+ * konvertálunk erővel; a mező semmilyen számításba nem megy bele.
+ */
+export const priceListItemSchema = z
+  .object({
+    partNumber: z.string().max(120),
+    name: z.string().max(200).optional(),
+    lotSize: z.union([z.string().max(40), z.number()]).nullable().optional(),
+    weightG: z.number().nonnegative().nullable().optional(),
+    basePricePer100Eur: z.number().nullable().optional(),
+  })
+  .strict()
+
+/** Az anyagár-váltások naplója (`price_lists.mp_history`). */
+export const mpHistorySchema = z
+  .object({
+    label: z.string().max(120),
+    mp: z.number(),
+    setAt: z.string().max(40),
+  })
+  .strict()

@@ -170,14 +170,29 @@ export const NAV: NavGroup[] = [
     key: 'arajanlat',
     label: 'Árajánlat',
     icon: CurrencyEur,
-    roles: A,
+    // A 4.1.1 szabály szerint `ALL`, és a MÁTRIX dönt (`price-lists`) — a
+    // csoport-szűrő `A`-val elzárná azt, amit a mátrix megnyitna. Az árazás
+    // pénzügyi adat: az alapérték mindkét állítható szerepnél `none`
+    // (68. döntés), tehát ez a csere nem old fel semmit magától.
+    roles: ALL,
     items: [
-      { path: '/arajanlat', label: 'Ajánlatok', roles: A },
-      { path: '/arajanlat/kalkulator', label: 'Kalkulátor', roles: A },
-      { path: '/arajanlat/anyagarak', label: 'Anyagárak', roles: A },
+      // A 66. döntés: az Ajánlatok lista NEM épül meg — a route „hamarosan"
+      // marad, a `quotes` séma és a `quote` sablonfajta a helyén.
+      { path: '/arajanlat', label: 'Ajánlatok', roles: ALL, resource: 'price-lists' },
+      { path: '/arajanlat/kalkulator', label: 'Kalkulátor', roles: ALL, resource: 'price-lists' },
+      // A 67. döntés: az Anyagárak oldal NEM épül meg — az anyagár az Árak
+      // képernyőn, árlistánként EGY mezőben szerkeszthető.
+      { path: '/arajanlat/anyagarak', label: 'Anyagárak', roles: ALL, resource: 'price-lists' },
     ],
   },
-  { key: 'aktualis-arak', label: 'Aktuális árak', icon: Tag, roles: A, path: '/aktualis-arak' },
+  {
+    key: 'aktualis-arak',
+    label: 'Árak',
+    icon: Tag,
+    roles: ALL,
+    path: '/aktualis-arak',
+    resource: 'price-lists',
+  },
   {
     key: 'beallitasok',
     label: 'Beállítások',

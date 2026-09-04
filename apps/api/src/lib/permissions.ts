@@ -217,6 +217,9 @@ const SSE_TYPE_RESOURCE: Record<string, PermissionResource> = {
   // a két új mátrix-sor alá tartoznak.
   inventory: 'inventory',
   materials: 'materials',
+  // Árazás-modul (11. terv 1. feladata): az árlista-mutációk saját sor alatt —
+  // az ár-oszlopok és az Árak képernyő ebből frissülnek.
+  'price-lists': 'price-lists',
   // Kitöltött űrlapok (10. terv 8. feladata): nem önálló erőforrás — az űrlap
   // a dokumentum-ág része, a `pdf-document` sor dönt róla.
   'filled-forms': 'pdf-document',

@@ -72,6 +72,7 @@ const { productionRoutes } = await import('../routes/production.js')
 const { planningRoutes } = await import('../routes/planning.js')
 const { inventoryRoutes } = await import('../routes/inventory.js')
 const { deliveryNotesRoutes } = await import('../routes/deliveryNotes.js')
+const { priceListsRoutes } = await import('../routes/priceLists.js')
 const { labelsRoutes } = await import('../routes/labels.js')
 const { formsRoutes } = await import('../routes/forms.js')
 
@@ -135,6 +136,7 @@ export async function buildTestApp(opts: { auth?: boolean } = {}): Promise<Fasti
       await api.register(planningRoutes)
       await api.register(inventoryRoutes)
       await api.register(deliveryNotesRoutes)
+      await api.register(priceListsRoutes)
       await api.register(labelsRoutes)
       await api.register(formsRoutes)
     },

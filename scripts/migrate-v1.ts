@@ -26,6 +26,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 
 import {
+  dedupePriceListItems,
   deriveSupportsItems,
   normalizeLanguage,
   validateTemplateBody,
@@ -398,7 +399,38 @@ export const PLANS: Plan[] = [
   },
   { source: 'messages', target: 'messages', order: 'created_at, id' },
   { source: 'quotes', target: 'quotes', order: 'created_at, id' },
-  { source: 'price_lists', target: 'price_lists', order: 'created_at, id' },
+  {
+    source: 'price_lists',
+    target: 'price_lists',
+    order: 'created_at, id',
+    transform: (row, ctx) => {
+      // 68. döntés: a v3 Excel-import háromszorosan írta be ugyanazt a tételt
+      // (Seidel 35→12, Systec 39→18). CSAK a BÁJTRA azonos ismétlés esik ki;
+      // az eltérő nevű/árú sor MARAD, és a riportba kerül — azt ember dönti el.
+      //
+      // Miért KELL ez a migráció mellé is: a migrációk a sorok betöltése ELŐTT
+      // futnak, tehát a 0010 már lefutott, mire a piszkos v3-sor beérkezik.
+      // A két implementációt a `migrations.test.ts` „0010" blokkja köti össze.
+      const nyers = parseJsonArray(row.items)
+      if (!nyers.ok) {
+        // Sérült items-JSON: NEM tisztítunk vakon — a sor változatlanul jön át,
+        // és a riport szól, hogy kézi átemelés kell.
+        ctx.reporter.schemaIssue(
+          `price_lists.items sérült JSON a(z) ${String(row.id)} árlistánál (${nyers.error}) — a tételsorok tisztítása kimaradt.`,
+        )
+        return {}
+      }
+      const { items, removed } = dedupePriceListItems(nyers.value ?? [])
+      if (removed > 0) {
+        ctx.reporter.note(
+          `price_lists (${String(row.customer_name ?? row.id)}): ${removed} bájtra azonos ` +
+            'duplikált tételsor kiszűrve (68. döntés)',
+        )
+      }
+      return { items: JSON.stringify(items) }
+    },
+    note: 'a bájtra azonos duplikált tételsorok kiesnek (68. döntés); az eltérő nevűek maradnak',
+  },
   { source: 'leave_requests', target: 'leave_requests', order: 'created_at, id' },
   { source: 'product_datasheets', target: 'product_datasheets', order: 'created_at, id' },
   { source: 'filled_forms', target: 'filled_forms', order: 'created_at, id' },

@@ -1,0 +1,211 @@
+import { describe, expect, it } from 'vitest'
+import {
+  buildProductIndex,
+  calcPriceListItem,
+  dedupePriceListItems,
+  normKey,
+  pricesForOrder,
+  resolveItemSource,
+} from './materialPriceCalc.ts'
+
+describe('calcPriceListItem — az Ela-Excel értékeivel', () => {
+  const params = { burnRate: 0.06, mpbEurPerKg: 2.33, currentMpEurPerKg: 3.435 }
+  const item = { weightG: 14.85, basePricePer100Eur: 20.89 }
+  const r = calcPriceListItem(item, params)
+
+  it('különbözet €/kg = MP − MPB = 1,105', () => {
+    expect(r.diffPerKg).toBeCloseTo(1.105, 6)
+  })
+  it('leégéses különbözet = ×1,06 = 1,1713', () => {
+    expect(r.diffWithBurnPerKg).toBeCloseTo(1.1713, 6)
+  })
+  it('árkorrekció/100 db = súly × diff / 10 = 1,7393805', () => {
+    expect(r.correctionPer100Eur).toBeCloseTo(1.7393805, 6)
+  })
+  it('aktuális ár = alapár + korrekció = 22,6293805 €/100 db és 0,226293805 €/db', () => {
+    expect(r.currentPricePer100Eur).toBeCloseTo(22.6293805, 6)
+    expect(r.currentPricePerPieceEur).toBeCloseTo(0.226293805, 8)
+  })
+  it('MP = MPB → a korrekció NULLA, az ár az alapár', () => {
+    const same = calcPriceListItem(item, { ...params, currentMpEurPerKg: 2.33 })
+    expect(same.correctionPer100Eur).toBe(0)
+    expect(same.currentPricePer100Eur).toBeCloseTo(20.89, 6)
+  })
+  it('MP < MPB → NEGATÍV korrekció, az ár csökken', () => {
+    const lower = calcPriceListItem(item, { ...params, currentMpEurPerKg: 2.0 })
+    expect(lower.correctionPer100Eur).toBeLessThan(0)
+  })
+})
+
+// KÖTELEZŐ INVARIÁNS — a spec 10.7 Excel-tesztje, ÉLES adaton igazolva.
+describe('munkadíj = anyagár nélküli ár (a képlet MP = 0-val)', () => {
+  it('Ela 90ZA-B001-06: 0,172223 €/db — a ténylegesen tárolt MP-től FÜGGETLENÜL', () => {
+    const item = { weightG: 14.85, basePricePer100Eur: 20.89 }
+    // A `mp` paraméter SZÁNDÉKOSAN kihasználatlan: pont azt bizonyítja, hogy a
+    // munkadíj a tárolt anyagártól független (a képlet MP = 0-val fut).
+    const munkadij = (_mp: number) =>
+      calcPriceListItem(item, { burnRate: 0.06, mpbEurPerKg: 2.33, currentMpEurPerKg: 0 })
+        .currentPricePerPieceEur
+    // 20,89 − 14,85 × (0 − 2,33) × 1,06 / 10 = 17,2223470 €/100 db
+    expect(munkadij(3.35)).toBeCloseTo(0.17222347, 8)
+    expect(munkadij(9.99)).toBeCloseTo(0.17222347, 8)
+  })
+  it('az ÉLŐ Ela-paraméterrel (MP 3,35) a darabár 0,22495582 €/db', () => {
+    expect(
+      calcPriceListItem(
+        { weightG: 14.85, basePricePer100Eur: 20.89 },
+        { burnRate: 0.06, mpbEurPerKg: 2.33, currentMpEurPerKg: 3.35 },
+      ).currentPricePerPieceEur,
+    ).toBeCloseTo(0.22495582, 8)
+  })
+})
+
+describe('normKey', () => {
+  it('nagybetűs, whitespace-mentes; null/undefined → üres', () => {
+    expect(normKey(' 90za-b001-06 ')).toBe('90ZA-B001-06')
+    expect(normKey('6.50.10.00.20-W1L+R')).toBe('6.50.10.00.20-W1L+R')
+    expect(normKey(null)).toBe('')
+    expect(normKey(undefined)).toBe('')
+  })
+})
+
+describe('resolveItemSource — terméktörzs-kapcsolat', () => {
+  const products = [
+    {
+      id: 'p1',
+      customerNameSnapshot: 'Ela Solutions Kft.',
+      drawingNumber: '90ZA-B001-06',
+      productName: 'zárbetét - 3mm',
+      weightPerPiece: 14.85,
+    },
+    {
+      id: 'p2',
+      customerNameSnapshot: 'Seidel Gmbh&co Kg',
+      drawingNumber: 'M66',
+      productName: 'RING ZAMAK 50 ML',
+      weightPerPiece: 34,
+    },
+    {
+      id: 'p3',
+      customerNameSnapshot: 'Systec Pos-Technology Gmbh',
+      drawingNumber: 'M66',
+      productName: 'Systec M66',
+      weightPerPiece: 10.5,
+    },
+  ]
+  const index = buildProductIndex(products)
+
+  it('egyező rajzszám → a törzs neve és súlya, linked = true', () => {
+    const r = resolveItemSource(
+      { partNumber: '90za-b001-06', name: 'régi név', weightG: 1 },
+      'Ela',
+      index,
+    )
+    expect(r).toMatchObject({ name: 'zárbetét - 3mm', weightG: 14.85, linked: true, productId: 'p1' })
+  })
+  it('több jelöltnél a VEVŐ-NÉV részhalmaz dönt (a törzsben hosszabb a név)', () => {
+    expect(resolveItemSource({ partNumber: 'M66' }, 'Seidel', index).productId).toBe('p2')
+    expect(resolveItemSource({ partNumber: 'M66' }, 'Systec', index).productId).toBe('p3')
+  })
+  it('nincs egyezés → a TÁROLT név és súly, linked = false', () => {
+    expect(
+      resolveItemSource({ partNumber: 'NINCS-ILYEN', name: 'tárolt', weightG: 7 }, 'Ela', index),
+    ).toEqual({ name: 'tárolt', weightG: 7, linked: false })
+  })
+  it('üres cikkszám SOHA nem találat (a Systec 2 üres sora nem párosulhat)', () => {
+    expect(
+      resolveItemSource({ partNumber: '', name: 'VARIL/3DURAL2', weightG: 29.25 }, 'Systec', index)
+        .linked,
+    ).toBe(false)
+  })
+  it('a törzsben NULL a súly → a tárolt súly marad (weight_per_piece_raw-os termék)', () => {
+    const nullos = buildProductIndex([
+      { id: 'p9', drawingNumber: 'X1', productName: 'X', weightPerPiece: null },
+    ])
+    expect(
+      resolveItemSource({ partNumber: 'X1', name: 'tárolt', weightG: 3 }, 'V', nullos),
+    ).toMatchObject({ name: 'X', weightG: 3, linked: true })
+  })
+})
+
+describe('pricesForOrder — rendelés → árlista párosítás', () => {
+  const listak = [
+    {
+      customerName: 'Ela',
+      burnRate: 0.06,
+      mpbEurPerKg: 2.33,
+      currentMpEurPerKg: 3.35,
+      items: [
+        {
+          partNumber: '90ZA-B001-06',
+          name: 'zárbetét - 3mm',
+          weightG: 14.85,
+          basePricePer100Eur: 20.89,
+        },
+      ],
+    },
+  ]
+  const index = buildProductIndex([])
+
+  it('vevőnév-RÉSZHALMAZ + rajzszám → darabár és munkadíj', () => {
+    const r = pricesForOrder(
+      { customerNameSnapshot: 'Ela Solutions Kft.', productName: '90ZA-B001-06' },
+      listak,
+      index,
+    )
+    expect(r?.currentPerPiece).toBeCloseTo(0.22495582, 8)
+    expect(r?.laborPerPiece).toBeCloseTo(0.17222347, 8)
+  })
+  it('más vevő ugyanazzal a rajzszámmal → null (nem szivárog át az árlista)', () => {
+    expect(
+      pricesForOrder(
+        { customerNameSnapshot: 'Seidel Gmbh&co Kg', productName: '90ZA-B001-06' },
+        listak,
+        index,
+      ),
+    ).toBeNull()
+  })
+  it('üres rajzszámú rendelés → null, NEM az első tétel', () => {
+    expect(
+      pricesForOrder({ customerNameSnapshot: 'Ela Solutions Kft.', productName: '' }, listak, index),
+    ).toBeNull()
+  })
+  it('nulla súlyú tétel → null (nem 0 Ft-os ár)', () => {
+    const nullas = [{ ...listak[0], items: [{ ...listak[0].items[0], weightG: 0 }] }]
+    expect(
+      pricesForOrder({ customerNameSnapshot: 'Ela Kft.', productName: '90ZA-B001-06' }, nullas, index),
+    ).toBeNull()
+  })
+  it('hiányzó alapár → null', () => {
+    const ures = [{ ...listak[0], items: [{ ...listak[0].items[0], basePricePer100Eur: null }] }]
+    expect(
+      pricesForOrder({ customerNameSnapshot: 'Ela Kft.', productName: '90ZA-B001-06' }, ures, index),
+    ).toBeNull()
+  })
+})
+
+describe('dedupePriceListItems — a 68. döntés adattisztítása', () => {
+  it('BÁJTRA azonos tételt egyet hagy, az ELSŐ előfordulás helyén', () => {
+    const t = { partNumber: 'M66', name: 'RING', weightG: 34, basePricePer100Eur: 15.99788 }
+    const r = dedupePriceListItems([t, { partNumber: 'A' }, { ...t }, { ...t }])
+    expect(r.items).toEqual([t, { partNumber: 'A' }])
+    expect(r.removed).toBe(2)
+  })
+  it('ELTÉRŐ árút SOHA nem töröl, akkor sem, ha a cikkszám azonos', () => {
+    const a = { partNumber: 'X', name: 'X', weightG: 10, basePricePer100Eur: 5 }
+    expect(dedupePriceListItems([a, { ...a, basePricePer100Eur: 6 }]).removed).toBe(0)
+  })
+  it('ELTÉRŐ NEVŰT sem töröl — a Systec „(31410201)" utótagos párja MARAD', () => {
+    const a = {
+      partNumber: '6.50.00.00.04-2-a1',
+      name: 'Smartstop-2 Kamm-125-2 (31410201)',
+      weightG: 35,
+      basePricePer100Eur: 16.3,
+    }
+    const b = { ...a, name: 'Smartstop-2 Kamm-125-2' }
+    expect(dedupePriceListItems([a, b, b]).items).toEqual([a, b])
+  })
+  it('a mezők SORRENDJE nem számít (JSON-kulcssorrend-független)', () => {
+    expect(dedupePriceListItems([{ a: 1, b: 2 }, { b: 2, a: 1 }]).removed).toBe(1)
+  })
+})

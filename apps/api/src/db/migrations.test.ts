@@ -3,6 +3,8 @@
  * az adatbázist kell hogy leírja. A v3-ban ez a két forrás szabadon elcsúszhatott,
  * mert semmi nem vetette össze őket.
  */
+import { readFileSync } from 'node:fs'
+import { dedupePriceListItems } from '@produktivpro/contracts'
 import { getTableName, is } from 'drizzle-orm'
 import { SQLiteTable } from 'drizzle-orm/sqlite-core'
 import Database from 'better-sqlite3'
@@ -246,5 +248,159 @@ describe('production_shifts — műszak-egyediség (0009)', () => {
     expect(() => insertShift('m-2', 'rend-1', '2026-09-01', 'du')).not.toThrow()
     expect(() => insertShift('m-3', 'rend-1', '2026-09-02', 'de')).not.toThrow()
     expect(() => insertShift('m-4', 'rend-2', '2026-09-01', 'de')).not.toThrow()
+  })
+})
+
+/* ------------------------------------------------------------------ *
+ * 0010 — árlista-duplikátumok (11. terv 1. feladat, 68. döntés)
+ * ------------------------------------------------------------------ */
+
+/**
+ * A tisztítási szabály KÉT helyen fut (SQL a meglévő adatbázisokra,
+ * TS az ETL-ben, mert a migrációk a betöltés ELŐTT futnak). Ez a blokk az,
+ * ami a kettőt összeköti: ugyanaz a bemenet, ugyanaz a kimenet.
+ *
+ * A bemenet a VALÓS három árlista alakja, a scratch-másolaton mérve:
+ * Ela 44 → 44 (tiszta), Seidel 35 → 12 (11 cikkszám háromszor, egy kétszer),
+ * Systec 39 → 18 (21 bájtra azonos ismétlés, plusz 6 olyan cikkszám, ami alatt
+ * KÉT, betű szerint eltérő sor él — azokat gép nem dönti el).
+ */
+const ELA_TETELEK = Array.from({ length: 44 }, (_, i) => ({
+  partNumber: `ELA-${String(i).padStart(3, '0')}`,
+  name: `Ela tétel ${i}`,
+  lotSize: '',
+  weightG: 10 + i,
+  basePricePer100Eur: 20 + i,
+}))
+
+/** 11 cikkszám HÁROMSZOR, egy (`MB44`) kétszer — bájtra azonos másolatokkal. */
+const SEIDEL_TETELEK = (() => {
+  const egyedi = Array.from({ length: 12 }, (_, i) => ({
+    partNumber: i === 11 ? 'MB44' : `SEI-${i}`,
+    name: `Seidel tétel ${i}`,
+    lotSize: '',
+    weightG: 30 + i,
+    basePricePer100Eur: 15 + i,
+  }))
+  const ki: Array<Record<string, unknown>> = []
+  for (const t of egyedi) {
+    const db = t.partNumber === 'MB44' ? 2 : 3
+    for (let n = 0; n < db; n += 1) ki.push({ ...t })
+  }
+  return ki
+})()
+
+/**
+ * 18 egyedi sor: 6 magányos + 6 olyan cikkszám, ami alatt KÉT eltérő nevű sor
+ * él (négy „(kód)"-utótagos pár, a `W1L+R` alatti két valódi termék, és a két
+ * üres cikkszámú sor). A 39-hez 21 bájtra azonos másolat jön.
+ */
+const SYSTEC_TETELEK = (() => {
+  const parok = [
+    ['1.902.01.05-ZN-S', 'Euroloc 2 sperrhacken Zn S (37409027)', 'Euroloc 2 sperrhacken Zn S'],
+    ['6.50.00.00.04-2-a1', 'Smartstop-2 Kamm-125-2 (31410201)', 'Smartstop-2 Kamm-125-2'],
+    ['6.50.10.00.18-W4L', 'Verdrehsicherung W4L-S6 (31102055)', 'Verdrehsicherung W4L-S6'],
+    ['6.50.10.00.30-C3R', 'Verdrehsicherung C3R Flanch (31102014)', 'Verdrehsicherung C3R Flanch'],
+    ['6.50.10.00.20-W1L+R', 'Verdrehsicherung W1L-S6 (31102015)', 'Verdrehsicherung W1R-S6 (31102006)'],
+    ['', 'Euroloc 3 sperrhacken Zn M(E208)', 'VARIL/3DURAL2'],
+  ]
+  const egyedi: Array<Record<string, unknown>> = []
+  for (const [pn, a, b] of parok) {
+    egyedi.push({ partNumber: pn, name: a, lotSize: '10000', weightG: 18.5, basePricePer100Eur: 12 })
+    egyedi.push({ partNumber: pn, name: b, lotSize: '10000', weightG: 18.5, basePricePer100Eur: 12 })
+  }
+  for (let i = 0; i < 6; i += 1) {
+    egyedi.push({
+      partNumber: `SYS-${i}`, name: `Systec tétel ${i}`, lotSize: '10000',
+      weightG: 20 + i, basePricePer100Eur: 25 + i,
+    })
+  }
+  // 18 egyedi + 21 bájtra azonos másolat = 39.
+  const ki = [...egyedi]
+  for (let i = 0; i < 21; i += 1) ki.push({ ...egyedi[i % egyedi.length] })
+  return ki
+})()
+
+const EREDETI: Record<string, Array<Record<string, unknown>>> = {
+  'pl-ela': ELA_TETELEK,
+  'pl-seidel': SEIDEL_TETELEK,
+  'pl-systec': SYSTEC_TETELEK,
+}
+
+/** A 0010 SQL kézzel futtatva — a `freshDatabase` üres táblán már lefuttatta. */
+function futtasdA0010Migraciot(conn: Database.Database): void {
+  const sql = readFileSync(path.join(MIGRATIONS_DIR, '0010_arlista_duplikatumok.sql'), 'utf8')
+  for (const darab of sql.split('--> statement-breakpoint')) {
+    if (darab.trim() !== '') conn.exec(darab)
+  }
+}
+
+function tetelek(id: string): Array<Record<string, unknown>> {
+  const row = sqlite.prepare(`SELECT items FROM price_lists WHERE id = ?`).get(id) as { items: string }
+  return JSON.parse(row.items) as Array<Record<string, unknown>>
+}
+
+function auditSorok(): Array<{ entityName: string; userName: string; changes: string }> {
+  return sqlite
+    .prepare(
+      `SELECT entity_name AS entityName, user_name AS userName, changes
+         FROM audit_log WHERE entity_type = 'priceList' ORDER BY entity_name`,
+    )
+    .all() as Array<{ entityName: string; userName: string; changes: string }>
+}
+
+describe('0010 — árlista-duplikátumok (68. döntés)', () => {
+  beforeEach(() => {
+    const beszur = sqlite.prepare(
+      `INSERT INTO price_lists (id, customer_name, burn_rate, mpb_eur_per_kg, current_mp_eur_per_kg, items)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    beszur.run('pl-ela', 'Ela', 0.06, 2.33, 3.35, JSON.stringify(ELA_TETELEK))
+    beszur.run('pl-seidel', 'Seidel', 0.06, 3.0, 3.57, JSON.stringify(SEIDEL_TETELEK))
+    beszur.run('pl-systec', 'Systec', 0.05, 1.53, 3.35, JSON.stringify(SYSTEC_TETELEK))
+  })
+
+  it('a migráció ÉS a dedupePriceListItems ugyanazt adja a három árlistára', () => {
+    futtasdA0010Migraciot(sqlite)
+    for (const id of Object.keys(EREDETI)) {
+      expect(tetelek(id), id).toEqual(dedupePriceListItems(EREDETI[id]).items)
+    }
+    expect(tetelek('pl-seidel')).toHaveLength(12)
+    expect(tetelek('pl-systec')).toHaveLength(18)
+    // A TISZTA lista nem változik.
+    expect(tetelek('pl-ela')).toHaveLength(44)
+  })
+
+  it('minden ÉRINTETT árlistára pontosan egy audit-sor, a régi és az új darabszámmal', () => {
+    futtasdA0010Migraciot(sqlite)
+    const sorok = auditSorok()
+    expect(sorok.map((r) => r.entityName)).toEqual(['Seidel', 'Systec'])
+    expect(sorok[0].userName).toBe('migráció (0010)')
+    expect(JSON.parse(sorok[0].changes)).toEqual([
+      { field: 'items', before: 35, after: 12 },
+    ])
+    expect(JSON.parse(sorok[1].changes)).toEqual([
+      { field: 'items', before: 39, after: 18 },
+    ])
+  })
+
+  it('ELTÉRŐ nevű, azonos cikkszámú sor MARAD (a Systec 5 jelöltje + 2 üres)', () => {
+    futtasdA0010Migraciot(sqlite)
+    const systec = tetelek('pl-systec')
+    expect(systec.filter((t) => t.partNumber === '6.50.10.00.20-W1L+R')).toHaveLength(2)
+    expect(systec.filter((t) => t.partNumber === '')).toHaveLength(2)
+    // ELTÉRŐ ÁRÚT sem törölhet — a képlet-invariáns mellett ez a másik
+    // pénzügyi biztonsági állítás.
+    expect(new Set(systec.map((t) => JSON.stringify(t))).size).toBe(18)
+  })
+
+  it('idempotens — másodszor futtatva semmi nem változik és nincs új audit-sor', () => {
+    futtasdA0010Migraciot(sqlite)
+    const elso = Object.fromEntries(Object.keys(EREDETI).map((id) => [id, tetelek(id)]))
+    const auditElso = auditSorok().length
+
+    futtasdA0010Migraciot(sqlite)
+    for (const id of Object.keys(EREDETI)) expect(tetelek(id)).toEqual(elso[id])
+    expect(auditSorok()).toHaveLength(auditElso)
   })
 })

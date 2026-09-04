@@ -163,6 +163,90 @@ describe('szállítás-erőforrás (10. terv 3. feladat)', () => {
   })
 })
 
+describe('árazás-erőforrás (68. döntés — pénzügyi adat, zárva indul)', () => {
+  /** Megtekintő szintje egy erőforrásra; a többi marad az alapértelmezés. */
+  async function megtekintoSzint(resource: string, level: string): Promise<void> {
+    const res = await mentesMatrix({
+      operator: DEFAULT_ROLE_PERMISSIONS.operator,
+      viewer: { ...DEFAULT_ROLE_PERMISSIONS.viewer, [resource]: level },
+    })
+    expect(res.statusCode).toBe(200)
+  }
+
+  it('operátor ÉS megtekintő alapból none', () => {
+    expect(DEFAULT_ROLE_PERMISSIONS.operator['price-lists']).toBe('none')
+    expect(DEFAULT_ROLE_PERMISSIONS.viewer['price-lists']).toBe('none')
+  })
+
+  it('operátor alapból: árlista-lista 403, számított ár-végpontok 403', async () => {
+    for (const url of [
+      '/api/v1/price-lists',
+      '/api/v1/price-lists/rows',
+      '/api/v1/price-lists/order-prices',
+    ]) {
+      const res = await app.inject({ method: 'GET', url, cookies: operator })
+      expect(res.statusCode, url).toBe(403)
+    }
+  })
+
+  it('megtekintő alapból: árlista-lista 403', async () => {
+    const viewer = sessionCookies(app, 'viewer')
+    const res = await app.inject({ method: 'GET', url: '/api/v1/price-lists', cookies: viewer })
+    expect(res.statusCode).toBe(403)
+  })
+
+  it('megtekintő `price-lists: read`-en: GET 200, de a PATCH 403 (read szint)', async () => {
+    const viewer = sessionCookies(app, 'viewer')
+    const arlista = await ujArlista()
+    await megtekintoSzint('price-lists', 'read')
+
+    const lista = await app.inject({ method: 'GET', url: '/api/v1/price-lists', cookies: viewer })
+    expect(lista.statusCode).toBe(200)
+
+    const patch = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/price-lists/${arlista.id}`,
+      cookies: viewer,
+      headers: { 'x-if-unmodified-since': arlista.updatedAt },
+      payload: { currentMpEurPerKg: 4 },
+    })
+    expect(patch.statusCode).toBe(403)
+  })
+
+  it('megtekintő `price-lists: write`-on: a PATCH 200', async () => {
+    const viewer = sessionCookies(app, 'viewer')
+    const arlista = await ujArlista()
+    await megtekintoSzint('price-lists', 'write')
+
+    const patch = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/price-lists/${arlista.id}`,
+      cookies: viewer,
+      headers: { 'x-if-unmodified-since': arlista.updatedAt },
+      payload: { currentMpEurPerKg: 4 },
+    })
+    expect(patch.statusCode).toBe(200)
+  })
+
+  it('SSE: az operátor nem kapja a price-lists típust, az admin igen', () => {
+    expect(canSeeSseType('operator', 'price-lists')).toBe(false)
+    expect(canSeeSseType('viewer', 'price-lists')).toBe(false)
+    expect(canSeeSseType('admin', 'price-lists')).toBe(true)
+  })
+
+  /** Egy árlista adminként — a szint-váltó tesztek célpontja. */
+  async function ujArlista(): Promise<{ id: string; updatedAt: string }> {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/price-lists',
+      cookies: admin,
+      payload: { customerName: 'Teszt', burnRate: 0.06, mpbEurPerKg: 2.33, currentMpEurPerKg: 3.35 },
+    })
+    expect(res.statusCode).toBe(201)
+    return res.json() as { id: string; updatedAt: string }
+  }
+})
+
 describe('a szerver kikényszeríti a mátrixot — vevők (nincs kódolt szerep-korlát)', () => {
   it("'none': már az OLVASÁS is 403 — a lista és az egy rekord is", async () => {
     const { id } = await seedCustomer(app, {}, admin)

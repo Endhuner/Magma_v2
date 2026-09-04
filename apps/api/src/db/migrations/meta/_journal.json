@@ -71,6 +71,13 @@
       "when": 1756425609000,
       "tag": "0009_muszak_egyediseg",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1756425610000,
+      "tag": "0010_arlista_duplikatumok",
+      "breakpoints": true
     }
   ]
 }
