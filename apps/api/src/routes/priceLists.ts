@@ -50,9 +50,22 @@ const jsonMezok = {
   mpHistory: z.array(mpHistorySchema).optional(),
 }
 
+/**
+ * A három ÁRKÉPZŐ szám nem lehet negatív. A generált kontraktus csak `REAL`-t
+ * lát, a kliens `mpErvenyes` őre pedig a felületen zár — de a bizalmi határ a
+ * SZERVER: egy negatív anyagár negatív korrekciót, azon át negatív darabárat
+ * és munkadíjat szülne a `/rows` és az `/order-prices` válaszában.
+ */
 const alapSchema = priceListInsertSchema
   .omit({ id: true, createdAt: true, updatedAt: true })
-  .extend(jsonMezok)
+  .extend({
+    ...jsonMezok,
+    // `.optional()`: mindhárom oszlopnak van DB-alapértéke, tehát a generált
+    // insert-séma is opcionálisnak látja — a POST-ot nem szűkíthetjük.
+    burnRate: z.number().nonnegative().optional(),
+    mpbEurPerKg: z.number().nonnegative().optional(),
+    currentMpEurPerKg: z.number().nonnegative().optional(),
+  })
 
 /** Egy árlista sora úgy, ahogy a DB adja (a JSON-mezők még stringek). */
 interface ArlistaSor {

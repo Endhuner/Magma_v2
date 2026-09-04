@@ -116,6 +116,42 @@ describe('/api/v1/price-lists (crudFactory)', () => {
     expect(audit.n).toBe(1)
   })
 
+  /**
+   * A bizalmi határ a SZERVER: a kliens `mpErvenyes` őre a felületen zár, de a
+   * negatív anyagár PÉNZÜGYI adatot rontana — negatív korrekció, negatív
+   * darabár. A route-nak magának kell visszautasítania.
+   */
+  it('PATCH currentMpEurPerKg: NEGATÍV érték → 400, és a DB értéke nem változik', async () => {
+    const mostani = (
+      getSqlite().prepare(`select updated_at as u from price_lists where id = 'pl-ela'`).get() as { u: string }
+    ).u
+    const res = await app.inject({
+      method: 'PATCH', url: '/api/v1/price-lists/pl-ela',
+      headers: { 'x-if-unmodified-since': mostani },
+      payload: { currentMpEurPerKg: -5 },
+    })
+    expect(res.statusCode).toBe(400)
+
+    const utana = getSqlite()
+      .prepare(`select current_mp_eur_per_kg as mp from price_lists where id = 'pl-ela'`)
+      .get() as { mp: number }
+    expect(utana.mp).toBe(3.35)
+  })
+
+  it('PATCH mpbEurPerKg / burnRate: negatív → 400 (ugyanaz a pénzügyi határ)', async () => {
+    const mostani = (
+      getSqlite().prepare(`select updated_at as u from price_lists where id = 'pl-ela'`).get() as { u: string }
+    ).u
+    for (const rossz of [{ mpbEurPerKg: -1 }, { burnRate: -0.5 }]) {
+      const res = await app.inject({
+        method: 'PATCH', url: '/api/v1/price-lists/pl-ela',
+        headers: { 'x-if-unmodified-since': mostani },
+        payload: rossz,
+      })
+      expect(res.statusCode).toBe(400)
+    }
+  })
+
   it('PATCH items: érvénytelen tétel (basePricePer100Eur szöveg) → 400', async () => {
     const mostani = (
       getSqlite().prepare(`select updated_at as u from price_lists where id = 'pl-ela'`).get() as { u: string }

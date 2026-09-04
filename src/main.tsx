@@ -101,6 +101,9 @@ const UrlapokPage = lazy(() =>
   import('./pages/dokumentumok/UrlapokPage').then((m) => ({ default: m.UrlapokPage })),
 )
 const ArakPage = lazy(() => import('./pages/arak/ArakPage').then((m) => ({ default: m.ArakPage })))
+const KalkulatorPage = lazy(() =>
+  import('./pages/arajanlat/KalkulatorPage').then((m) => ({ default: m.KalkulatorPage })),
+)
 
 /**
  * Ideiglenes üres oldal — a valódi tartalmat egy későbbi feladat adja
@@ -143,6 +146,7 @@ const OLDAL_PATH: Partial<Record<string, ComponentType>> = {
   // Az /arajanlat és az /arajanlat/anyagarak SZÁNDÉKOSAN nincs itt — UresOldal
   // marad (66. és 67. döntés): ajánlat-készítés és zamak-jegyzés-nyilvántartó
   // nem épül, az anyagár az Árak képernyőn, árlistánként EGY mezőben él.
+  '/arajanlat/kalkulator': KalkulatorPage,
   '/aktualis-arak': ArakPage,
   '/jelenlet': KioszkPage,
   '/jelenlet/napi': NapiListaPage,
