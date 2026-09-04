@@ -24,6 +24,37 @@ export interface TrashableSpec {
   table: string
   /** Az olvasható nevet adó oszlop — ez kerül a `trash.entity_name`-be. */
   nameColumn: string
+  /**
+   * A visszaállítás UTÁN, UGYANABBAN a tranzakcióban fut, a visszaírt sorral.
+   * Dobása mindent visszagörget (a sor a lomtárban marad).
+   *
+   * MIÉRT KELL (biztonsági felmérés, keszlet-pénz F2): a `restoreFromTrash`
+   * oszlopról oszlopra ír vissza, mellékhatás nélkül — a TÖRLÉS viszont
+   * mellékhatásos volt (a `deleteShift`/`deleteDefect` fordított készlet-
+   * mozgást könyvelt). Az aszimmetria miatt a törlés/visszaállítás kör
+   * korlátlanul tüntetett el (műszak) és teremtett (selejt) készletet. Az
+   * entitás itt adhatja vissza a saját mellékhatását.
+   */
+  afterRestore?: (row: Record<string, unknown>, actor: AuditActor) => void
+  /**
+   * A lomtárba tétel UTÁN, UGYANABBAN a tranzakcióban fut, a törölt sorral.
+   * A `deliveryNote` ezzel tartja a CMR–SZL pár „vagy mindkettő, vagy egyik
+   * sem" szabályát (bizonylat F3): a törlés eddig lógó hivatkozású félpárt
+   * hagyott, mert az invariánst csak a kiállítás-service tartotta.
+   */
+  afterTrash?: (row: Record<string, unknown>, actor: AuditActor) => void
+}
+
+/**
+ * Horgok utólagos hozzáadása egy MÁR regisztrált entitáshoz. A CRUD-gyár
+ * regisztrálja a tábla- és oszlopnevet (egy hely, elgépelhetetlenül); az
+ * entitás-specifikus mellékhatást a saját route-modulja teszi hozzá.
+ */
+export function registerTrashHooks(
+  entityType: AuditEntityType,
+  hooks: Pick<TrashableSpec, 'afterRestore' | 'afterTrash'>,
+): void {
+  REGISTRY.set(entityType, { ...requireSpec(entityType), ...hooks })
 }
 
 const SAFE_IDENTIFIER = /^[a-z_][a-z0-9_]*$/
@@ -156,6 +187,9 @@ export function moveToTrash(
 
     sqlite.prepare(`DELETE FROM ${spec.table} WHERE id = ?`).run(input.entityId)
 
+    // Entitás-horog a tranzakción BELÜL (ld. a TrashableSpec.afterTrash-t).
+    if (spec.afterTrash) spec.afterTrash(row, input.actor)
+
     recordAudit(
       {
         entityType: input.entityType,
@@ -269,6 +303,10 @@ export function restoreFromTrash(
       .run(...columns.map((c) => payload[c] as SqlParam))
 
     sqlite.prepare(`DELETE FROM trash WHERE id = ?`).run(trashId)
+
+    // Entitás-horog a tranzakción BELÜL: a visszaállítás a törlés MELLÉKHATÁSÁT
+    // is visszafordítja (ld. a TrashableSpec.afterRestore indoklását).
+    if (spec.afterRestore) spec.afterRestore(payload, actor)
 
     recordAudit(
       {

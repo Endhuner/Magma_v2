@@ -25,6 +25,8 @@ import { z } from 'zod'
 import {
   buildProductIndex,
   mpHistorySchema,
+  PRICE_LIST_MAX_ITEMS,
+  PRICE_LIST_MAX_MP_HISTORY,
   normKey,
   priceListInsertSchema,
   priceListItemSchema,
@@ -46,8 +48,8 @@ import { requirePermission } from '../lib/permissions.js'
  * validálás nélkül bármilyen szemét beírható lenne egy PÉNZÜGYI mezőbe.
  */
 const jsonMezok = {
-  items: z.array(priceListItemSchema).optional(),
-  mpHistory: z.array(mpHistorySchema).optional(),
+  items: z.array(priceListItemSchema).max(PRICE_LIST_MAX_ITEMS).optional(),
+  mpHistory: z.array(mpHistorySchema).max(PRICE_LIST_MAX_MP_HISTORY).optional(),
 }
 
 /**

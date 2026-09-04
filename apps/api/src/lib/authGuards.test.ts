@@ -31,6 +31,7 @@ import { closeDatabase, getSqlite, openDatabase } from '../db/connection.js'
 import { runMigrations } from '../db/migrate.js'
 import { registerAuthPlugins, COOKIE_NAME, type CurrentUser } from './authPlugin.js'
 import { requireAuth, requireRole, tryAuth } from './authGuards.js'
+import { authRoutes } from '../routes/auth.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const migrationsDir = path.resolve(here, '../db/migrations')
@@ -76,6 +77,8 @@ beforeEach(async () => {
     handlerFutott = true
     return { id: req.user.id, name: req.user.name, role: req.user.role }
   })
+  // A kilépés visszavonó hatásához (munkamenet F1) a valódi auth-route kell.
+  await app.register(authRoutes, { prefix: '/api/v1' })
   app.get('/puha', { preHandler: tryAuth }, async (req) => {
     const user = (req as unknown as { user?: CurrentUser }).user
     return { userId: user?.id ?? null }
@@ -280,5 +283,71 @@ describe('tryAuth', () => {
 
     expect(res.statusCode).toBe(200)
     expect(lines.join('')).toContain('tryAuth')
+  })
+})
+
+/**
+ * BIZTONSÁGI FELMÉRÉS — munkamenet F1: a kiléptetés eddig CSAK a kliens
+ * sütijét törölte. Egy kimásolt token a lejáratáig (alapból 8 óra) élt tovább,
+ * tehát a „kilépek ezen a gépen" nem vont vissza semmit. A `refreshSessionUser`
+ * kérésenként úgyis olvassa a felhasználó sorát — a munkamenet-korszak
+ * (`users.session_epoch`) ott egyetlen összehasonlítás.
+ */
+describe('kilépés = szerver-oldali visszavonás (munkamenet F1)', () => {
+  it('a KIMÁSOLT token a kilépés után 401 — a régebbi kiadású token elévül', async () => {
+    const sutik = sutivel('operator')
+
+    expect((await app.inject({ method: 'GET', url: '/vedett', cookies: sutik })).statusCode).toBe(200)
+
+    const kilepes = await app.inject({ method: 'POST', url: '/api/v1/auth/logout', cookies: sutik })
+    expect(kilepes.statusCode).toBe(200)
+
+    // UGYANAZZAL a kimásolt tokennel — a süti törlése a támadót nem érinti.
+    const utana = await app.inject({ method: 'GET', url: '/vedett', cookies: sutik })
+    expect(utana.statusCode).toBe(401)
+  })
+
+  it('a kilépés UTÁN kiadott token viszont érvényes (az új belépés nem sérül)', async () => {
+    const sutik = sutivel('operator')
+    await app.inject({ method: 'POST', url: '/api/v1/auth/logout', cookies: sutik })
+
+    // Egy MÁSODPERCCEL későbbi kiadás (a `iat` másodperc-felbontású).
+    const ujToken = app.jwt.sign(
+      { sub: 'u-1', name: 'Teszt Elek', role: 'operator', iat: Math.floor(Date.now() / 1000) + 1 },
+    )
+    const res = await app.inject({ method: 'GET', url: '/vedett', cookies: { [COOKIE_NAME]: ujToken } })
+    expect(res.statusCode).toBe(200)
+  })
+
+  it('a munkamenet-korszak a felhasználó-CRUD-on át NEM írható', async () => {
+    // A `users` gyár a generált insert-sémán megy: az új oszlop enélkül némán
+    // írhatóvá vált volna (kizárás vagy visszavont token újraélesztése).
+    const { usersRoutes } = await import('../routes/users.js')
+    felvesz('u-9', 'admin')
+    const crudApp = Fastify({ logger: false })
+    await registerAuthPlugins(crudApp)
+    await crudApp.register(usersRoutes, { prefix: '/api/v1' })
+    await crudApp.ready()
+    const res = await crudApp.inject({
+      method: 'POST',
+      url: '/api/v1/users',
+      payload: { name: 'Próba', role: 'operator', sessionEpoch: '2099-01-01T00:00:00.000Z' },
+      cookies: { [COOKIE_NAME]: crudApp.jwt.sign({ sub: 'u-9', name: 'x', role: 'admin' }) },
+    })
+    await crudApp.close()
+    expect(res.statusCode).toBe(201)
+    // A mező LEVÁLASZTVA: a sor korszaka üres marad, nem 2099.
+    const ujId = (res.json() as { id: string }).id
+    const sor = getSqlite()
+      .prepare('SELECT session_epoch FROM users WHERE id = ?')
+      .get(ujId) as { session_epoch: string | null }
+    expect(sor.session_epoch).toBeNull()
+  })
+
+  it('a kilépés más felhasználó munkamenetét nem érinti', async () => {
+    const enyem = sutivel('operator', { id: 'u-1' })
+    const masike = sutivel('admin', { id: 'u-2' })
+    await app.inject({ method: 'POST', url: '/api/v1/auth/logout', cookies: enyem })
+    expect((await app.inject({ method: 'GET', url: '/vedett', cookies: masike })).statusCode).toBe(200)
   })
 })

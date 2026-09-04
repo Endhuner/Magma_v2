@@ -16,7 +16,7 @@ import { getDb } from '../db/connection.js'
 import { users } from '../db/schema.js'
 import { verifyPin } from '../lib/passwords.js'
 import { COOKIE_NAME, sessionCookieOptions } from '../lib/authPlugin.js'
-import { requireAuth } from '../lib/authGuards.js'
+import { requireAuth, tryAuth } from '../lib/authGuards.js'
 import { checkLockout, clearFailures, recordFailure } from '../lib/lockout.js'
 import { sendError, withBusyRetry, zodIssuesToFields } from '../lib/errors.js'
 
@@ -76,7 +76,12 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     clearFailures(userId, ip)
 
     const now = new Date().toISOString()
-    withBusyRetry(() => db.update(users).set({ lastLoginAt: now }).where(eq(users.id, user.id)).run())
+    // A `sessionEpoch` nullázása: a belépés ÚJRANYITJA a munkamenetet, tehát a
+    // korábbi kilépés korszaka nem évelteti el a most kiadott tokent (akkor sem,
+    // ha a kettő ugyanabba a másodpercbe esik — a JWT `iat` másodperc-felbontású).
+    withBusyRetry(() =>
+      db.update(users).set({ lastLoginAt: now, sessionEpoch: null }).where(eq(users.id, user.id)).run(),
+    )
 
     // Az `expiresIn` a `registerAuthPlugins` regisztrációjából jön
     // (`sign: { expiresIn: config.sessionTtlSeconds }`) — itt nem írjuk felül,
@@ -89,12 +94,29 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   })
 
   // ---------------------------------------------------------------- KILÉPÉS
-  app.post('/auth/logout', async (req, reply) => {
+  // A `tryAuth` SZÁNDÉKOS (nem `requireAuth`): a kilépés süti nélkül is
+  // sikeresen zár, csak nincs kit visszavonni.
+  app.post('/auth/logout', { preHandler: tryAuth }, async (req, reply) => {
+    // SZERVER-OLDALI VISSZAVONÁS (munkamenet F1): a süti törlése csak a
+    // böngészőt érinti — egy kimásolt token a lejáratáig élt tovább. A
+    // munkamenet-korszak felírásával MINDEN korábban kiadott token elévül
+    // (a `refreshSessionUser` kérésenként ellenőrzi).
+    const userId = (req as { user?: { id: string } }).user?.id
+    if (userId !== undefined) {
+      const db = getDb()
+      withBusyRetry(() =>
+        db
+          .update(users)
+          .set({ sessionEpoch: new Date().toISOString() })
+          .where(eq(users.id, userId))
+          .run(),
+      )
+    }
     // Ugyanazokkal a jellemzőkkel törlünk, amikkel beállítottuk — eltérő `path`
     // vagy `sameSite` esetén a böngésző nem dobná el a sütit.
     const { httpOnly, secure, sameSite, path } = sessionCookieOptions()
     reply.clearCookie(COOKIE_NAME, { httpOnly, secure, sameSite, path })
-    req.log.info('auth: kilépés')
+    req.log.info({ userId }, 'auth: kilépés')
     return { ok: true }
   })
 

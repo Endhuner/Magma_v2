@@ -91,6 +91,7 @@ const fakeTrashTimers: NodeJS.Timeout[] = []
 // kell a route-regisztráció közben, azoknak elég egy no-op.
 vi.mock('./lib/trashService.js', () => ({
   registerTrashable: vi.fn(),
+  registerTrashHooks: vi.fn(),
   moveToTrash: vi.fn(),
   listTrash: vi.fn(),
   restoreFromTrash: vi.fn(),

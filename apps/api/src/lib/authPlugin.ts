@@ -38,6 +38,12 @@ export interface CurrentUser {
   id: string
   name: string
   role: UserRole
+  /**
+   * A token KIADÁSA (JWT `iat`, másodperc). A `refreshSessionUser` ezt veti
+   * össze a felhasználó munkamenet-korszakával (`users.session_epoch`), hogy a
+   * kilépés a már kiadott tokent is visszavonja (munkamenet F1).
+   */
+  issuedAt?: number
 }
 
 /** A JWT payload alakja. */
@@ -45,6 +51,8 @@ export interface SessionPayload {
   sub: string
   name: string
   role: UserRole
+  /** A `@fastify/jwt` írja alá kiadáskor (másodperc). */
+  iat?: number
 }
 
 declare module '@fastify/jwt' {
@@ -93,6 +101,7 @@ export async function registerAuthPlugins(app: FastifyInstance): Promise<void> {
       id: payload.sub,
       name: payload.name,
       role: payload.role,
+      issuedAt: payload.iat,
     }),
   })
 }

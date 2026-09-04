@@ -63,10 +63,17 @@ export function refreshSessionUser(req: FastifyRequest): boolean {
   const user = (req as unknown as { user?: CurrentUser }).user
   if (!user) return false
 
-  let row: { name: string; role: UserRole; active: boolean } | undefined
+  let row:
+    | { name: string; role: UserRole; active: boolean; sessionEpoch: string | null }
+    | undefined
   try {
     row = getDb()
-      .select({ name: users.name, role: users.role, active: users.active })
+      .select({
+        name: users.name,
+        role: users.role,
+        active: users.active,
+        sessionEpoch: users.sessionEpoch,
+      })
       .from(users)
       .where(eq(users.id, user.id))
       .get()
@@ -76,6 +83,23 @@ export function refreshSessionUser(req: FastifyRequest): boolean {
     return false
   }
   if (!row || !row.active) return false
+
+  // MUNKAMENET-KORSZAK (munkamenet F1): a kilépés a felhasználó sorába írja a
+  // mostot, és az ANNÁL régebbi kiadású token elévül. Enélkül a kilépés csak a
+  // kliens sütijét törölte — egy kimásolt token a lejáratáig (alapból 8 óra)
+  // tovább dolgozott a kilépett dolgozó szerepével. A belépés null-ra állítja
+  // vissza a korszakot, tehát a friss token akkor is él, ha a kilépés és az új
+  // belépés ugyanabba a másodpercbe esik.
+  // ponytail: nincs token-tiltólista (jti + tábla + takarítás). A korszak
+  // ugyanezt adja a MÁR meglévő, kérésenkénti sor-olvasásból, egyetlen
+  // oszloppal; ha valaha eszközönkénti kiléptetés kell, ott jön a jti-lista.
+  if (row.sessionEpoch !== null) {
+    const kiadva = (user.issuedAt ?? 0) * 1000
+    if (kiadva < Date.parse(row.sessionEpoch)) {
+      req.log.warn({ url: req.url, userId: user.id }, 'auth: a token a kilépéssel visszavonva')
+      return false
+    }
+  }
 
   // A DB az erősebb: a token szerepe és neve felülíródik, MIELŐTT bármelyik őr
   // (`requireRole`, `requirePermission`) olvasná.

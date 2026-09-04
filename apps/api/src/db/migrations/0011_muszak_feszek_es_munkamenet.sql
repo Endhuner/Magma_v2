@@ -1,0 +1,22 @@
+-- 0011 — két biztonsági oszlop (2. biztonsági felmérés: keszlet-pénz F6 és
+-- munkamenet F1). Mindkettő NULL-alapértékű bővítés: a meglévő sorok
+-- viselkedése változatlan, a kód mindkét helyen visszaesik a régi ágra.
+--
+-- 1) production_shifts.nest_count — a MENTÉSKORI fészekszám, befagyasztva.
+--    A `updateShift` eddig a darab/lövés hányadosból számolta vissza a fagyott
+--    arányt, és 0 lövéses sornál a termék MAI fészkére esett vissza. Mérve: egy
+--    100 lövéses (fészek 4 → 400 db) műszakot 0-ra javítva, a termék fészkét
+--    közben 40-re írva, majd 100 lövésre visszajavítva a sor 4000 darabot adott
+--    — a kör nettó +3600 db-ot teremtett. Az arányt így nem kell visszafejteni:
+--    a sor magával hozza. REAL, mert a régi (oszlop nélküli) sorok visszafejtett
+--    aránya is tört lehet.
+--
+-- 2) users.session_epoch — a munkamenet-érvényesség alsó határa (ISO-időbélyeg).
+--    A kilépés eddig CSAK a kliens sütijét törölte: egy kimásolt token a
+--    lejáratáig (8 óra) élt tovább. A `refreshSessionUser` kérésenként úgyis
+--    olvassa a felhasználó sorát — ez az oszlop ott egy összehasonlítás. A
+--    kilépés ide írja a mostot, és az ANNÁL régebbi kiadású token elévül.
+--    NULL = soha nem lépett ki: minden tokenje érvényes (mai viselkedés).
+ALTER TABLE production_shifts ADD COLUMN nest_count REAL;
+--> statement-breakpoint
+ALTER TABLE users ADD COLUMN session_epoch TEXT;

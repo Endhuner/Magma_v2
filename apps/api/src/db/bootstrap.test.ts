@@ -52,6 +52,7 @@ async function openTestDb(): Promise<void> {
       'pin_hash TEXT, ' +
       'active INTEGER NOT NULL DEFAULT 1, ' +
       'last_login_at TEXT, ' +
+      'session_epoch TEXT, ' +
       "created_at TEXT NOT NULL DEFAULT '', " +
       "updated_at TEXT NOT NULL DEFAULT '')"
   )
@@ -198,6 +199,7 @@ describe('bootstrap() — integráció (valódi mappa, valódi SQLite)', () => {
       '0008_bizonylat_felado',
       '0009_muszak_egyediseg',
       '0010_arlista_duplikatumok',
+      '0011_muszak_feszek_es_munkamenet',
     ])
     expect(result.degraded).toEqual([])
 
@@ -363,6 +365,7 @@ describe('bootstrap() — integráció (valódi mappa, valódi SQLite)', () => {
       '0008_bizonylat_felado',
       '0009_muszak_egyediseg',
       '0010_arlista_duplikatumok',
+      '0011_muszak_feszek_es_munkamenet',
       '0001_teszt_oszlop',
     ])
 

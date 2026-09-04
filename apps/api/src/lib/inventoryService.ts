@@ -138,11 +138,27 @@ export function bookInventory(
   actor: AuditActor,
   /**
    * A tranzakció-sor FORRÁS-jelölője (v3-formátum: 'Selejt (…)', 'Szállító …').
-   * A `netDeductedForOrder` ebből tudja, hogy a sor NEM szállítás — üresen
-   * hagyva a sor a régi, jelöletlen alakot kapja (műszak-könyvelés).
+   * A `netDeductedForOrder` ebből tudja, hogy a sor NEM szállítás. MŰSZAK
+   * NÉLKÜLI (`shiftId === null`) könyvelésnél KÖTELEZŐ — ld. lent.
    */
   notes = '',
 ): string | undefined {
+  // FORRÁS-JELÖLŐ KIKÉNYSZERÍTVE (biztonsági felmérés, az F3 osztálya). A
+  // `netDeductedForOrder` a szállítás-forrást a `shift_id IS NULL` + a
+  // 'Selejt%' szöveges jelölő párosán ismeri fel. Ez eddig SZOKÁS volt, nem
+  // szabály: egy jövőbeli, `notes` nélküli, műszak nélküli hívó (az alapérték
+  // '') némán újra elfogyasztotta volna a rendelés szállítási plafonját, és a
+  // különbség fantom-készletként maradt volna a polcon. Tartós megoldás egy
+  // `source` oszlop lenne az `inventory_transactions`-ön; addig ez az őr a
+  // GYÖKÉRNÉL (egy hely, minden hívó) zárja a rést.
+  // ponytail: szöveges jelölő maradt, mert a v3-örökség sorai is ilyenek —
+  // ha valaha `source` oszlop lesz, ez az őr költözik oda.
+  if (shiftId === null && notes === '') {
+    throw new ValidationError(
+      'Műszak nélküli készlet-könyveléshez kötelező a forrás-jelölő (pl. „Selejt …", „Szállítólevél …").',
+      { fields: { notes: 'Add meg a tranzakció forrását.' } },
+    )
+  }
   if (product !== undefined && product.auto_update_inventory === 0) return undefined
   const sqlite = getSqlite()
   const now = nowIso()
@@ -171,6 +187,19 @@ export function bookInventory(
         now,
       )
     item = { id, product_name: name, quantity: 0 }
+  }
+
+  // KÉSZLET >= 0 INVARIÁNS (keszlet-pénz F1). A `bookInventory` plafon nélkül
+  // adott hozzá, míg a `deliveryService` `MAX(0, …)`-lal ír: az aszimmetriából
+  // negatív polc lett (mérve: gyártás 500 → kiszállítás 500 → selejt 500 →
+  // −500), amit a raktár-nézet kiad, a kiállítás hiány-dialógusa pedig
+  // értelmetlen sorrá fordít. A polcon nem lehet kevesebb, mint semmi: a
+  // könyvelés inkább HANGOSAN elbukik, mint hogy hamis egyenleget írjon.
+  if (item.quantity + pieceDelta < 0) {
+    throw new ValidationError(
+      `A készlet nem mehet 0 alá: „${item.product_name}" — jelenleg ${item.quantity} db, a művelet ${Math.abs(pieceDelta)} db-ot vonna le.`,
+      { fields: { quantity: `Legfeljebb ${item.quantity} db vonható le.` } },
+    )
   }
 
   sqlite

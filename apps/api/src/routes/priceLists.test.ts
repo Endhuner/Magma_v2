@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { FastifyInstance } from 'fastify'
 import { getSqlite } from '../db/connection.js'
 import { buildTestApp } from '../test/helpers.js'
+import { PRICE_LIST_MAX_ITEMS, PRICE_LIST_MAX_MP_HISTORY } from '@produktivpro/contracts'
 
 let app: FastifyInstance
 
@@ -272,5 +273,38 @@ describe('GET /api/v1/price-lists/order-prices — a rendelés-lista ár-oszlopa
     expect(res.statusCode).toBe(200)
     const sorok = await app.inject({ method: 'GET', url: '/api/v1/price-lists/rows' })
     expect(sorok.statusCode).toBe(200)
+  })
+})
+
+/**
+ * BIZTONSÁGI FELMÉRÉS — bemenet F2: a bizalmi határon nem volt ELEM-SZÁM
+ * plafon. Mérve: 90 000 tételes lista (2 MB törzs, a 5 MB limit alatt) → 201,
+ * majd `GET /price-lists/rows` 28 MB-os válasz; három ilyen listával 84 MB.
+ */
+describe('elem-szám plafon a JSON-tömbökön (bemenet F2)', () => {
+  it('a túl sok tételes árlista 400-at kap, nem 201-et', async () => {
+    const tul = Array.from({ length: PRICE_LIST_MAX_ITEMS + 1 }, (_, i) => ({ partNumber: `P${i}` }))
+    const res = await app.inject({
+      method: 'POST', url: '/api/v1/price-lists',
+      payload: { customerName: 'BIGDOS', items: tul },
+    })
+    expect(res.statusCode).toBe(400)
+
+    const eppjo = await app.inject({
+      method: 'POST', url: '/api/v1/price-lists',
+      payload: { customerName: 'BIGDOS', items: tul.slice(0, PRICE_LIST_MAX_ITEMS) },
+    })
+    expect(eppjo.statusCode).toBe(201)
+  })
+
+  it('az anyagár-napló (mpHistory) tömbje is korlátos', async () => {
+    const tul = Array.from({ length: PRICE_LIST_MAX_MP_HISTORY + 1 }, (_, i) => ({
+      label: `L${i}`, mp: 1, setAt: '2026-01-01',
+    }))
+    const res = await app.inject({
+      method: 'POST', url: '/api/v1/price-lists',
+      payload: { customerName: 'BIGDOS2', mpHistory: tul },
+    })
+    expect(res.statusCode).toBe(400)
   })
 })

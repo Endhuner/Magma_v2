@@ -23,6 +23,7 @@ import { deliveryNotes } from '../db/schema.js'
 import { auditActorFrom } from '../lib/auditService.js'
 import { requireAuth } from '../lib/authGuards.js'
 import { registerCrudRoutes } from '../lib/crudFactory.js'
+import { registerTrashHooks } from '../lib/trashService.js'
 import { ShortageNeedsConfirmation, issueDeliveryNote } from '../lib/deliveryService.js'
 import { ForbiddenError } from '../lib/errors.js'
 import { requirePermission } from '../lib/permissions.js'
@@ -54,17 +55,10 @@ export async function deliveryNotesRoutes(app: FastifyInstance): Promise<void> {
     resource: 'delivery-notes',
     table: deliveryNotes,
     insertSchema: deliveryNoteInsertSchema.omit({ id: true, createdAt: true, updatedAt: true }),
-    // PATCH SZŰKÍTVE: a pecsét-mezőkhöz (sequence_number, customer_*,
-    // sender_*, template_*) és a készlet-konzisztens mezőkhöz
-    // (shipped_quantities, order_ids) a gyáron át NEM lehet nyúlni — a
-    // fagyasztás így marad sérthetetlen.
-    updateSchema: z
-      .object({
-        issueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
-        fileName: z.string().max(200),
-      })
-      .partial()
-      .strict(),
+    // PATCH TELJESEN ZÁRVA (ld. a `beforeUpdate` indoklását). A séma
+    // SZÁNDÉKOSAN megengedő: így minden jegy-PATCH UGYANAZT a 403-at kapja,
+    // nem mezőnként más választ (400 az ismeretlen mezőre, 403 a többire).
+    updateSchema: z.object({}).passthrough(),
     // NYERS LÉTREHOZÁS ZÁRVA (biztonsági felmérés, bizonylat F1 / bemenet F1).
     // A gyár POST-ja a generált insert-sémán át MINDEN oszlopot engedett —
     // sorszámot, vevő-/feladó-pillanatképet, sablon-kötést, pillanatkép-
@@ -78,17 +72,22 @@ export async function deliveryNotesRoutes(app: FastifyInstance): Promise<void> {
         'Szállítólevél/CMR csak kiállítással jöhet létre (POST /delivery-notes/issue) — a sorszámot és a pillanatképet a kiállítás pecsételi.',
       )
     },
-    // A KIÁLLÍTOTT (pecsételt) jegy dátuma sem írható át (bizonylat F2): a
-    // sorszám-pecsét pont a visszamenőleges módosítás ellen véd, az issueDate
-    // pedig a szűkített PATCH-sémán át rés volt — adó- és vámügyileg lényeges
-    // mező, amiből a nyomtatvány kiállítási ÉS szállítási dátuma is derül.
-    beforeUpdate: (before, patch) => {
-      const stamped = String(before.sequenceNumber ?? '') !== ''
-      if (stamped && patch.issueDate !== undefined && patch.issueDate !== before.issueDate) {
-        throw new ForbiddenError(
-          'A kiállított (sorszámmal pecsételt) bizonylat dátuma nem módosítható.',
-        )
-      }
+    // A JEGY-PATCH ZÁRVA. A dátum-zár korábban a PECSÉTHEZ volt kötve
+    // (`sequenceNumber !== ''`), a pecsét viszont csak az ELSŐ NYOMTATÁSKOR
+    // születik (50. döntés) — a kiállítás és a pecsét közötti ablakban a jegy
+    // MÁR mozgatta a készletet és MÁR számít a shipped-summary-be, a dátuma
+    // viszont még szabadon átírható volt. Chromium nélküli gépen (PDF-motor
+    // 'off') ez az ablak SOSEM zárul: visszadátumozott, majd utólag lepecsételt
+    // hivatalos bizonylat készíthető (2. biztonsági felmérés, F2 maradéka).
+    // A zár ezért a PECSÉT helyett a KIÁLLÍTÁSHOZ kötött: a jegy a
+    // születésekor kész, azon nincs mit javítani. A szűkített séma egyetlen
+    // érdemi mezője az issueDate volt; a `fileName` a v3-ból örökölt, sehol nem
+    // olvasott mező — vele együtt zár. A kliens sosem PATCH-elt jegyet
+    // (SzallitasPage: lista + törlés + kiállítás), tehát felület nem sérül.
+    beforeUpdate: () => {
+      throw new ForbiddenError(
+        'A kiállított bizonylat nem módosítható — hibás jegyet törölni és újat kiállítani kell.',
+      )
     },
     auditEntity: 'deliveryNote',
     jsonFields: ['orderIds', 'exportData', 'extraItems', 'recipient', 'shippedQuantities'],
@@ -98,6 +97,34 @@ export async function deliveryNotesRoutes(app: FastifyInstance): Promise<void> {
     statusField: 'type',
     sortable: ['createdAt', 'issueDate', 'sequenceNumber'],
     defaultSort: '-createdAt',
+  })
+
+  // A CMR–SZL PÁR a törlésen át is egyben marad (bizonylat F3). A „vagy
+  // mindkettő, vagy egyik sem" szabályt eddig KIZÁRÓLAG a kiállítás-service
+  // tartotta: a gyár puha törlése lógó hivatkozású félpárt hagyott (a CMR egy
+  // már nem létező szállítólevélre mutatott). A pár másik fele NEM törlődik
+  // vele — a jegy-törlés lomtárba tesz, és a két bizonylat önállóan is
+  // értelmes —, csak a hivatkozás nyílik szét, majd a visszaállításkor
+  // ismét összeáll.
+  registerTrashHooks('deliveryNote', {
+    afterTrash: (row) => {
+      const parId = row.linked_note_id
+      if (typeof parId !== 'string' || parId === '') return
+      getSqlite()
+        .prepare(`UPDATE delivery_notes SET linked_note_id = NULL WHERE id = ?`)
+        .run(parId)
+    },
+    afterRestore: (row) => {
+      const parId = row.linked_note_id
+      if (typeof parId !== 'string' || parId === '' || parId === row.id) return
+      // Csak akkor kötjük vissza, ha a pár másik fele LÉTEZIK és szabad —
+      // különben egy időközben újrapárosított jegyet írnánk felül.
+      getSqlite()
+        .prepare(
+          `UPDATE delivery_notes SET linked_note_id = ? WHERE id = ? AND linked_note_id IS NULL`,
+        )
+        .run(row.id, parId)
+    },
   })
 
   // ---------- KIÁLLÍTÁS (60. döntés — EGY szerver-tranzakció) ----------

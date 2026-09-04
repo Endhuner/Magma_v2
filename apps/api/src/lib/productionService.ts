@@ -39,8 +39,40 @@ import { moveToTrash, registerTrashable } from './trashService.js'
 
 // A műszak és a selejt LOMTÁRAZÓDIK (a v3 trash-ben 2 törölt műszak volt) —
 // a regisztráció itt, a mutációkkal együtt (a gyáron kívül vagyunk).
-registerTrashable('shift', { table: 'production_shifts', nameColumn: 'date' })
-registerTrashable('defect', { table: 'production_defects', nameColumn: 'reason' })
+//
+// AZ `afterRestore` HORGOK (biztonsági felmérés, keszlet-pénz F2): a törlés
+// mellékhatásos (fordított készlet-mozgás), a generikus visszaállítás viszont
+// nem volt az — a kör így korlátlanul tüntetett el (műszak) és teremtett
+// (selejt) készletet, miközben a tranzakció-napló újraösszegzése SEM vette
+// észre. A horog pontosan a `deleteShift`/`deleteDefect` könyvelését fordítja
+// vissza, ugyanabban a tranzakcióban.
+registerTrashable('shift', {
+  table: 'production_shifts',
+  nameColumn: 'date',
+  afterRestore: (row, actor) => {
+    const shift = row as unknown as ShiftRow
+    const order = loadOrderOrUndefined(shift.order_id)
+    if (order === undefined) return
+    bookInventory(
+      order, loadProduct(order.product_id),
+      shift.produced_quantity, shift.shots_count, 'in', shift.id, actor,
+    )
+  },
+})
+registerTrashable('defect', {
+  table: 'production_defects',
+  nameColumn: 'reason',
+  afterRestore: (row, actor) => {
+    const defect = row as unknown as DefectRow
+    const order = loadOrderOrUndefined(defect.order_id)
+    if (order === undefined) return
+    bookInventory(
+      order, loadProduct(order.product_id),
+      -defect.quantity, 0, 'out', defect.shift_id, actor,
+      `Selejt visszaállítás (${defect.quantity} db) — ${defect.reason}`,
+    )
+  },
+})
 
 /** A gyártási automatika által SOHA nem írható (végleges) státuszok. */
 const VEGLEGES = ['Kész', 'Kiszállítva', 'Számlázva'] as const
@@ -76,6 +108,8 @@ interface ShiftRow {
   shift: string
   shots_count: number
   produced_quantity: number
+  /** A MENTÉSKORI fészekszám, befagyasztva (0011). NULL a régi sorokon. */
+  nest_count: number | null
   notes: string
   user_id: string | null
   end_shots_absolute: number | null
@@ -84,14 +118,23 @@ interface ShiftRow {
   updated_at: string
 }
 
-function loadOrder(orderId: string): OrderRow {
-  const row = getSqlite()
+/**
+ * A rendelés készlet-könyveléshez elég szelete, vagy `undefined`. Az ÁRVA sor
+ * (törölt/hiányzó rendelés) a valós adatban is előfordul — ott a hívók
+ * készletet sem könyvelnek.
+ */
+function loadOrderOrUndefined(orderId: string): OrderRow | undefined {
+  return getSqlite()
     .prepare(
       `SELECT id, product_id, order_number, own_order_number, product_name, customer_id,
               customer_name_snapshot, amount_pc, status
          FROM orders WHERE id = ?`,
     )
     .get(orderId) as OrderRow | undefined
+}
+
+function loadOrder(orderId: string): OrderRow {
+  const row = loadOrderOrUndefined(orderId)
   if (!row) throw new NotFoundError('A rendelés nem található.')
   return row
 }
@@ -239,11 +282,13 @@ export function saveShift(input: ShiftSaveInput, actor: AuditActor): ShiftSaveRe
     }
 
     const now = nowIso()
+    // A `nest_count` a MENTÉSKORI fészek (0011): a későbbi számláló-javítás
+    // ebből számol, tehát a törzsadat átírása nem írja át a régi tényt.
     const insertShift = sqlite.prepare(
       `INSERT INTO production_shifts
-         (id, order_id, date, shift, shots_count, produced_quantity, notes, user_id,
+         (id, order_id, date, shift, shots_count, produced_quantity, nest_count, notes, user_id,
           end_shots_absolute, machine_id, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
 
     const shiftId = randomUUID()
@@ -252,7 +297,7 @@ export function saveShift(input: ShiftSaveInput, actor: AuditActor): ShiftSaveRe
     // hangos ütközés, mint kétfelé könyvelt fél-mentés.
     insertShift.run(
       shiftId, order.id, input.date, input.shift, capped.shotsCount, capped.producedQuantity,
-      input.notes ?? '', actor.userId, capped.endShotsAbsolute, input.machineId ?? null, now, now,
+      nest, input.notes ?? '', actor.userId, capped.endShotsAbsolute, input.machineId ?? null, now, now,
     )
 
     writeProductionLog(
@@ -278,7 +323,7 @@ export function saveShift(input: ShiftSaveInput, actor: AuditActor): ShiftSaveRe
       const rolloverId = randomUUID()
       insertShift.run(
         rolloverId, target.id, input.date, input.shift, split.rollover.shotsCount,
-        split.rollover.producedQuantity, `Túltermelés-átvezetés a(z) ${orderLabel(order)} rendelésről.`,
+        split.rollover.producedQuantity, nest, `Túltermelés-átvezetés a(z) ${orderLabel(order)} rendelésről.`,
         actor.userId, split.rollover.endShotsAbsolute, input.machineId ?? null, now, now,
       )
       writeProductionLog(
@@ -352,21 +397,21 @@ export function updateShift(current: ShiftRow, patch: ShiftPatchInput, actor: Au
   const events: PendingBroadcast[] = []
 
   const run = sqlite.transaction((): ShiftRow => {
-    const order = getSqlite()
-      .prepare(
-        `SELECT id, product_id, order_number, own_order_number, product_name, customer_id,
-                customer_name_snapshot, amount_pc, status
-           FROM orders WHERE id = ?`,
-      )
-      .get(current.order_id) as OrderRow | undefined
+    const order = loadOrderOrUndefined(current.order_id)
     const product = order !== undefined ? loadProduct(order.product_id) : undefined
 
     const newShots = patch.shotsCount ?? current.shots_count
-    // A fagyott arány; 0 lövéses régi sornál a termék mai fészke a tartalék.
+    // A FAGYOTT arány. Elsődlegesen a műszak SAJÁT, mentéskori fészke (0011) —
+    // az a tény, ami a soron történt. A visszafejtett darab/lövés hányados csak
+    // a 0011 ELŐTTI sorok tartaléka; a termék MAI fészkére pedig csak akkor
+    // esünk vissza, ha egyik sincs (keszlet-pénz F6: 0 lövéses sornál eddig ez
+    // volt az egyetlen ág, és a törzsadat átírása így visszaszivárgott a régi
+    // ténybe — 100 lövés 400 helyett 4000 darabot adott).
     const frozenNest =
-      current.shots_count > 0
+      current.nest_count ??
+      (current.shots_count > 0
         ? current.produced_quantity / current.shots_count
-        : (product?.nest_count ?? 1)
+        : (product?.nest_count ?? 1))
     const newProduced =
       patch.shotsCount !== undefined
         ? Math.round(producedFrom(newShots, frozenNest))
@@ -442,13 +487,7 @@ export function deleteShift(id: string, actor: AuditActor): void {
       | undefined
     if (!row) throw new NotFoundError('A műszak nem található.')
 
-    const order = sqlite
-      .prepare(
-        `SELECT id, product_id, order_number, own_order_number, product_name, customer_id,
-                customer_name_snapshot, amount_pc, status
-           FROM orders WHERE id = ?`,
-      )
-      .get(row.order_id) as OrderRow | undefined
+    const order = loadOrderOrUndefined(row.order_id)
     if (order !== undefined) {
       const product = loadProduct(order.product_id)
       pushInventoryEvent(events, bookInventory(order, product, -row.produced_quantity, -row.shots_count, 'out', row.id, actor))
@@ -618,13 +657,7 @@ export function deleteDefect(id: string, actor: AuditActor): void {
       | DefectRow
       | undefined
     if (!row) throw new NotFoundError('A selejt-bejegyzés nem található.')
-    const order = sqlite
-      .prepare(
-        `SELECT id, product_id, order_number, own_order_number, product_name, customer_id,
-                customer_name_snapshot, amount_pc, status
-           FROM orders WHERE id = ?`,
-      )
-      .get(row.order_id) as OrderRow | undefined
+    const order = loadOrderOrUndefined(row.order_id)
     if (order !== undefined) {
       pushInventoryEvent(events, bookInventory(order, loadProduct(order.product_id), row.quantity, 0, 'in', row.shift_id, actor, `Selejt visszavét (${row.quantity} db) — ${row.reason}`))
     }

@@ -184,26 +184,14 @@ export function issueDeliveryNote(input: IssueInput, actor: AuditActor): IssueRe
       // A v3 képlete: levonandó = min(kért, max(0, rendelt − eddigi nettó), készleten).
       const required = Math.min(shipNow, Math.max(0, order.amount_pc - netDeductedForOrder(order.id)))
       const item = findInventoryItem(order, product)
-      const available = item !== undefined ? (remaining.get(item.id) ?? item.quantity) : 0
+      // A polc alul 0-ra vágva (keszlet-pénz F1): a `bookInventory` őre óta
+      // negatív egyenleg már nem keletkezhet, de a v3-ból ÖRÖKÖLT adatban
+      // lehet ilyen sor — vágás nélkül a hiány-dialógus értelmetlen sort adott
+      // („kért 0 / készleten −50 / hiány 50"), és a `deduct` negatívra fordult.
+      const available = Math.max(0, item !== undefined ? (remaining.get(item.id) ?? item.quantity) : 0)
       const deduct = Math.min(required, available)
       if (item !== undefined) remaining.set(item.id, available - deduct)
       plan.push({ order, item, shipNow, requested: required, available, deduct, shortage: required - deduct })
-    }
-
-    // 3. KÉTFÁZISÚ HIÁNY (65. döntés): hiánynál megerősítés nélkül NEM
-    //    commitolunk — a dobás mindent visszagörget (eddig csak olvastunk).
-    const shortages: ShortageRow[] = plan
-      .filter((p) => p.shortage > 0)
-      .map((p) => ({
-        orderId: p.order.id,
-        orderNumber: p.order.order_number,
-        productName: p.order.product_name,
-        requested: p.requested,
-        available: p.available,
-        shortage: p.shortage,
-      }))
-    if (shortages.length > 0 && input.confirmShortage !== true) {
-      throw new ShortageNeedsConfirmation(shortages)
     }
 
     // 4. ÍRÁS: jegy-INSERT. Sorszám NINCS (a pecsét az első nyomtatásé, 50.
@@ -224,6 +212,84 @@ export function issueDeliveryNote(input: IssueInput, actor: AuditActor): IssueRe
        VALUES (?, ?, '', ?, ?, ?, ?, ?, ?, ?)`,
     )
     const orderIdsJson = JSON.stringify(orders.map((o) => o.id))
+
+    // 4/a. ISMÉTLÉS-VÉDELEM (keszlet-pénz F5). A kiállításnak nincs
+    // idempotencia-kulcsa: egy dupla kattintás vagy hálózati retry NÉMÁN
+    // második PAPÍRT gyártott (201, nulla készletmozgás — a nettó-plafon a
+    // levonást megvédte, hiány-jelzés sem született, mert `shortage = 0`), a
+    // `shipped-summary` viszont duplán számolta. Kulcs helyett a jegy SAJÁT
+    // TERMÉSZETES kulcsa (típus + rendelések + dátum + szállított mennyiségek)
+    // dönt egy rövid ablakon belül — a kliens nem küld semmi újat.
+    // ponytail: 60 másodperces ablak, nem kulcs-tábla. Ha valaha valódi
+    // idempotencia-kulcs kell (több kliens, sorbanálló retry), a kliens küldjön
+    // `Idempotency-Key`-t, és ez a lekérdezés arra cserélődik.
+    const ablakKezdet = new Date(Date.now() - 60_000).toISOString()
+    const ismetles = sqlite
+      .prepare(
+        `SELECT id, linked_note_id, created_at, updated_at FROM delivery_notes
+          WHERE type = ? AND customer = ? AND order_ids = ? AND issue_date = ?
+            AND shipped_quantities = ? AND created_at >= ?
+          ORDER BY created_at DESC LIMIT 1`,
+      )
+      .get(input.type, customerName, orderIdsJson, input.issueDate, shippedJson, ablakKezdet) as
+      | { id: string; linked_note_id: string | null; created_at: string; updated_at: string }
+      | undefined
+
+    if (ismetles !== undefined) {
+      const parJegy = sqlite
+        .prepare(`SELECT id, type FROM delivery_notes WHERE id = ?`)
+        .get(ismetles.linked_note_id ?? '') as { id: string; type: 'delivery' | 'cmr' } | undefined
+      const ismetlesView = (
+        id: string,
+        type: 'delivery' | 'cmr',
+        linked: string | null,
+      ): IssuedNoteView => ({
+        id,
+        type,
+        sequenceNumber: '',
+        customer: customerName,
+        orderIds: orders.map((o) => o.id),
+        issueDate: input.issueDate,
+        shippedQuantities: JSON.parse(shippedJson) as Record<string, IssueShippedRow>,
+        linkedNoteId: linked,
+        createdAt: ismetles.created_at,
+        updatedAt: ismetles.updated_at,
+      })
+      return {
+        result: {
+          note: ismetlesView(ismetles.id, input.type, ismetles.linked_note_id),
+          linkedNote:
+            parJegy !== undefined ? ismetlesView(parJegy.id, parJegy.type, ismetles.id) : null,
+          orders: orders.map((o) => ({
+            id: o.id,
+            orderNumber: o.order_number,
+            updatedAt: o.updated_at,
+            fullyShipped: shippedForOrder(loadNotesForOrder(o.id), o.id, o.amount_pc) >= o.amount_pc,
+          })),
+          shortages: [],
+        },
+        itemIds: [],
+      }
+    }
+
+    // 3. KÉTFÁZISÚ HIÁNY (65. döntés): hiánynál megerősítés nélkül NEM
+    //    commitolunk — a dobás mindent visszagörget (eddig csak olvastunk).
+    //    A sorrend SZÁNDÉKOS: az ismétlés-védelem ELŐBB fut, hogy egy retry ne
+    //    kapjon hiány-dialógust a saját, már elkönyvelt levonása miatt.
+    const shortages: ShortageRow[] = plan
+      .filter((p) => p.shortage > 0)
+      .map((p) => ({
+        orderId: p.order.id,
+        orderNumber: p.order.order_number,
+        productName: p.order.product_name,
+        requested: p.requested,
+        available: p.available,
+        shortage: p.shortage,
+      }))
+    if (shortages.length > 0 && input.confirmShortage !== true) {
+      throw new ShortageNeedsConfirmation(shortages)
+    }
+
     const noteId = randomUUID()
     insertNote.run(noteId, input.type, customerName, orderIdsJson, input.issueDate, shippedJson, now, now, now)
 

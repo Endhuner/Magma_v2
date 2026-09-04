@@ -38,6 +38,10 @@ const insertSchema = userInsertSchema.omit({
   updatedAt: true,
   pinHash: true,
   lastLoginAt: true,
+  // A munkamenet-korszakot KIZÁRÓLAG a be- és kilépés írja (munkamenet F1):
+  // a CRUD-on át állítva ki lehetne zárni valakit a saját munkamenetéből,
+  // vagy egy már visszavont tokent újra élővé tenni.
+  sessionEpoch: true,
 })
 
 export async function usersRoutes(app: FastifyInstance): Promise<void> {

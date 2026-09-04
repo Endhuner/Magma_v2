@@ -183,6 +183,60 @@ describe('pricesForOrder — rendelés → árlista párosítás', () => {
       pricesForOrder({ customerNameSnapshot: 'Ela Kft.', productName: '90ZA-B001-06' }, ures, index),
     ).toBeNull()
   })
+
+  /*
+   * BIZTONSÁGI FELMÉRÉS — keszlet-pénz F4. A részhalmaz-párosítást a 68.
+   * döntés rögzíti, tehát a SZABÁLY marad; ami hiányzott, az a SORREND: több
+   * egyező listánál az ELSŐ nyert (tömb-sorrend), tehát egy „Ela" nevű árlista
+   * szerződéses árát megkaphatta az „Elastic Metal Kft." rendelése is, akár egy
+   * pontosan a nevére szóló lista mellett. Az alábbi két teszt a
+   * FAJSÚLY-sorrendet rögzíti: pontos név > hosszabb (fajsúlyosabb) rövid név.
+   * A párosuló rendelések HALMAZA nem szűkül — csak az dől el, MELYIK lista
+   * nyer, ha több is illik.
+   */
+  const elastic = {
+    customerName: 'Elastic Metal Kft.',
+    burnRate: 0.06,
+    mpbEurPerKg: 2.33,
+    currentMpEurPerKg: 3.35,
+    items: [{ partNumber: '90ZA-B001-06', name: 'saját', weightG: 14.85, basePricePer100Eur: 40 }],
+  }
+
+  it('a PONTOS vevőnév-egyezés erősebb a részhalmaznál (a sorrendtől függetlenül)', () => {
+    const rendeles = { customerNameSnapshot: 'Elastic Metal Kft.', productName: '90ZA-B001-06' }
+    for (const sorrend of [[...listak, elastic], [elastic, ...listak]]) {
+      const r = pricesForOrder(rendeles, sorrend, index)
+      // A saját, 40 €/100 db-os alapárú listája nyer, nem az „Ela" 20,89-e.
+      expect(r?.currentPerPiece).toBeGreaterThan(0.4)
+    }
+  })
+
+  it('pontos egyezés híján a HOSSZABB (fajsúlyosabb) rövid név nyer', () => {
+    const elaMetal = { ...elastic, customerName: 'Elastic Metal' }
+    const rendeles = { customerNameSnapshot: 'Elastic Metal Kft.', productName: '90ZA-B001-06' }
+    for (const sorrend of [[...listak, elaMetal], [elaMetal, ...listak]]) {
+      expect(pricesForOrder(rendeles, sorrend, index)?.currentPerPiece).toBeGreaterThan(0.4)
+    }
+  })
+
+  it('a párosuló rendelések HALMAZA nem szűkül: ha csak a rövid név illik, az nyer', () => {
+    const r = pricesForOrder(
+      { customerNameSnapshot: 'Ela Solutions Kft.', productName: '90ZA-B001-06' },
+      [...listak, elastic],
+      index,
+    )
+    expect(r?.currentPerPiece).toBeCloseTo(0.22495582, 8)
+  })
+
+  it('a fajsúlyosabb lista sem nyel el találatot: ha nincs benne a rajzszám, a következő jelölt jön', () => {
+    const uresElastic = { ...elastic, items: [] }
+    const r = pricesForOrder(
+      { customerNameSnapshot: 'Elastic Metal Kft.', productName: '90ZA-B001-06' },
+      [...listak, uresElastic],
+      index,
+    )
+    expect(r?.currentPerPiece).toBeCloseTo(0.22495582, 8)
+  })
 })
 
 describe('dedupePriceListItems — a 68. döntés adattisztítása', () => {

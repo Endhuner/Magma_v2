@@ -568,3 +568,86 @@ describe('GET /api/v1/production/overview és POST /api/v1/production/order-stat
     expect(fejlecNelkul.statusCode).toBe(428)
   })
 })
+
+/**
+ * BIZTONSÁGI FELMÉRÉS — keszlet-pénz F2 és F6.
+ */
+describe('lomtár-visszaállítás és a fagyott fészek', () => {
+  beforeEach(async () => {
+    seedTermek('termek-f', 4)
+    seedRendeles('rend-a', 'termek-f', 100000, 'Felvéve')
+  })
+
+  /** A lomtár-sor azonosítója az entitáshoz. */
+  function trashIdOf(entityType: string, entityId: string): string {
+    return (
+      getSqlite()
+        .prepare(`select id from trash where entity_type = ? and entity_id = ?`)
+        .get(entityType, entityId) as { id: string }
+    ).id
+  }
+
+  it('F2: a lomtárból visszaállított MŰSZAK újra könyvel készletet — a törlés/visszaállítás kör nem tüntet el árut', async () => {
+    const res = await postShift({ orderId: 'rend-a', date: '2026-09-01', shift: 'de', startShots: 0, endShots: 100 })
+    const { shift } = res.json() as { shift: { id: string } }
+    expect(inventoryRowOf('termek-f')).toMatchObject({ quantity: 400, total_shots: 100 })
+
+    // Három teljes kör: a készletnek MINDIG 400-ra kell visszaállnia.
+    for (let i = 0; i < 3; i += 1) {
+      expect((await app.inject({ method: 'DELETE', url: `/api/v1/shifts/${shift.id}` })).statusCode).toBe(204)
+      expect(inventoryRowOf('termek-f')).toMatchObject({ quantity: 0, total_shots: 0 })
+      const vissza = await app.inject({
+        method: 'POST', url: `/api/v1/trash/${trashIdOf('shift', shift.id)}/restore`,
+      })
+      expect(vissza.statusCode).toBe(200)
+      expect(inventoryRowOf('termek-f')).toMatchObject({ quantity: 400, total_shots: 100 })
+    }
+  })
+
+  it('F2: a lomtárból visszaállított SELEJT újra levon — a kör nem teremt árut', async () => {
+    await postShift({ orderId: 'rend-a', date: '2026-09-01', shift: 'de', startShots: 0, endShots: 100 })
+    const selejt = await app.inject({
+      method: 'POST', url: '/api/v1/defects',
+      payload: { orderId: 'rend-a', quantity: 50, reason: 'sorja' },
+    })
+    expect(selejt.statusCode).toBe(201)
+    const selejtId = (selejt.json() as { id: string }).id
+    expect(inventoryRowOf('termek-f')).toMatchObject({ quantity: 350 })
+
+    for (let i = 0; i < 3; i += 1) {
+      expect((await app.inject({ method: 'DELETE', url: `/api/v1/defects/${selejtId}` })).statusCode).toBe(204)
+      expect(inventoryRowOf('termek-f')).toMatchObject({ quantity: 400 })
+      const vissza = await app.inject({
+        method: 'POST', url: `/api/v1/trash/${trashIdOf('defect', selejtId)}/restore`,
+      })
+      expect(vissza.statusCode).toBe(200)
+      expect(inventoryRowOf('termek-f')).toMatchObject({ quantity: 350 })
+    }
+  })
+
+  it('F6: a fészek-arány a MŰSZAK sorában fagy — 0 lövésre javítás után a termék MAI fészke nem szivárog vissza', async () => {
+    const res = await postShift({ orderId: 'rend-a', date: '2026-09-01', shift: 'de', startShots: 0, endShots: 100 })
+    const { shift } = res.json() as { shift: { id: string; updatedAt: string } }
+    expect(inventoryRowOf('termek-f')).toMatchObject({ quantity: 400 })
+
+    const patch = async (shotsCount: number): Promise<number> => {
+      const sor = getSqlite()
+        .prepare(`select updated_at from production_shifts where id = ?`)
+        .get(shift.id) as { updated_at: string }
+      const r = await app.inject({
+        method: 'PATCH', url: `/api/v1/shifts/${shift.id}`,
+        headers: { 'x-if-unmodified-since': sor.updated_at },
+        payload: { shotsCount },
+      })
+      expect(r.statusCode).toBe(200)
+      return (r.json() as { producedQuantity: number }).producedQuantity
+    }
+
+    expect(await patch(0)).toBe(0)
+    // A termék fészke KÖZBEN megváltozik (products:write, alapból admin).
+    getSqlite().prepare(`update products set nest_count = 40 where id = 'termek-f'`).run()
+    // A műszak SAJÁT, mentéskori fészke 4 — nem a mai 40.
+    expect(await patch(100)).toBe(400)
+    expect(inventoryRowOf('termek-f')).toMatchObject({ quantity: 400 })
+  })
+})

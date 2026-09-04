@@ -136,3 +136,53 @@ describe('issueDeliveryNote — service-szintű élek', () => {
     expect(result.shortages).toHaveLength(1)
   })
 })
+
+/**
+ * BIZTONSÁGI FELMÉRÉS — a kiállítás két maradék éle.
+ */
+describe('issueDeliveryNote — biztonsági élek', () => {
+  it('ÖRÖKÖLT negatív polcnál a hiány-sor nem ad értelmetlen számot (keszlet-pénz F1)', () => {
+    // A `bookInventory` őre óta negatív polc már nem KELETKEZHET, de a v3-ból
+    // örökölt adatban lehet ilyen sor. Az `available` alul 0-ra vágva: a
+    // dialógus „kért 0 / készleten −50 / hiány 50" sora értelmetlen volt.
+    getSqlite().prepare(`update inventory_items set quantity = -50 where id = 't-a'`).run()
+    // A rendelésre a teljes 300 már le van vonva → a nettó plafon 0-ra vág.
+    tx('t-a', 300, 'out', 'rend-a', null)
+
+    const result = issueDeliveryNote(
+      { type: 'delivery', orderIds: ['rend-a'], issueDate: '2026-09-03', shipped: { 'rend-a': { qtyPc: 10 } } },
+      actor,
+    )
+    expect(result.shortages).toEqual([])
+    expect(itemQty('t-a')).toBe(-50) // a jegy nem nyúlt hozzá
+  })
+
+  it('a MEGISMÉTELT (dupla kattintás / hálózati retry) kiállítás nem gyárt második jegyet (keszlet-pénz F5)', () => {
+    const input = {
+      type: 'delivery' as const,
+      orderIds: ['rend-a'],
+      issueDate: '2026-09-03',
+      shipped: { 'rend-a': { qtyPc: 40 } },
+    }
+    const elso = issueDeliveryNote(input, actor)
+    const masodik = issueDeliveryNote(input, actor)
+
+    expect(masodik.note.id).toBe(elso.note.id)
+    const jegyek = getSqlite().prepare(`select count(*) as n from delivery_notes`).get() as { n: number }
+    expect(jegyek.n).toBe(1)
+    expect(itemQty('t-a')).toBe(60) // EGYSZER vontunk le, nem kétszer nulláztunk
+  })
+
+  it('…de a SZÁNDÉKOS második részszállítás (más mennyiség) továbbra is új jegy', () => {
+    const elso = issueDeliveryNote(
+      { type: 'delivery', orderIds: ['rend-a'], issueDate: '2026-09-03', shipped: { 'rend-a': { qtyPc: 40 } } },
+      actor,
+    )
+    const masodik = issueDeliveryNote(
+      { type: 'delivery', orderIds: ['rend-a'], issueDate: '2026-09-03', shipped: { 'rend-a': { qtyPc: 30 } } },
+      actor,
+    )
+    expect(masodik.note.id).not.toBe(elso.note.id)
+    expect(itemQty('t-a')).toBe(30)
+  })
+})

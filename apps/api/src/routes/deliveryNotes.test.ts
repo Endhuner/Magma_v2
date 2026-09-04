@@ -166,8 +166,10 @@ describe('POST /api/v1/delivery-notes/issue — a kiállítás EGY szerver-tranz
       type: 'delivery', orderIds: ['rend-a'], issueDate: '2026-09-03',
       shipped: { 'rend-a': { qtyPc: 200 } },
     })).statusCode).toBe(201)
+    // MÁSNAPI jegy: a 60 mp-es ismétlés-védelem (keszlet-pénz F5) a BÁJTRA
+    // azonos kérést tekinti retry-nak — ez itt szándékos MÁSODIK részszállítás.
     const masodik = await issue({
-      type: 'delivery', orderIds: ['rend-a'], issueDate: '2026-09-03',
+      type: 'delivery', orderIds: ['rend-a'], issueDate: '2026-09-04',
       shipped: { 'rend-a': { qtyPc: 200 } },
     })
     expect(masodik.statusCode).toBe(201)
@@ -311,27 +313,32 @@ describe('delivery-notes CRUD (gyár) + kiegészítők', () => {
     expect(items[0].orderIds).toEqual(['rend-a'])
   })
 
-  it('PATCH csak issueDate/fileName mezőt fogad (.strict()) — a pecsét- és készlet-mezők zárva', async () => {
+  it('a jegy-PATCH TELJESEN zárva — a kiállított bizonylat egyetlen mezője sem írható át', async () => {
+    // A dátum-zár korábban a PECSÉTHEZ volt kötve (`sequenceNumber !== ''`), a
+    // pecsét viszont csak az ELSŐ NYOMTATÁSKOR születik: Chromium nélküli gépen
+    // (PDF-motor 'off') a már készletet mozgatott jegy dátuma korlátlanul
+    // írható maradt. A zár ezért a KIÁLLÍTÁSHOZ került. A kliens sosem
+    // PATCH-elt jegyet (SzallitasPage: csak lista + törlés + kiállítás).
     const kiallitas = await issue({
       type: 'delivery', orderIds: ['rend-a'], issueDate: '2026-09-03',
       shipped: { 'rend-a': { qtyPc: 10 } },
     })
     const { note } = kiallitas.json() as { note: { id: string; updatedAt: string } }
 
-    const tiltott = await app.inject({
-      method: 'PATCH', url: `/api/v1/delivery-notes/${note.id}`,
-      headers: { 'x-if-unmodified-since': note.updatedAt },
-      payload: { sequenceNumber: 'SZL9999' },
-    })
-    expect(tiltott.statusCode).toBe(400)
-
-    const jo = await app.inject({
-      method: 'PATCH', url: `/api/v1/delivery-notes/${note.id}`,
-      headers: { 'x-if-unmodified-since': note.updatedAt },
-      payload: { issueDate: '2026-09-04' },
-    })
-    expect(jo.statusCode).toBe(200)
-    expect(noteRow(note.id).issue_date).toBe('2026-09-04')
+    for (const payload of [
+      { sequenceNumber: 'SZL9999' },
+      { issueDate: '2019-05-05' },
+      { fileName: '../../../HAMIS.pdf' },
+    ]) {
+      const res = await app.inject({
+        method: 'PATCH', url: `/api/v1/delivery-notes/${note.id}`,
+        headers: { 'x-if-unmodified-since': note.updatedAt },
+        payload,
+      })
+      expect(res.statusCode).toBe(403)
+    }
+    expect(noteRow(note.id).issue_date).toBe('2026-09-03')
+    expect(noteRow(note.id).file_name).toBe('')
   })
 
   it('DELETE lomtárba tesz; készletet NEM tölt vissza (kimondott v3-viselkedés)', async () => {
@@ -432,7 +439,7 @@ describe('BIZTONSÁG — a bizonylat-azonosság KIZÁRÓLAG a pecsételő úton 
       payload: { issueDate: '2019-05-05' },
     })
     expect(res.statusCode).toBe(403)
-    expect(res.json().error.message).toMatch(/kiállított/i)
+    expect(res.json().error.message).toMatch(/nem módosítható/i)
     expect(noteRow(note.id).issue_date).toBe('2026-09-04')
     expect(noteRow(note.id).sequence_number).toBe(seq)
   })
@@ -471,5 +478,50 @@ describe('BIZTONSÁG — a bizonylat-azonosság KIZÁRÓLAG a pecsételő úton 
     expect((kiallitas.json() as { shortages: unknown[] }).shortages).toEqual([])
     // 800 − 300 = 500; a hibás plafon (300 − 100 selejt) csak 200-at vont volna.
     expect(itemQty('t-a')).toBe(500)
+  })
+})
+
+/**
+ * BIZTONSÁGI FELMÉRÉS — bizonylat F3: a CMR és a kísérő szállítólevél „vagy
+ * mindkettő, vagy egyik sem" párját KIZÁRÓLAG a kiállítás-service tartotta; a
+ * törlés (a gyár puha törlése) megkerülte, és lógó hivatkozású félpár maradt.
+ */
+describe('CMR–SZL pár integritása a törlésnél (bizonylat F3)', () => {
+  async function parKiallitas(): Promise<{ cmr: string; szl: string }> {
+    const res = await issue({
+      type: 'cmr', orderIds: ['rend-a'], issueDate: '2026-09-03',
+      shipped: { 'rend-a': { qtyPc: 10 } },
+    })
+    expect(res.statusCode).toBe(201)
+    const { note, linkedNote } = res.json() as { note: { id: string }; linkedNote: { id: string } }
+    return { cmr: note.id, szl: linkedNote.id }
+  }
+
+  function linkOf(id: string): string | null {
+    return (getSqlite().prepare(`select linked_note_id from delivery_notes where id = ?`).get(id) as {
+      linked_note_id: string | null
+    }).linked_note_id
+  }
+
+  it('a pár egyik felének törlése után a másikon NEM marad lógó hivatkozás', async () => {
+    const { cmr, szl } = await parKiallitas()
+    expect(linkOf(cmr)).toBe(szl)
+
+    expect((await app.inject({ method: 'DELETE', url: `/api/v1/delivery-notes/${szl}` })).statusCode).toBe(204)
+    expect(noteRow(szl)).toBeUndefined()
+    expect(linkOf(cmr)).toBeNull()
+  })
+
+  it('a lomtárból visszaállítva a pár ismét összeáll', async () => {
+    const { cmr, szl } = await parKiallitas()
+    await app.inject({ method: 'DELETE', url: `/api/v1/delivery-notes/${szl}` })
+    const trashId = (
+      getSqlite()
+        .prepare(`select id from trash where entity_type = 'deliveryNote' and entity_id = ?`)
+        .get(szl) as { id: string }
+    ).id
+    expect((await app.inject({ method: 'POST', url: `/api/v1/trash/${trashId}/restore` })).statusCode).toBe(200)
+    expect(linkOf(cmr)).toBe(szl)
+    expect(linkOf(szl)).toBe(cmr)
   })
 })

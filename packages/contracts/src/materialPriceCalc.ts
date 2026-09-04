@@ -189,9 +189,25 @@ export function pricesForOrder(
   const orderCust = normKey(order.customerNameSnapshot)
   const drawing = normKey(order.productName)
   if (!drawing) return null
-  for (const pl of priceLists) {
-    const listCust = normKey(pl.customerName)
-    if (!listCust || !orderCust.includes(listCust)) continue
+
+  // A JELÖLTEK FAJSÚLY SZERINT (biztonsági felmérés, keszlet-pénz F4). A
+  // részhalmaz-szabály a 68. döntésé és MARAD — a hiány a sorrend volt: több
+  // egyező listánál az első nyert (tömb-sorrend), tehát az „Elastic Metal Kft."
+  // rendelése megkaphatta az „Ela" nevű lista szerződéses árát, akár a saját,
+  // pontosan a nevére szóló listája mellett. A rendezés PONTOS egyezést előre,
+  // utána a HOSSZABB (fajsúlyosabb) rövid nevet. A találat-HALMAZ nem szűkül:
+  // a ciklus változatlanul továbblép, ha a fajsúlyosabb listában nincs meg a
+  // rajzszám — csak az dől el determinisztikusan, melyik nyer, ha több is illik.
+  const jeloltek = priceLists
+    .map((pl) => ({ pl, listCust: normKey(pl.customerName) }))
+    .filter((c) => c.listCust !== '' && orderCust.includes(c.listCust))
+    .sort((a, b) => {
+      const pontosA = a.listCust === orderCust ? 0 : 1
+      const pontosB = b.listCust === orderCust ? 0 : 1
+      return pontosA - pontosB || b.listCust.length - a.listCust.length
+    })
+
+  for (const { pl } of jeloltek) {
     const item = pl.items.find((i) => normKey(i.partNumber) === drawing)
     if (item === undefined || item.basePricePer100Eur === null || item.basePricePer100Eur === undefined)
       continue
@@ -279,6 +295,18 @@ export const priceListItemSchema = z
     basePricePer100Eur: z.number().nonnegative().nullable().optional(),
   })
   .strict()
+
+/**
+ * ELEM-SZÁM PLAFON a két JSON-tömbön (biztonsági felmérés, bemenet F2). A
+ * bizalmi határon eddig SEMMI nem korlátozta a tétel-számot: a 5 MB-os
+ * törzs-limit alatt elfért 90 000 tétel, amiből a `/price-lists/rows` ~18
+ * mezős sorokat épít — mérve 28 MB-os válasz egy listából, 84 MB háromból,
+ * mindet memóriában. A plafon a VALÓS adathoz mérve bőkezű (a legnagyobb élő
+ * lista 44 tétel), de véges.
+ */
+export const PRICE_LIST_MAX_ITEMS = 5000
+/** Ugyanez az anyagár-naplóra (egy váltás/hét mellett ~10 évnyi). */
+export const PRICE_LIST_MAX_MP_HISTORY = 500
 
 /** Az anyagár-váltások naplója (`price_lists.mp_history`). */
 export const mpHistorySchema = z

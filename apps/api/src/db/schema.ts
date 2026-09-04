@@ -177,6 +177,13 @@ export const users = sqliteTable(
     /** Tiltás törlés helyett — így az audit-napló neve rekonstruálható marad. */
     active: integer('active', { mode: 'boolean' }).notNull().default(true),
     lastLoginAt: text('last_login_at'),
+    /**
+     * A munkamenet-érvényesség alsó határa (ISO). A kilépés ide írja a mostot,
+     * és az ENNÉL régebbi kiadású (`iat`) token elévül — enélkül a kilépés csak
+     * a kliens sütijét törölte, a kimásolt token a lejáratáig élt (0011).
+     * NULL = soha nem lépett ki, minden tokenje érvényes.
+     */
+    sessionEpoch: text('session_epoch'),
     createdAt: text('created_at').notNull().default(nowDefault),
     updatedAt: text('updated_at').notNull().default(nowDefault),
   },
@@ -796,6 +803,12 @@ export const productionShifts = sqliteTable(
     shift: text('shift', { enum: SHIFT_PERIODS }).notNull(),
     shotsCount: integer('shots_count').notNull().default(0),
     producedQuantity: integer('produced_quantity').notNull().default(0),
+    /**
+     * A MENTÉSKORI fészekszám, BEFAGYASZTVA (0011). A számláló-javítás ebből
+     * számol újra — a termék mai fészke nem szivárog vissza a régi ténybe.
+     * NULL a 0011 előtti sorokon: ott a darab/lövés hányados a tartalék.
+     */
+    nestCount: real('nest_count'),
     notes: text('notes').notNull().default(''),
     userId: text('user_id'),
     /** A gép számlálójának ABSZOLÚT állása a műszak végén. */

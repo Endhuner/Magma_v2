@@ -151,3 +151,46 @@ describe('inventoryService — kiemelés + audit-pótlás', () => {
     ).toThrowError(/mennyiség/i)
   })
 })
+
+/**
+ * BIZTONSÁGI FELMÉRÉS — a `bookInventory` két hiányzó bizalmi-határ-őre.
+ *
+ * 1. A `netDeductedForOrder` a SZÁLLÍTÁS-forrást a `shift_id IS NULL` +
+ *    'Selejt%' szöveges jelölőn különbözteti meg. A szabály sehol nem volt
+ *    kikényszerítve: egy jövőbeli, `notes` nélküli, műszak nélküli hívó
+ *    NÉMÁN újra elfogyasztotta volna a szállítási plafont (az F3 osztálya).
+ * 2. A készlet-egyenlegre nem volt >= 0 invariáns (keszlet-pénz F1): a
+ *    `bookInventory` plafon nélkül adott hozzá, míg a `deliveryService`
+ *    `MAX(0, …)`-lal ír — az aszimmetriából negatív polc lett.
+ */
+describe('bookInventory — bizalmi-határ őrök', () => {
+  const rendeles = {
+    id: 'rend-1',
+    product_id: 'termek-1',
+    product_name: 'Fedél',
+    customer_id: 'vevo-1',
+    customer_name_snapshot: 'Seidel',
+  }
+
+  it('műszak nélküli (shift_id = null) könyvelés forrás-jelölő NÉLKÜL elutasítva', () => {
+    expect(() => bookInventory(rendeles, undefined, -10, 0, 'out', null, actor)).toThrowError(
+      /forrás-jelölő/i,
+    )
+    expect(itemQty('t-a')).toBe(100)
+  })
+
+  it('műszakos könyvelésnek továbbra sem kell jelölő (a mai hívók így hívnak)', () => {
+    expect(() => bookInventory(rendeles, undefined, 10, 20, 'in', 'muszak-1', actor)).not.toThrow()
+    expect(itemQty('t-a')).toBe(110)
+  })
+
+  it('a készlet nem mehet 0 alá — a túl nagy kivét ValidationError', () => {
+    expect(() => bookInventory(rendeles, undefined, -101, 0, 'out', 'muszak-1', actor)).toThrowError(
+      /készlet/i,
+    )
+    expect(itemQty('t-a')).toBe(100)
+    // Pontosan 0-ig viszont mehet.
+    bookInventory(rendeles, undefined, -100, 0, 'out', 'muszak-1', actor)
+    expect(itemQty('t-a')).toBe(0)
+  })
+})
