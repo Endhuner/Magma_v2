@@ -182,6 +182,18 @@ describe('GET /api/v1/price-lists/rows — az Árak képernyő lapos táblája',
     expect(sorok.find((r) => r.partNumber === '90ZA-B001-06')?.parositatlan).toBe(false)
   })
 
+  it('a sorszám a tétel HELYE a tárolt tömbben — a jelölt sor törlésének egyetlen pontos kulcsa', async () => {
+    const { rows: sorok } = await rows()
+    for (const listId of new Set(sorok.map((r) => r.listId))) {
+      const listaSorai = sorok.filter((r) => r.listId === listId)
+      expect(listaSorai.map((r) => r.sorszam)).toEqual(listaSorai.map((_, i) => i))
+    }
+    // Két azonos cikkszámú, jelölt sor sorszáma KÜLÖNBÖZIK — enélkül nem
+    // lehetne megmondani, melyiket törli az ember.
+    const jeloltek = sorok.filter((r) => r.partNumber === '6.50.10.00.20-W1L+R')
+    expect(new Set(jeloltek.map((r) => r.sorszam)).size).toBe(2)
+  })
+
   it('árlistánként összefoglaló is jön — a PATCH verziófejléce ITT van', async () => {
     const { lists } = await rows()
     const ela = lists.find((l) => l.id === 'pl-ela')

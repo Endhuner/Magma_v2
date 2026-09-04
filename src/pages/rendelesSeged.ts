@@ -257,6 +257,12 @@ export const OSZLOPOK = [
   // Szállított/rendelt a shipped-summary-ból (59. döntés) — nem szerver-mező,
   // ezért nem rendezhető; a cella a `RendelesekPage`-ben kap adatot.
   { id: 'szallitott', cimke: 'Szállított' },
+  // Darabár és munkadíj a vevői árlistából (68. döntés) — nem szerver-mező,
+  // ezért nem rendezhető; a cellák a `RendelesekPage`-ben kapnak adatot a
+  // `GET /price-lists/order-prices` térképéből. Az ALAP_OSZLOPOK-ban
+  // SZÁNDÉKOSAN nincsenek benne: pénzügyi adat, kérni kell.
+  { id: 'darabar', cimke: 'Darabár (€/db)' },
+  { id: 'munkadij', cimke: 'Munkadíj (€/db)' },
   { id: 'boxesCount', cimke: 'Dobozok' },
   { id: 'palletsCount', cimke: 'Raklapok' },
   { id: 'grossWeightKg', cimke: 'Bruttó súly (kg)' },
@@ -404,16 +410,35 @@ export interface OsszesitoSor extends OsszesitoErtekek {
   allapot: RendelesAllapot
 }
 
+/**
+ * A rendelt ÉRTÉK — csak akkor születik meg, ha valamelyik ár-oszlop látszik
+ * ÉS van ár-térkép. Nem az `OSSZEGEZHETO` mechanizmuson megy: az sor-mezőket
+ * összegez (`sor[id]`), az ár viszont NINCS a soron — külön térképből jön.
+ */
+export interface OsszesitoErtek {
+  /** Rendelt érték € = Σ (darab × darabár) a PÁROSULÓ sorokra. */
+  osszeg: number
+  /** Ebből munkadíj €. */
+  munkadij: number
+  /** Hány sor párosult árlistára, és hány NEM — enélkül a szám a teljes halmazénak látszana. */
+  parositott: number
+  parositatlan: number
+}
+
 export interface Osszesito {
   /** A LÁTHATÓ összegezhető oszlopok, az `OSSZEGEZHETO` sorrendjében. */
   extraOszlopok: { id: OsszegezhetoId; cimke: string }[]
   /** Csak azok az állapotok, amelyekre van sor — üres csoport nem foglal helyet. */
   soronkent: OsszesitoSor[]
   osszesen: OsszesitoErtekek
+  /** `undefined`, ha az ár-oszlopok rejtve vannak vagy nincs ár-térkép. */
+  ertek?: OsszesitoErtek
 }
 
 /** Az összesítőnek elég ennyit tudni egy rendelésről. */
 export interface OsszesitoSorAdat {
+  /** Az ár-térkép kulcsa. Csak az érték-számításhoz kell. */
+  id?: string
   status: string
   amountPc?: number | null
   boxesCount?: number | null
@@ -449,6 +474,12 @@ function osszeg(sorok: readonly OsszesitoSorAdat[], extrak: readonly Osszegezhet
 export function osszesito(
   sorok: readonly OsszesitoSorAdat[],
   oszlopok: readonly string[],
+  /**
+   * Rendelésenkénti darabár a `GET /price-lists/order-prices`-ból (68. döntés).
+   * A térkép a PÁROSÍTATLAN rendeléseket NEM tartalmazza — ez nem hiány, hanem
+   * az adat: aki nincs benne, annak nincs árlistás ára, nem 0 €-s.
+   */
+  arak?: Record<string, { currentPerPiece: number; laborPerPiece: number }>,
 ): Osszesito {
   const extraOszlopok = OSSZEGEZHETO.filter((id) => oszlopok.includes(id)).map((id) => ({
     id,
@@ -457,6 +488,7 @@ export function osszesito(
   const extrak = extraOszlopok.map((o) => o.id)
   return {
     extraOszlopok,
+    ertek: ertekOsszeg(sorok, oszlopok, arak),
     soronkent: RENDELES_ALLAPOTOK.map((allapot) => ({
       allapot,
       ...osszeg(
@@ -465,6 +497,42 @@ export function osszesito(
       ),
     })).filter((sor) => sor.db > 0),
     osszesen: osszeg(sorok, extrak),
+  }
+}
+
+/** Az ár-oszlopok — ha bármelyik látszik, a rendelt érték is összegződik. */
+const AR_OSZLOPOK: readonly OszlopId[] = ['darabar', 'munkadij']
+
+/**
+ * A rendelt érték a PÁROSULÓ sorokra (68. döntés).
+ *
+ * Miért nem az `OSSZEGEZHETO` ága: az sor-mezőket ad össze (`sor[id]`), az ár
+ * viszont nincs a soron — külön térképből jön, és a hiánya JELENTÉSES (nincs
+ * árlistás ár, nem nulla). A `parositatlan` számláló ezért nem díszítés:
+ * enélkül a szám a teljes szűrt halmazénak látszana.
+ */
+function ertekOsszeg(
+  sorok: readonly OsszesitoSorAdat[],
+  oszlopok: readonly string[],
+  arak: Record<string, { currentPerPiece: number; laborPerPiece: number }> | undefined,
+): OsszesitoErtek | undefined {
+  if (arak === undefined || !AR_OSZLOPOK.some((id) => oszlopok.includes(id))) return undefined
+  let osszeg = 0
+  let munkadij = 0
+  let parositott = 0
+  for (const sor of sorok) {
+    const ar = sor.id === undefined ? undefined : arak[sor.id]
+    if (ar === undefined) continue
+    parositott += 1
+    const darab = sor.amountPc ?? 0
+    osszeg += darab * ar.currentPerPiece
+    munkadij += darab * ar.laborPerPiece
+  }
+  return {
+    osszeg: kerekit(osszeg),
+    munkadij: kerekit(munkadij),
+    parositott,
+    parositatlan: sorok.length - parositott,
   }
 }
 

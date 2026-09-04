@@ -12,6 +12,7 @@ import {
   ALAP_NEZET,
   ALAP_OSZLOPOK,
   ALAP_OSZLOP_NEZET,
+  OSZLOPOK,
   RENDELES_ALLAPOTOK,
   allapotokRendezve,
   datumMegjelenit,
@@ -526,5 +527,67 @@ describe('rendelesTermek — meglévő rendelésnél a RÖGZÍTETT db/doboz szá
   it('a 0 vagy negatív rögzített érték nem osztó — a termékre esik vissza', () => {
     expect(szarmaztatott(1400, rendelesTermek(termek, 0)).boxesCount).toBe(2)
     expect(szarmaztatott(1400, rendelesTermek(termek, -5)).boxesCount).toBe(2)
+  })
+})
+
+/* ------------------------------------------------------------------ *
+ * Ár-oszlopok (11. terv 2. feladat, 68. döntés)
+ * ------------------------------------------------------------------ */
+
+describe('ár-oszlopok (68. döntés)', () => {
+  const ARAK = { r1: { currentPerPiece: 0.2, laborPerPiece: 0.15 } }
+  const AR_SOROK = [
+    { id: 'r1', status: 'Felvéve', amountPc: 1000 },
+    { id: 'r2', status: 'Felvéve', amountPc: 500 },
+  ]
+
+  it('a két ár-oszlop választható, de NEM alapértelmezett (pénzügyi adat — kérni kell)', () => {
+    expect(OSZLOPOK.map((o) => o.id)).toContain('darabar')
+    expect(OSZLOPOK.map((o) => o.id)).toContain('munkadij')
+    expect(ALAP_OSZLOPOK).not.toContain('darabar')
+    expect(ALAP_OSZLOPOK).not.toContain('munkadij')
+  })
+
+  it('mentett készlet ismeretlen oszlopnévvel: az ár-oszlop marad, a szemét kiesik', () => {
+    expect(oszlopokRendezve(['darabar', 'nincs-ilyen', 'status'])).toEqual(['status', 'darabar'])
+  })
+
+  it('a rendelt ÉRTÉK csak akkor születik meg, ha a darabár-oszlop látszik', () => {
+    expect(osszesito(AR_SOROK, ['amountPc'], ARAK).ertek).toBeUndefined()
+    expect(osszesito(AR_SOROK, ['amountPc', 'darabar'], ARAK).ertek).toEqual({
+      osszeg: 200,
+      munkadij: 150,
+      parositott: 1,
+      parositatlan: 1,
+    })
+  })
+
+  it('a munkadíj-oszlop önmagában is megszüli az értéket (a kettő egy tő)', () => {
+    expect(osszesito(AR_SOROK, ['munkadij'], ARAK).ertek?.osszeg).toBe(200)
+  })
+
+  it('ár-térkép nélkül nincs érték — a látható oszlop önmagában nem elég', () => {
+    expect(osszesito(AR_SOROK, ['darabar']).ertek).toBeUndefined()
+  })
+
+  it('a PÁROSULÓ sorokra összegez; a párosítatlan NEM megy bele 0 értékkel', () => {
+    // Ha 0-val menne bele, az `osszeg` ugyanaz lenne — a `parositatlan`
+    // számláló az, ami elárulja, hogy a szám nem a teljes halmazé.
+    const csakParos = osszesito([AR_SOROK[0]], ['darabar'], ARAK).ertek
+    const mindketto = osszesito(AR_SOROK, ['darabar'], ARAK).ertek
+    expect(mindketto?.osszeg).toBe(csakParos?.osszeg)
+    expect(csakParos?.parositatlan).toBe(0)
+    expect(mindketto?.parositatlan).toBe(1)
+  })
+
+  it('a lebegőpontos szemetet itt is levágja (0,172223 × 3 sor)', () => {
+    const arak = { a: { currentPerPiece: 0.224956, laborPerPiece: 0.172223 } }
+    const ertek = osszesito([{ id: 'a', status: 'Kész', amountPc: 3 }], ['darabar'], arak).ertek
+    expect(ertek?.munkadij).toBe(0.52)
+  })
+
+  it('hiányzó mennyiség nem NaN-t, hanem nullát ad', () => {
+    const ertek = osszesito([{ id: 'r1', status: 'Kész' }], ['darabar'], ARAK).ertek
+    expect(ertek).toEqual({ osszeg: 0, munkadij: 0, parositott: 1, parositatlan: 0 })
   })
 })

@@ -394,6 +394,37 @@ describe('0010 — árlista-duplikátumok (68. döntés)', () => {
     expect(new Set(systec.map((t) => JSON.stringify(t))).size).toBe(18)
   })
 
+  /**
+   * A KÉT implementáció EGY pontban szándékosan eltér, és ezt ki kell mondani,
+   * nem elfedni: az SQL a tétel NYERS JSON-szövegére csoportosít (kulcssorrend-
+   * FÜGGŐ), a `dedupePriceListItems` kulcsa viszont rendezi a kulcsneveket.
+   *
+   * Az eltérés IRÁNYA a helyes: a migráció az ÓVATOSABB — pénzügyi adatból nem
+   * törölhet olyat, amit szövegben más alakban látunk. A valós adaton nincs
+   * hatása (mindkét író ugyanabból az objektum-alakból szerializál), de ha egy
+   * jövőbeli író megkeveri a kulcssorrendet, ez a teszt mondja meg, melyik
+   * viselkedésre számíthatunk.
+   */
+  it('kulcssorrend-permutált tétel: a TS összevonja, az SQL MEGTARTJA (szándékos aszimmetria)', () => {
+    const a = '{"partNumber":"P1","name":"N","weightG":10,"basePricePer100Eur":5}'
+    const b = '{"basePricePer100Eur":5,"weightG":10,"name":"N","partNumber":"P1"}'
+    sqlite
+      .prepare(
+        `INSERT INTO price_lists (id, customer_name, burn_rate, mpb_eur_per_kg, current_mp_eur_per_kg, items)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run('pl-permut', 'Permutált', 0.06, 2.33, 3.35, `[${a},${b}]`)
+
+    futtasdA0010Migraciot(sqlite)
+
+    // SQL: két külön sor marad — a szöveg nem azonos.
+    expect(tetelek('pl-permut')).toHaveLength(2)
+    // TS: egy sor — a kulcsokat rendezi.
+    expect(
+      dedupePriceListItems([JSON.parse(a), JSON.parse(b)] as Array<Record<string, unknown>>).items,
+    ).toHaveLength(1)
+  })
+
   it('idempotens — másodszor futtatva semmi nem változik és nincs új audit-sor', () => {
     futtasdA0010Migraciot(sqlite)
     const elso = Object.fromEntries(Object.keys(EREDETI).map((id) => [id, tetelek(id)]))

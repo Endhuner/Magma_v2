@@ -41,12 +41,13 @@ import {
   Trash,
   Warning,
 } from '@phosphor-icons/react'
+import { type OrderPiecePrices } from '@produktivpro/contracts'
 import { KeresoValaszto, type KeresoElem } from '@/components/KeresoValaszto'
 import { OldalsavPanel } from '@/components/OldalsavPanel'
 import { TablaAllapotSor } from '@/components/TablaAllapotSor'
 import { BTN, BTN2, FLD, TD, TH } from '@/components/tabla'
 import { apiFetch } from '@/lib/apiFetch'
-import { useCanWrite } from '@/lib/permissions'
+import { useCanRead, useCanWrite } from '@/lib/permissions'
 import { keys, useCreate, useList, useRemove, useUpdate, type Versioned } from '@/lib/queries'
 import { queryClient } from '@/lib/queryClient'
 import { szamMezobe, szamMezobol } from '@/lib/szamMezo'
@@ -241,17 +242,41 @@ function szam(ertek: number | null | undefined): string {
   return ertek === null || ertek === undefined ? '—' : ertek.toLocaleString('hu-HU')
 }
 
+/** Egész eurós összeg a lista aljára (a darabár hat tizedese ide sok lenne). */
+function eurOsszeg(ertek: number): string {
+  return `${Math.round(ertek).toLocaleString('hu-HU')} €`
+}
+
+/** Árlistás €/db, hat tizedessel. `undefined` = nem párosul árlistára → kötőjel. */
+function euroDb(ertek: number | undefined): string {
+  if (ertek === undefined) return '—'
+  return `${ertek.toLocaleString('hu-HU', { minimumFractionDigits: 6, maximumFractionDigits: 6 })} €`
+}
+
+/**
+ * A cella MÁSODIK paramétere: minden, ami nem a soron van, hanem külön
+ * végpontból jön. SZÁNDÉKOSAN egy objektum, nem több pozicionális paraméter —
+ * a második ilyen forrásnál (ár) a pozicionális lista már olvashatatlan lenne,
+ * és minden új forrás megint minden cellát átírna.
+ */
+interface CellaKontextus {
+  /** A rendelés VALÓS szállított összege (59. döntés) — `undefined`, ha a
+   *  summary nem érhető el (jog-hiba, hálózat, betöltés). */
+  szallitott?: number
+  /** Árlistás darabár és munkadíj (68. döntés) — `undefined`, ha a rendelés
+   *  NEM párosul árlistára. Ez nem hiány, hanem adat: nincs ára, nem ingyenes. */
+  ar?: OrderPiecePrices
+}
+
 /**
  * Oszlop-azonosító → cella. A `cimke` és a sorrend az `OSZLOPOK`-ból jön; itt
  * csak az van, amit a séma nem tud megmondani: a cella osztálya és tartalma.
  *
- * A második paraméter a rendelés VALÓS szállított összege a shipped-summary-ból
- * (59. döntés) — `undefined`, amíg/ha a summary nem érhető el. Csak a
- * `szallitott` oszlop használja; a többi cella a sorból él.
+ * A legtöbb cella a sorból él, és a kontextust figyelmen kívül hagyja.
  */
 const CELLA: Record<
   OszlopId,
-  { osztaly: string; ertek: (sor: Rendeles, szallitott: number | undefined) => ReactNode }
+  { osztaly: string; ertek: (sor: Rendeles, ctx: CellaKontextus) => ReactNode }
 > = {
   status: {
     osztaly: '',
@@ -287,11 +312,16 @@ const CELLA: Record<
   },
   material: { osztaly: 'text-fg-2', ertek: (s) => s.material || '—' },
   amountPc: { osztaly: 'num text-right', ertek: (s) => szam(s.amountPc) },
+  // Az ár-cellák: `ar === undefined` → kötőjel, NEM nulla. A felmérés 11
+  // párosítatlan rendelése valóban árazatlan, nem ingyenes. Hat tizedes,
+  // magyar formátum — a v3 „Aktuális árak" oldalának alakja.
+  darabar: { osztaly: 'num text-right', ertek: (_s, { ar }) => euroDb(ar?.currentPerPiece) },
+  munkadij: { osztaly: 'num text-right', ertek: (_s, { ar }) => euroDb(ar?.laborPerPiece) },
   szallitott: {
     osztaly: 'num text-right',
     // Summary nélkül (jog-hiba, hálózati hiba, betöltés) kötőjel — NEM
     // heurisztika; betöltött summary-ban nem szereplő rendelés: 0 szállított.
-    ertek: (s, szallitott) => {
+    ertek: (s, { szallitott }) => {
       if (szallitott === undefined) return '—'
       // TÚLSZÁLLÍTÁS: örökölt, mennyiség nélküli jegynél a szerver a rendelt
       // darabot tekinti szállítottnak — ha a rendelt azóta csökkent, a nyers
@@ -394,6 +424,23 @@ export function RendelesekPage(): ReactElement {
     queryFn: () => apiFetch<Record<string, number>>('/delivery-notes/shipped-summary'),
   })
   const szallitasSummary = szallitasOsszesito.data
+  // ÁR-OSZLOPOK (68. döntés). A jogot külön erőforrás adja (`price-lists`),
+  // nem a lapé (`orders`) — ha nincs meg, a lekérdezés el sem indul, és a két
+  // oszlop az oszlop-választóban sem jelenik meg: örökké kötőjeles oszlopot
+  // nem kínálunk fel. A kulcs a `price-lists` resource-prefixszel kezdődik,
+  // így az SSE-invalidálás (24. döntés) anyagár-mentéskor ezt is frissíti.
+  const latArat = useCanRead('price-lists')
+  const arLekerdezes = useQuery({
+    queryKey: [...keys.resource('price-lists'), 'order-prices'],
+    queryFn: () =>
+      apiFetch<{
+        prices: Record<string, OrderPiecePrices>
+        parositott: number
+        parositatlan: number
+      }>('/price-lists/order-prices'),
+    enabled: latArat,
+  })
+  const arak = arLekerdezes.data?.prices
   const vevok = useList<VevoOpcio>('customers', { sort: 'name', limit: 500 })
   const termekek = useList<TermekOpcio>('products', { sort: 'productName', limit: 500 })
   // Az év-választó opciói SZŰRETLEN listából jönnek: a fő lekérdezés éppen az
@@ -410,12 +457,19 @@ export function RendelesekPage(): ReactElement {
   const evek = evekHataridobol(evekLista.data?.items ?? [])
 
   const items = data?.items ?? []
-  const oszlopok = oszlopNezet.oszlopok
+  // Jog nélkül a két ár-oszlop KIESIK a látható készletből is: egy korábban
+  // elmentett nézet (vagy egy szűkített jogosultság) különben örökké kötőjeles
+  // oszlopot rajzolna. A MENTETT nézetet nem írjuk át — a jog visszaadásakor
+  // visszajön.
+  const oszlopok = latArat
+    ? oszlopNezet.oszlopok
+    : oszlopNezet.oszlopok.filter((id) => id !== 'darabar' && id !== 'munkadij')
   // Az összesítő a LÁTHATÓ, szűrt halmazra számol — ld. `osszesito` fejléce.
-  const osszegzes = osszesito(items, oszlopok)
+  const osszegzes = osszesito(items, oszlopok, arak)
   // …és ha a szerver 500-as plafonja levágott sorokat, azt KIMONDJUK: az
   // anyagmennyiség alapján alapanyagot rendelnek, néma csonkolás nem fér bele.
   const csonkolva = data === undefined ? null : csonkolasUzenet(items.length, data.total)
+  const arOszlopLatszik = oszlopok.includes('darabar') || oszlopok.includes('munkadij')
   // A legördülő MENTETT készletet mutat, ha a látható oszlopok pontosan egy
   // készlettel egyeznek. Külön „aktív id"-t nem tárolunk: két érték helyett egy,
   // és nincs mit szinkronban tartani.
@@ -873,12 +927,13 @@ export function RendelesekPage(): ReactElement {
                 >
                   {oszlopok.map((id) => (
                     <td key={id} className={`${TD} ${CELLA[id].osztaly}`}>
-                      {CELLA[id].ertek(
-                        sor,
-                        szallitasSummary === undefined
-                          ? undefined
-                          : (szallitasSummary[sor.id] ?? 0),
-                      )}
+                      {CELLA[id].ertek(sor, {
+                        szallitott:
+                          szallitasSummary === undefined
+                            ? undefined
+                            : (szallitasSummary[sor.id] ?? 0),
+                        ar: arak?.[sor.id],
+                      })}
                     </td>
                   ))}
                 </tr>
@@ -897,6 +952,22 @@ export function RendelesekPage(): ReactElement {
           className="rounded-[var(--radius-lg)] border border-bad bg-bad-soft px-[14px] py-[10px] text-[13px] font-medium text-bad"
         >
           {csonkolva}
+        </p>
+      )}
+
+      {/* PÁROSÍTATLAN-JELZÉS (68. döntés): a szám a végpont `parositatlan`
+          mezőjéből jön — a SZERVER számolja a TELJES rendelés-halmazon, nem a
+          kliens becsli meg a térképből hiányzó kulcsokból (a lista szűrve van).
+          Csak akkor szólunk, ha az ár-oszlopok látszanak: különben egy nem
+          kért adat hiányáról panaszkodnánk. */}
+      {arOszlopLatszik && (arLekerdezes.data?.parositatlan ?? 0) > 0 && (
+        <p className="rounded-[var(--radius-lg)] border border-warn bg-warn-soft px-[14px] py-[10px] text-[13px] text-warn">
+          <strong>
+            {arLekerdezes.data?.parositatlan} rendelés nem párosul árlistára
+          </strong>{' '}
+          — ezeknél a darabár és a munkadíj üres. A párosítás a vevőnév és a
+          rajzszám alapján megy; ami nincs a vevő árlistáján, annak nincs
+          szerződéses darabára.
         </p>
       )}
 
@@ -967,6 +1038,23 @@ export function RendelesekPage(): ReactElement {
             </tfoot>
           </table>
         </div>
+        {/* RENDELT ÉRTÉK (68. döntés). A záró tagmondat NEM díszítés: enélkül a
+            szám a teljes szűrt halmazénak látszana, pedig csak a párosuló
+            rendelésekre igaz. */}
+        {osszegzes.ertek !== undefined && (
+          <p className="border-t border-border px-[14px] py-[10px] text-[13px]">
+            Rendelt érték:{' '}
+            <span className="num font-medium text-brand-ink">
+              {eurOsszeg(osszegzes.ertek.osszeg)}
+            </span>{' '}
+            <span className="text-fg-2">
+              (ebből munkadíj {eurOsszeg(osszegzes.ertek.munkadij)}) —{' '}
+              {osszegzes.ertek.parositott} párosuló rendelésre
+              {osszegzes.ertek.parositatlan > 0 &&
+                `, ${osszegzes.ertek.parositatlan} sor árlista nélkül`}
+            </span>
+          </p>
+        )}
       </details>
 
       <OldalsavPanel
@@ -1266,7 +1354,9 @@ export function RendelesekPage(): ReactElement {
         {oszlopPanel !== null && (
           <div className="flex flex-col gap-[20px]">
             <Csoport cim="Látható oszlopok">
-              {OSZLOPOK.map((o) => (
+              {OSZLOPOK.filter(
+                (o) => latArat || (o.id !== 'darabar' && o.id !== 'munkadij'),
+              ).map((o) => (
                 <label key={o.id} className="flex items-center gap-[9px] text-[14px]">
                   <input
                     type="checkbox"

@@ -218,10 +218,19 @@ export function pricesForOrder(
  * (kód-utótagos megnevezés, illetve a `6.50.10.00.20-W1L+R` alatti KÉT valódi
  * termék) így megmarad — azt ember dönti el, nem gép.
  *
- * A kulcs a kulcsnév szerint rendezett `JSON.stringify` — ugyanaz a szabály,
- * amit a `0010_arlista_duplikatumok.sql` a `GROUP BY json_each.value`-val
- * valósít meg; a két implementációt a valós három árlistán egy teszt köti
- * össze (`migrations.test.ts`).
+ * A kulcs a kulcsnév szerint RENDEZETT `JSON.stringify`. A `0010` migráció
+ * SQL-párja (`GROUP BY json_each.value`) a tétel NYERS JSON-szövegére csoportosít,
+ * ami kulcssorrend-FÜGGŐ — vagyis a két implementáció EGY pontban szándékosan
+ * eltér: `{a,b}` és `{b,a}` a TS-nek azonos, az SQL-nek KÉT sor.
+ *
+ * Ez az eltérés IRÁNYA a helyes: a TS a megengedőbb (többet von össze), az SQL
+ * az óvatosabb (kevesebbet töröl) — pénzügyi adatban a migráció ne törölhessen
+ * olyat, amit egy szövegbeli eltérés miatt a szem se lát azonosnak. A VALÓS
+ * adaton a kettő ugyanazt adja: mindkét író (a v3 Excel-import és az ETL)
+ * ugyanabból az objektum-alakból szerializál, tehát a kulcssorrend fix.
+ *
+ * Mindkét állítást a `migrations.test.ts` „0010" blokkja méri: az egyezést a
+ * három valós árlistán, az eltérést egy kulcssorrend-permutált tételpáron.
  */
 export function dedupePriceListItems<T>(items: readonly T[]): { items: T[]; removed: number } {
   const latott = new Set<string>()

@@ -169,11 +169,17 @@ export async function priceListsRoutes(app: FastifyInstance): Promise<void> {
           cikkszamDb.set(kulcs, (cikkszamDb.get(kulcs) ?? 0) + 1)
         }
 
-        for (const tetel of tetelek) {
+        for (const [sorszam, tetel] of tetelek.entries()) {
           const forras = resolveItemSource(tetel, pl.customer_name, index)
           const kulcs = normKey(tetel.partNumber)
           rows.push({
             listId: pl.id,
+            // A tétel HELYE a tárolt `items` tömbben — a jelölt sor törléséhez
+            // ez az egyetlen pontos azonosító. Névre/súlyra nem lehet: azok a
+            // terméktörzsből FELOLDOTT értékek, két azonos cikkszámú sor ugyanazt
+            // a nevet kaphatja. A törlő a listát újraolvassa, és ezt az indexet
+            // ejti ki — a verzió-fejléc őrzi, hogy közben ne mozduljon.
+            sorszam,
             customer: pl.customer_name,
             partNumber: tetel.partNumber,
             name: forras.name,

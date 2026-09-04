@@ -11,8 +11,14 @@
 --
 -- A SZABÁLY MÁSIK IMPLEMENTÁCIÓJA a `dedupePriceListItems`
 -- (packages/contracts/src/materialPriceCalc.ts) — az ETL-nek KELL, mert a
--- migrációk a sorok betöltése ELŐTT futnak. A kettőt a `migrations.test.ts`
--- „0010" blokkja köti össze: ugyanaz a bemenet, ugyanaz a kimenet.
+-- migrációk a sorok betöltése ELŐTT futnak. A kettő a VALÓS adaton ugyanazt
+-- adja (ezt a `migrations.test.ts` „0010" blokkja méri a három árlistán), de
+-- EGY pontban szándékosan eltér: ez a `GROUP BY` a tétel NYERS JSON-szövegére
+-- csoportosít, tehát kulcssorrend-FÜGGŐ, a TS-kulcs viszont rendezi a
+-- kulcsneveket. `{a,b}` és `{b,a}` a TS-nek azonos, ITT két külön sor. Az
+-- eltérés iránya a helyes: pénzügyi adatban a migráció legyen az ÓVATOSABB.
+-- Élesben nem jelentkezik: mindkét író ugyanabból az objektum-alakból
+-- szerializál, tehát a kulcssorrend fix — a különbséget külön teszt rögzíti.
 --
 -- A SORREND: a json_group_array a beágyazott SELECT sorrendjében gyűjt, az
 -- pedig az első előfordulás kulcsa (k) szerint rendez — a megmaradó tételek

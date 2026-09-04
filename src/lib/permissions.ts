@@ -84,3 +84,18 @@ export function useCanWrite(resource: PermissionResource): boolean {
   const levels = useLevels()
   return levels !== null && levelAllows(levels[resource], 'write')
 }
+
+/**
+ * Olvashatja-e a felhasználó ezt az erőforrást — a `useCanWrite` párja,
+ * ugyanazzal a ZÁRVA BUKÁSSAL (`levels === null` → `false`).
+ *
+ * Nem a menü-elrejtés helyettesítője (azt a `RequireRole` és a nav `resource`
+ * mezője adja), hanem az OLDALON BELÜLI kiegészítő adatokhoz kell: a
+ * Rendelések listáján az árlistás darabár- és munkadíj-oszlop más erőforrás
+ * (`price-lists`), mint maga a lap (`orders`). Enélkül a képernyő egy örökké
+ * kötőjeles oszlopot kínálna fel, és 403-ba futó lekérdezést indítana.
+ */
+export function useCanRead(resource: PermissionResource): boolean {
+  const levels = useLevels()
+  return levels !== null && levelAllows(levels[resource], 'read')
+}
