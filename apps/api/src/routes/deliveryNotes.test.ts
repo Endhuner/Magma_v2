@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { FastifyInstance } from 'fastify'
 import { getSqlite } from '../db/connection.js'
+import { ensureSequenceStamped } from '../lib/sequenceStamp.js'
 import { buildTestApp } from '../test/helpers.js'
 
 let app: FastifyInstance
@@ -369,5 +370,106 @@ describe('delivery-notes CRUD (gyár) + kiegészítők', () => {
     const summary = res.json() as Record<string, number>
     expect(summary['rend-b']).toBe(500) // örökölt jegy = teljes szállítás
     expect(summary['rend-a']).toBe(100) // a kísérő SZL viszi; a CMR nem duplázza
+  })
+})
+
+/* ========================================================================= *
+ * BIZTONSÁGI FELMÉRÉS — bizonylat-hamisítás (F1, F2) és a selejt-rés (F3).
+ * A lépéssorok a futó rendszeren mért támadásokból származnak.
+ * ========================================================================= */
+
+describe('BIZTONSÁG — a bizonylat-azonosság KIZÁRÓLAG a pecsételő úton születhet', () => {
+  it('F1: POST /delivery-notes (nyers CRUD) hamis sorszámmal/pillanatképpel NEM hoz létre jegyet', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/delivery-notes',
+      payload: {
+        type: 'delivery',
+        sequenceNumber: 'SZL0001',
+        customer: 'HAMIS DUP',
+        orderIds: '[]',
+        issueDate: '2026-09-04',
+        customerTaxNumber: '11111111-1-11',
+        senderName: 'HAMIS FELADO',
+        customerSnapshotAt: '2026-09-04T00:00:00.000Z',
+      },
+    })
+    expect(res.statusCode).toBe(403)
+    expect(res.json().error.message).toMatch(/kiállítás/i)
+    expect(noteCount()).toBe(0)
+  })
+
+  it('F1: a duplikált sorszám sem megy át — valódi jegy mellé nyers CRUD-dal ugyanaz a szám', async () => {
+    const kiallitas = await issue({
+      type: 'delivery', orderIds: ['rend-a'], issueDate: '2026-09-03',
+      shipped: { 'rend-a': { qtyPc: 10 } },
+    })
+    expect(kiallitas.statusCode).toBe(201)
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/delivery-notes',
+      payload: { type: 'cmr', sequenceNumber: 'CMR9999', customer: 'HAMIS', orderIds: '[]' },
+    })
+    expect(res.statusCode).toBe(403)
+    expect(noteCount()).toBe(1)
+  })
+
+  it('F2: pecsételt jegy issueDate-je NEM írható át — visszadátumozás zárva', async () => {
+    const kiallitas = await issue({
+      type: 'delivery', orderIds: ['rend-a'], issueDate: '2026-09-04',
+      shipped: { 'rend-a': { qtyPc: 10 } },
+    })
+    const { note } = kiallitas.json() as { note: { id: string } }
+    // Pecsét: az EGYETLEN út, ahogy a jegy sorszámot kap (50. döntés).
+    const seq = ensureSequenceStamped(note.id, 'delivery', { userId: null, userName: 'teszt', requestId: null }, true, null)
+    expect(seq).toMatch(/^SZL\d{4,}$/)
+    const stamped = noteRow(note.id)
+
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/delivery-notes/${note.id}`,
+      headers: { 'x-if-unmodified-since': String(stamped.updated_at) },
+      payload: { issueDate: '2019-05-05' },
+    })
+    expect(res.statusCode).toBe(403)
+    expect(res.json().error.message).toMatch(/kiállított/i)
+    expect(noteRow(note.id).issue_date).toBe('2026-09-04')
+    expect(noteRow(note.id).sequence_number).toBe(seq)
+  })
+
+  it('F3: a selejt NEM fogyasztja a szállítási plafont — a jegy a teljes mennyiséget levonja', async () => {
+    // 1) gyártás 300 db (rend-a, amountPc = 300), készlet 500 → 800
+    const shift1 = await app.inject({
+      method: 'POST', url: '/api/v1/shifts',
+      payload: { orderId: 'rend-a', date: '2026-09-01', shift: 'de', startShots: 0, endShots: 300 },
+    })
+    expect(shift1.statusCode).toBe(201)
+    expect(itemQty('t-a')).toBe(800)
+
+    // 2) selejt 100 db (a termékben ez az EGYETLEN út: shiftId nélkül)
+    const selejt = await app.inject({
+      method: 'POST', url: '/api/v1/defects',
+      payload: { orderId: 'rend-a', quantity: 100, reason: 'törés' },
+    })
+    expect(selejt.statusCode).toBe(201)
+    expect(itemQty('t-a')).toBe(700)
+
+    // 3) pótló gyártás 100 db
+    const shift2 = await app.inject({
+      method: 'POST', url: '/api/v1/shifts',
+      payload: { orderId: 'rend-a', date: '2026-09-02', shift: 'de', startShots: 0, endShots: 100 },
+    })
+    expect(shift2.statusCode).toBe(201)
+    expect(itemQty('t-a')).toBe(800)
+
+    // 4) a teljes rendelés kiszállítása — hiány NÉLKÜL, TELJES levonással
+    const kiallitas = await issue({
+      type: 'delivery', orderIds: ['rend-a'], issueDate: '2026-09-04',
+      shipped: { 'rend-a': { qtyPc: 300 } },
+    })
+    expect(kiallitas.statusCode).toBe(201)
+    expect((kiallitas.json() as { shortages: unknown[] }).shortages).toEqual([])
+    // 800 − 300 = 500; a hibás plafon (300 − 100 selejt) csak 200-at vont volna.
+    expect(itemQty('t-a')).toBe(500)
   })
 })

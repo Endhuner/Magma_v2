@@ -24,6 +24,7 @@ import { auditActorFrom } from '../lib/auditService.js'
 import { requireAuth } from '../lib/authGuards.js'
 import { registerCrudRoutes } from '../lib/crudFactory.js'
 import { ShortageNeedsConfirmation, issueDeliveryNote } from '../lib/deliveryService.js'
+import { ForbiddenError } from '../lib/errors.js'
 import { requirePermission } from '../lib/permissions.js'
 
 const issueBodySchema = z
@@ -64,6 +65,31 @@ export async function deliveryNotesRoutes(app: FastifyInstance): Promise<void> {
       })
       .partial()
       .strict(),
+    // NYERS LÉTREHOZÁS ZÁRVA (biztonsági felmérés, bizonylat F1 / bemenet F1).
+    // A gyár POST-ja a generált insert-sémán át MINDEN oszlopot engedett —
+    // sorszámot, vevő-/feladó-pillanatképet, sablon-kötést, pillanatkép-
+    // jelölőt —, tehát a pecsételés (`sequenceStamp.ts`, az egyetlen
+    // tranzakcionális út) megkerülésével tetszőleges, akár DUPLIKÁLT sorszámú
+    // bizonylat született, készlet-levonás és sorszám-foglalás nélkül. A jegy
+    // KIZÁRÓLAG a kiállításból (`POST /delivery-notes/issue`) jöhet létre; az
+    // azonosság-mezőket ott a pecsét írja. A kliens sem hív nyers POST-ot.
+    beforeCreate: () => {
+      throw new ForbiddenError(
+        'Szállítólevél/CMR csak kiállítással jöhet létre (POST /delivery-notes/issue) — a sorszámot és a pillanatképet a kiállítás pecsételi.',
+      )
+    },
+    // A KIÁLLÍTOTT (pecsételt) jegy dátuma sem írható át (bizonylat F2): a
+    // sorszám-pecsét pont a visszamenőleges módosítás ellen véd, az issueDate
+    // pedig a szűkített PATCH-sémán át rés volt — adó- és vámügyileg lényeges
+    // mező, amiből a nyomtatvány kiállítási ÉS szállítási dátuma is derül.
+    beforeUpdate: (before, patch) => {
+      const stamped = String(before.sequenceNumber ?? '') !== ''
+      if (stamped && patch.issueDate !== undefined && patch.issueDate !== before.issueDate) {
+        throw new ForbiddenError(
+          'A kiállított (sorszámmal pecsételt) bizonylat dátuma nem módosítható.',
+        )
+      }
+    },
     auditEntity: 'deliveryNote',
     jsonFields: ['orderIds', 'exportData', 'extraItems', 'recipient', 'shippedQuantities'],
     nameField: 'sequenceNumber',

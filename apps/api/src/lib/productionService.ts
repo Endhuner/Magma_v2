@@ -533,7 +533,11 @@ export function saveDefect(input: DefectSaveInput, actor: AuditActor): DefectRow
         id, order.id, input.shiftId ?? null, input.quantity, input.reason,
         input.date ?? isoDate(new Date()), actor.userId, now, now,
       )
-    pushInventoryEvent(events, bookInventory(order, product, -input.quantity, 0, 'out', input.shiftId ?? null, actor))
+    // A selejt-sor JELÖLVE megy a készlet-naplóba (v3-formátum) — a
+    // `netDeductedForOrder` csak így tudja megkülönböztetni a SZÁLLÍTÁS-tól:
+    // jelöletlenül a selejt elfogyasztotta a szállítási plafont (F3).
+    const selejtNote = `Selejt (${input.date ?? isoDate(new Date())}, ${input.quantity} db) — ${input.reason}`
+    pushInventoryEvent(events, bookInventory(order, product, -input.quantity, 0, 'out', input.shiftId ?? null, actor, selejtNote))
     recordAudit(
       {
         entityType: 'defect',
@@ -581,7 +585,7 @@ export function updateDefect(current: DefectRow, patch: DefectPatchInput, actor:
     const delta = newQuantity - current.quantity
     if (delta !== 0) {
       const order = loadOrder(current.order_id)
-      pushInventoryEvent(events, bookInventory(order, loadProduct(order.product_id), -delta, 0, delta > 0 ? 'out' : 'in', current.shift_id, actor))
+      pushInventoryEvent(events, bookInventory(order, loadProduct(order.product_id), -delta, 0, delta > 0 ? 'out' : 'in', current.shift_id, actor, `Selejt javítás (${newQuantity} db) — ${patch.reason ?? current.reason}`))
     }
     recordAudit(
       {
@@ -622,7 +626,7 @@ export function deleteDefect(id: string, actor: AuditActor): void {
       )
       .get(row.order_id) as OrderRow | undefined
     if (order !== undefined) {
-      pushInventoryEvent(events, bookInventory(order, loadProduct(order.product_id), row.quantity, 0, 'in', row.shift_id, actor))
+      pushInventoryEvent(events, bookInventory(order, loadProduct(order.product_id), row.quantity, 0, 'in', row.shift_id, actor, `Selejt visszavét (${row.quantity} db) — ${row.reason}`))
     }
     moveToTrash({ entityType: 'defect', entityId: id, actor }, sqlite)
     events.push(['defects', 'delete', id])

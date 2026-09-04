@@ -136,6 +136,12 @@ export function bookInventory(
   type: 'in' | 'out',
   shiftId: string | null,
   actor: AuditActor,
+  /**
+   * A tranzakció-sor FORRÁS-jelölője (v3-formátum: 'Selejt (…)', 'Szállító …').
+   * A `netDeductedForOrder` ebből tudja, hogy a sor NEM szállítás — üresen
+   * hagyva a sor a régi, jelöletlen alakot kapja (műszak-könyvelés).
+   */
+  notes = '',
 ): string | undefined {
   if (product !== undefined && product.auto_update_inventory === 0) return undefined
   const sqlite = getSqlite()
@@ -178,11 +184,11 @@ export function bookInventory(
   sqlite
     .prepare(
       `INSERT INTO inventory_transactions (id, inventory_item_id, type, quantity, order_id, shift_id, notes, user_id, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, '', ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     // Az előjel a sorban marad: 'in' pozitív bevét (javításnál lehet negatív
     // delta is), 'out' a kivét abszolút darabszáma — az irányt a type mondja.
-    .run(randomUUID(), item.id, type, type === 'out' ? Math.abs(pieceDelta) : pieceDelta, order.id, shiftId, actor.userId, nowIso())
+    .run(randomUUID(), item.id, type, type === 'out' ? Math.abs(pieceDelta) : pieceDelta, order.id, shiftId, notes, actor.userId, nowIso())
 
   auditQuantityChange(item.id, item.product_name, item.quantity, item.quantity + pieceDelta, actor)
   return item.id
@@ -194,12 +200,23 @@ export function bookInventory(
  * szállítás-forrás jelölője. Az árva (törölt tételre mutató) sorok
  * BELESZÁMÍTANAK — a plafon így csak kisebb lehet, dupla levonás nem
  * születhet (biztonságos irány; a v3 is így számolt).
+ *
+ * BIZTONSÁGI JAVÍTÁS (keszlet-pénz F3): a `shift_id IS NULL` MAGÁBAN nem elég
+ * jelölő — a SELEJT is műszak nélkül könyvelhet ugyanarra a rendelésre, és így
+ * némán elfogyasztotta a szállítási plafont: a jegy kevesebbet vont le, mint
+ * amennyit dokumentált, a különbség fantom-készletként bennmaradt. A selejt-
+ * sorokat ezért a v3 óta élő 'Selejt…' jelölő zárja ki (a v4 ezt a
+ * `bookInventory` `notes` paraméterén írja; a v3-ból örökölt sorok formátuma
+ * ugyanez: 'Selejt (dátum, N db) — indok'). A szállítás-sorok jelölője
+ * 'Szállító…' / 'Szállítólevél…' — a jelöletlen (örökölt) sorok továbbra is
+ * beleszámítanak, tehát a javítás nem tud dupla levonást teremteni.
  */
 export function netDeductedForOrder(orderId: string): number {
   const row = getSqlite()
     .prepare(
       `SELECT COALESCE(SUM(CASE type WHEN 'out' THEN quantity WHEN 'in' THEN -quantity ELSE 0 END), 0) AS n
-         FROM inventory_transactions WHERE order_id = ? AND shift_id IS NULL`,
+         FROM inventory_transactions
+        WHERE order_id = ? AND shift_id IS NULL AND notes NOT LIKE 'Selejt%'`,
     )
     .get(orderId) as { n: number }
   return Math.max(0, row.n)
