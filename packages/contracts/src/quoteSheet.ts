@@ -46,6 +46,32 @@
  * 10. Az `U8: 0,117` (az utómunka-lap `F2`-je kézzel odaírva) helyett a soron
  *     élő `postProcessEur` mező.
  *
+ * ---------------------------------------------------------------------------
+ * 10. KÖR — a tulajdonos három árazási opciója (2026-09-05, 74–76. döntés)
+ *
+ * Mindhárom ÚJ mező úgy van bekötve, hogy az **alapértéke a mai viselkedés**:
+ * `marginRate = 0`, `toolInPiecePrice = false`, `setupFeeEur = 0`. Ez nem
+ * kényelmi döntés, hanem a fagyasztás (70. döntés) következménye: egy MÁR
+ * KIADOTT ajánlat `calc` blobjában és `items` sorain ezek a mezők nincsenek
+ * ott, tehát a defaultjuk dönti el, változik-e a száma. Nem változik.
+ *
+ *  - **Haszonkulcs (74.)**: ajánlat-szintű, a TELJES önköltségre vetül — abba a
+ *    beépített szerszám-hányad is beleértve. Egy darabár EGY kulccsal
+ *    számolódik; két különböző haszonkulcs egy áron belül nem magyarázható el
+ *    sem a vevőnek, sem annak, aki a lapot ellenőrzi. A KÜLÖN tételként
+ *    maradó szerszámár viszont haszonkulcs NÉLKÜL megy: az a szerszámkészítő
+ *    átmenő ára, amit a tulajdonos kézzel ír be — oda a haszon már bele van
+ *    árazva, a rávetítés néma dupla terhelés lenne.
+ *  - **Szerszám a darabárban (75.)**: SORONKÉNTI kapcsoló + saját elszámolási
+ *    darabszám. A szerszám soronkénti tulajdonság (a két valós Excel-sor KÉT
+ *    külön szerszám), ezért ajánlat-szintű alapérték-mező nem épül: az egy
+ *    második igazság lenne egy két-soros lapon.
+ *  - **Felrakási díj (76.)**: fej-szintű €/ALKALOM, a darabárba NEM vetül és az
+ *    éves árbevételben SINCS benne. A tulajdonos „alkalom"-ról beszélt, a v3
+ *    füzet is €/alkalom-ot ír, és darabra osztani csak egy alkalmankénti
+ *    mennyiséggel lehetne, amit nem mérünk (ezt a 9. kör már elutasította).
+ * ---------------------------------------------------------------------------
+ *
  * ponytail: az utómunka és a bevonat EGY-EGY szám a soron, nem `operations[]`
  * tömb. A mennyezet: több utómunka-lépést (menet + csomagolás + …) kézzel kell
  * összeadni, és a Kalkulátor oldalról kézzel átírni — pontosan úgy, ahogy ma az
@@ -120,6 +146,21 @@ export const quoteRowSchema = z
     toolHotRunnerEur: z.number().nonnegative(),
     /** Próbaöntés (T0/T1) — az EGYETLEN tétel az Excel oszlopain FELÜL. */
     toolTrialEur: z.number().nonnegative(),
+
+    /**
+     * A szerszámár BELE-épül-e a darabárba (75. döntés, 2026-09-05).
+     *
+     * `.default(false)` — MENTETT sorokban nincs ilyen mező, és a mai
+     * viselkedés (külön tétel) az alapértelmezés: egy kiadott ajánlat száma
+     * nem változhat meg attól, hogy az opció megépült.
+     */
+    toolInPiecePrice: z.boolean().default(false),
+    /**
+     * Elszámolási darabszám a beépítéshez. **0 = a sor éves mennyisége.**
+     * Külön mező, mert az amortizáció osztója a ténylegesen LEHÍVOTT
+     * mennyiség, ami nem feltétlenül az éves prognózis.
+     */
+    toolAmortQty: z.number().nonnegative().default(0),
   })
   .strict()
 
@@ -142,10 +183,29 @@ export const quoteHeadSchema = z
     defaultMpbEurPerKg: z.number().nonnegative(),
     /** Az ajánlat anyagár-bázisa (€/kg) — Csaba `AG1` = 3,57. */
     mpbEurPerKg: z.number().positive(),
+
+    /**
+     * Haszonkulcs — AJÁNLAT-SZINTŰ, a tulajdonos szó szerinti kérése
+     * („Igen, ajánlat-szinten", 2026-09-05, 74. döntés). Tizedes tört: 0,15 =
+     * 15%. `.default(0)`, mert a MENTETT ajánlatok blobjában nincs — és 0-val
+     * a számaik betűre ugyanazok maradnak.
+     */
+    marginRate: z.number().nonnegative().default(0),
+    /**
+     * Felrakási díj €/ALKALOM (76. döntés). A darabárba NEM vetül: nem tudjuk,
+     * hány alkalom lesz. 0 = nincs az ajánlatban.
+     */
+    setupFeeEur: z.number().nonnegative().default(0),
   })
   .strict()
 
-export type QuoteSheetHead = QuoteCalcSettings & { mpbEurPerKg: number }
+export type QuoteSheetHead = QuoteCalcSettings & {
+  mpbEurPerKg: number
+  /** Haszonkulcs tizedes törtként (0,15 = 15%). */
+  marginRate: number
+  /** Felrakási díj €/alkalom — a darabáron KÍVÜL. */
+  setupFeeEur: number
+}
 
 /** Egy kiszámolt tételsor. A számolt oszlopok NEM tárolódnak (70. döntés). */
 export interface QuoteRowResult {
@@ -154,13 +214,34 @@ export interface QuoteRowResult {
   materialPerPieceEur: number
   /** Excel `T`: öntési munkadíj/db (€) — a ciklusidőt SZÁNDÉKOSAN nem használja. */
   laborPerPieceEur: number
-  /** Excel `W`: darab ár össz (€) = anyagár + munkadíj + utómunka + bevonat. */
+  /**
+   * ÖNKÖLTSÉG/db (€) = Excel `W` (anyagár + munkadíj + utómunka + bevonat),
+   * PLUSZ a beépített szerszám-hányad, ha a sor úgy van kapcsolva.
+   */
+  costPerPieceEur: number
+  /** Haszon/db (€) = önköltség × haszonkulcs. 0%-nál 0. */
+  marginPerPieceEur: number
+  /** ELADÁSI ár/db (€) = önköltség + haszon. 0% haszonkulcsnál = az Excel `W`. */
   piecePriceEur: number
-  /** A szerszám-bontás összege (€) — KÜLÖN tétel, a darabárban nincs benne. */
+  /** A szerszám-bontás TELJES összege (€) — a módtól függetlenül. */
   toolPriceEur: number
+  /** A KÜLÖN tételként maradó szerszámár (€) — beépített módban 0. */
+  toolSeparateEur: number
+  /** A darabárba épített szerszám-hányad (€/db) — kikapcsolva 0. */
+  toolPerPieceEur: number
+  /** Az elszámolási darabszám, amivel ténylegesen osztottunk (kikapcsolva 0). */
+  toolAmortQty: number
+  /**
+   * A TÉNYLEGESEN érvényesült mód, kiírásra: a nyomtatott ajánlaton ez nem
+   * lehet kétséges. Elszámolási darabszám nélkül `false`, akkor is, ha a sor
+   * kapcsolója be van kapcsolva.
+   */
+  toolInPiecePrice: boolean
   /** Excel `X`: éves öntési munkadíj (€). */
   yearlyLaborEur: number
-  /** Éves árbevétel (€) = darabár × éves mennyiség. */
+  /** Éves önköltség (€) = önköltség/db × éves mennyiség. */
+  yearlyCostEur: number
+  /** Éves árbevétel (€) = ELADÁSI darabár × éves mennyiség. */
   yearlyRevenueEur: number
   /** Éves anyagigény (kg), leégéssel. */
   yearlyMaterialKg: number
@@ -181,7 +262,14 @@ export interface QuoteRowResult {
 
 /** Az ajánlat-szintű összesítő sáv (az Excel `X`/`AD` duplikátuma helyett). */
 export interface QuoteSheetTotals {
+  /** A KÜLÖN tételként kiszámlázott szerszámár — a beépített sorok nincsenek benne. */
   toolPriceEur: number
+  /** A DARABÁRBA épített sorok szerszámára — hogy a kettő össze legyen mérhető. */
+  toolInPriceEur: number
+  /** Éves önköltség (€) — a fedezet másik fele. */
+  yearlyCostEur: number
+  /** Éves haszon (€) = árbevétel − önköltség. */
+  yearlyMarginEur: number
   yearlyRevenueEur: number
   yearlyLaborEur: number
   yearlyMaterialKg: number
@@ -213,24 +301,54 @@ export function calcQuoteRow(row: QuoteRow, head: QuoteSheetHead): QuoteRowResul
     head,
   )
 
-  // Excel W = S + T + V + U. A szerszámár NINCS benne — külön tétel.
-  const piecePriceEur =
-    alap.materialPerPieceEur + alap.laborPerPieceEur + row.postProcessEur + row.coatingEur
+  // A TELJES bontás — az Excel `G2 = J2 + L2` a csúszkát és a melegcsatornát
+  // kihagyja; üres M és N mellett az eredmény azonos (8500 €).
+  const toolPriceEur =
+    row.toolBlockEur +
+    row.toolMachiningEur +
+    row.toolSlideEur +
+    row.toolHotRunnerEur +
+    row.toolTrialEur
+
+  // 75. döntés: a szerszám a darabárba építhető, SORONKÉNT. Az osztó a saját
+  // elszámolási darabszám, alapból a sor éves mennyisége; ha egyik sincs, a
+  // hányad 0 — nullával nem osztunk, és nem adunk `Infinity` darabárat.
+  const toolAmortQty = row.toolInPiecePrice ? row.toolAmortQty || row.yearlyQty : 0
+  const toolPerPieceEur = toolAmortQty > 0 ? toolPriceEur / toolAmortQty : 0
+  /**
+   * A TÉNYLEGES mód. A kapcsoló önmagában nem elég: darabszám nélkül nincs mire
+   * elosztani, és ha ilyenkor a szerszámat a külön tételből is kivennénk, a
+   * teljes szerszámár NÉMÁN eltűnne az ajánlatból. Darabszám nélkül tehát marad
+   * külön tétel — a lap pedig kiírja, hogy a kapcsoló nem érvényesült.
+   */
+  const beepitve = toolPerPieceEur > 0
+
+  // Excel W = S + T + V + U — plusz a beépített szerszám-hányad. Ez az
+  // ÖNKÖLTSÉG; az eladási ár ebből a haszonkulccsal jön (74. döntés).
+  const costPerPieceEur =
+    alap.materialPerPieceEur +
+    alap.laborPerPieceEur +
+    row.postProcessEur +
+    row.coatingEur +
+    toolPerPieceEur
+  const marginPerPieceEur = costPerPieceEur * head.marginRate
+  const piecePriceEur = costPerPieceEur + marginPerPieceEur
 
   return {
     id: row.id,
     materialPerPieceEur: alap.materialPerPieceEur,
     laborPerPieceEur: alap.laborPerPieceEur,
+    costPerPieceEur,
+    marginPerPieceEur,
     piecePriceEur,
-    // A TELJES bontás — az Excel `G2 = J2 + L2` a csúszkát és a melegcsatornát
-    // kihagyja; üres M és N mellett az eredmény azonos (8500 €).
-    toolPriceEur:
-      row.toolBlockEur +
-      row.toolMachiningEur +
-      row.toolSlideEur +
-      row.toolHotRunnerEur +
-      row.toolTrialEur,
+    toolPriceEur,
+    // Beépített módban a szerszám NEM megy külön tételként is: kétszer kérnénk el.
+    toolSeparateEur: beepitve ? 0 : toolPriceEur,
+    toolPerPieceEur,
+    toolAmortQty,
+    toolInPiecePrice: beepitve,
     yearlyLaborEur: alap.laborPerPieceEur * row.yearlyQty,
+    yearlyCostEur: costPerPieceEur * row.yearlyQty,
     yearlyRevenueEur: piecePriceEur * row.yearlyQty,
     yearlyMaterialKg: alap.yearlyMaterialKg,
     hoursForYearlyQty: alap.hoursForYearlyQty,
@@ -252,13 +370,20 @@ export function calcQuoteSheet(
   const kiszamolt = rows.map((r) => calcQuoteRow(r, head))
   const totals: QuoteSheetTotals = {
     toolPriceEur: 0,
+    toolInPriceEur: 0,
+    yearlyCostEur: 0,
+    yearlyMarginEur: 0,
     yearlyRevenueEur: 0,
     yearlyLaborEur: 0,
     yearlyMaterialKg: 0,
     hoursForYearlyQty: 0,
   }
   for (const r of kiszamolt) {
-    totals.toolPriceEur += r.toolPriceEur
+    totals.toolPriceEur += r.toolSeparateEur
+    totals.toolInPriceEur += r.toolInPiecePrice ? r.toolPriceEur : 0
+
+    totals.yearlyCostEur += r.yearlyCostEur
+    totals.yearlyMarginEur += r.yearlyRevenueEur - r.yearlyCostEur
     totals.yearlyRevenueEur += r.yearlyRevenueEur
     totals.yearlyLaborEur += r.yearlyLaborEur
     totals.yearlyMaterialKg += r.yearlyMaterialKg
@@ -300,5 +425,9 @@ export function parseQuoteHead(raw: unknown): QuoteSheetHead {
     workdaysPerMonth: pozitiv(o.workdaysPerMonth, d.workdaysPerMonth),
     defaultMpbEurPerKg: nemNegativ(o.defaultMpbEurPerKg, d.defaultMpbEurPerKg),
     mpbEurPerKg: pozitiv(o.mpbEurPerKg, d.defaultMpbEurPerKg),
+    // A 10. kör két új fej-mezője. A tartalék 0 — a MÁR MENTETT ajánlatok
+    // blobjában nincsenek benne, és 0-val a számaik betűre változatlanok.
+    marginRate: nemNegativ(o.marginRate, 0),
+    setupFeeEur: nemNegativ(o.setupFeeEur, 0),
   }
 }

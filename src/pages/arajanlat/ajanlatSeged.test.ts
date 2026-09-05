@@ -133,6 +133,24 @@ describe('sorbolBemenet — a mentett sor visszatöltése a mezőkbe', () => {
     expect(vissza).toEqual(eredeti)
   })
 
+  it('a szerszám-beépítés kapcsolója BOOLEAN marad az oda-vissza úton', () => {
+    // 10. kör: a kapcsoló SORONKÉNTI (75. döntés). Ha a mezők közti
+    // szöveg-oda-vissza „true"-vá vagy ''-vé mosná, a másolt sor rossz módban
+    // árazna — és a mentett ajánlat száma megváltozna.
+    const be = bemenetbolSor({ ...URES_SOR, id: 'r1', toolInPiecePrice: true, toolAmortQty: '50000' })
+    expect(be.toolInPiecePrice).toBe(true)
+    expect(be.toolAmortQty).toBe(50000)
+    const vissza = sorbolBemenet(be)
+    expect(vissza.toolInPiecePrice).toBe(true)
+    expect(vissza.toolAmortQty).toBe('50000')
+    expect(bemenetbolSor(vissza)).toEqual(be)
+  })
+
+  it('az ÜRES sor kikapcsolt beépítéssel indul — a mai viselkedés az alapértelmezés', () => {
+    expect(URES_SOR.toolInPiecePrice).toBe(false)
+    expect(bemenetbolSor(URES_SOR).toolInPiecePrice).toBe(false)
+  })
+
   it('a nulla mező ÜRESEN jön vissza — a félkész sor félkésznek látszik', () => {
     // A `weightG: 0` a „még nem írtam be" állapot: 0-t kiírva a mező
     // kitöltöttnek látszana, és a számolt cella 0 Ft-ot mondana.

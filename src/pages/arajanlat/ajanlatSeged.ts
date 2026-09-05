@@ -33,6 +33,8 @@ export interface Ajanlat extends Versioned {
   /** Szabad szöveges „Hivatkozás" — generált ajánlatszám NINCS (50. döntés). */
   number: string
   notes: string
+  /** Minimális rendelési tétel — SZABAD SZÖVEG (a `quotes.moq` oszlop). */
+  moq: string
   createdAt: string
   /** `QuoteRow[]`, de egy idegen rekord bármi lehet — a `sorokBol` őrzi. */
   items: unknown
@@ -65,8 +67,15 @@ export function kihagyottSorok(nyers: unknown): number {
   return nyers.length - sorokBol(nyers).length
 }
 
-/** Egy tételsor a felületen — minden mező szöveg (az `id` kivételével). */
-export type SorBemenet = { [K in keyof QuoteRow]: string }
+/**
+ * Egy tételsor a felületen — minden mező SZÖVEG, hogy a félkész bevitel is
+ * látszódjon. A kivétel a `boolean` (a szerszám-beépítés kapcsolója): egy
+ * pipából nincs „félkész" állapot, szöveggé mosva viszont a `'false'` igazzá
+ * válna a következő betöltéskor.
+ */
+export type SorBemenet = {
+  [K in keyof QuoteRow]: QuoteRow[K] extends boolean ? boolean : string
+}
 
 /**
  * A számmá alakítandó mezők. Explicit lista, mert a `bemenetbolSor` a bizalmi
@@ -86,6 +95,7 @@ const SZAM_MEZOK = [
   'toolSlideEur',
   'toolHotRunnerEur',
   'toolTrialEur',
+  'toolAmortQty',
 ] as const satisfies ReadonlyArray<keyof QuoteRow>
 
 export const URES_SOR: SorBemenet = {
@@ -107,6 +117,9 @@ export const URES_SOR: SorBemenet = {
   toolSlideEur: '',
   toolHotRunnerEur: '',
   toolTrialEur: '',
+  // A mai viselkedés az alapértelmezés: a szerszám KÜLÖN tétel (75. döntés).
+  toolInPiecePrice: false,
+  toolAmortQty: '',
 }
 
 /** Új sor-azonosító. A `crypto.randomUUID` régi böngészőkön hiányozhat. */
@@ -130,6 +143,7 @@ export function bemenetbolSor(b: SorBemenet): QuoteRow {
     toolSizeNote: b.toolSizeNote,
     note: b.note,
     machineName: b.machineName,
+    toolInPiecePrice: b.toolInPiecePrice,
   } as QuoteRow
   for (const mezo of SZAM_MEZOK) sor[mezo] = szam(b[mezo])
   return sor
@@ -149,6 +163,7 @@ export function sorbolBemenet(sor: QuoteRow): SorBemenet {
     toolSizeNote: sor.toolSizeNote,
     note: sor.note,
     machineName: sor.machineName,
+    toolInPiecePrice: sor.toolInPiecePrice,
   }
   for (const mezo of SZAM_MEZOK) b[mezo] = sor[mezo] === 0 ? '' : String(sor[mezo])
   return b

@@ -118,6 +118,8 @@ export function AjanlatiLapPage(): ReactElement {
   const [vevoNev, setVevoNev] = useState('')
   const [hivatkozas, setHivatkozas] = useState('')
   const [megjegyzes, setMegjegyzes] = useState('')
+  /** MOQ — szabad szöveg a `quotes.moq` oszlopban, a felrakási díj FELTÉTELE. */
+  const [moq, setMoq] = useState('')
   const [fej, setFej] = useState<QuoteSheetHead>(() => parseQuoteHead(''))
   const [sorok, setSorok] = useState<SorBemenet[]>([])
   const [piszkos, setPiszkos] = useState(false)
@@ -131,6 +133,7 @@ export function AjanlatiLapPage(): ReactElement {
     setVevoNev(rekord.customerName)
     setHivatkozas(rekord.number)
     setMegjegyzes(rekord.notes)
+    setMoq(rekord.moq)
     setFej(parseQuoteHead(rekord.calc))
     setSorok(sorokBol(rekord.items).map(sorbolBemenet))
     setKihagyott(kihagyottSorok(rekord.items))
@@ -154,6 +157,9 @@ export function AjanlatiLapPage(): ReactElement {
    */
   const szamoloFej: QuoteSheetHead = useMemo(
     () => ({
+      // A `...fej` ELÖL: a `beallitasErvenyes` a `QuoteCalcSettings`-et adja
+      // vissza, amiben a haszonkulcs és a felrakási díj nincs benne.
+      ...fej,
       ...beallitasErvenyes(fej),
       mpbEurPerKg: fej.mpbEurPerKg > 0 ? fej.mpbEurPerKg : fej.defaultMpbEurPerKg,
     }),
@@ -161,6 +167,8 @@ export function AjanlatiLapPage(): ReactElement {
   )
 
   const { rows, totals } = calcQuoteSheet(szamoloFej, sorok.map(bemenetbolSor))
+  /** Hány sorban érvényesült ténylegesen a szerszám-beépítés (75. döntés). */
+  const beepitettSorok = rows.filter((r) => r.toolInPiecePrice).length
 
   /**
    * A nem mentett piszkozat védelme lapelhagyáskor (frissítés, fül bezárása).
@@ -240,6 +248,7 @@ export function AjanlatiLapPage(): ReactElement {
           customerName: vevoNev,
           number: hivatkozas,
           notes: megjegyzes,
+          moq: moq,
           items: sorok.map(bemenetbolSor),
           calc: fej,
         },
@@ -396,7 +405,54 @@ export function AjanlatiLapPage(): ReactElement {
               className={NUM}
             />
           </Mezo>
+          {/* 74. döntés — a tulajdonos szó szerint: „Igen, ajánlat-szinten". */}
+          <Mezo label="Haszonkulcs (%)">
+            <input
+              type="number"
+              step="0.1"
+              value={Math.round(fej.marginRate * 1000) / 10}
+              onChange={(e) => fejetIr({ marginRate: szam(e.target.value) / 100 })}
+              disabled={!irhat}
+              className={NUM}
+            />
+          </Mezo>
         </div>
+
+        {/* 76. döntés — „kis mennyiség vagy minta esetén keletkező felrakási
+            díj". ALKALOM-díj: a darabárba NEM vetül. A MOQ mellette áll, mert
+            a kettő ugyanazt a helyzetet írja le. */}
+        <div className="flex flex-wrap gap-[12px]">
+          <Mezo label="Felrakási díj (€/alkalom)">
+            <input
+              type="number"
+              step="1"
+              value={fej.setupFeeEur === 0 ? '' : fej.setupFeeEur}
+              onChange={(e) => fejetIr({ setupFeeEur: szam(e.target.value) })}
+              disabled={!irhat}
+              placeholder="nincs"
+              className={NUM}
+            />
+          </Mezo>
+          <Mezo label="MOQ (min. rendelés)">
+            <input
+              value={moq}
+              onChange={(e) => {
+                setMoq(e.target.value)
+                setPiszkos(true)
+              }}
+              disabled={!irhat}
+              placeholder="opcionális, pl. 5000 db"
+              className={SZOV}
+            />
+          </Mezo>
+        </div>
+        {szamoloFej.setupFeeEur > 0 && (
+          <p className="text-[12px] text-fg-2">
+            A felrakási díj {hu(szamoloFej.setupFeeEur, 2)} € ALKALMANKÉNT, a darabáron KÍVÜL —
+            kis mennyiség vagy minta esetén. A darabárban és az éves árbevételben nincs benne, mert
+            az alkalmak száma előre nem ismert; az ajánlatba külön sorként írandó.
+          </p>
+        )}
 
         <div className="flex flex-col gap-[6px]">
           <span className={CIMKE}>Gépek</span>
@@ -511,6 +567,7 @@ export function AjanlatiLapPage(): ReactElement {
               <th className={`${TH} text-right`}>Bevonat €/db</th>
               <th className={`${TH} text-right`}>Anyagár €/db</th>
               <th className={`${TH} text-right`}>Munkadíj €/db</th>
+              <th className={`${TH} text-right`}>Önköltség €/db</th>
               <th className={`${TH} text-right`}>Darabár €/db</th>
               {szerszamNyitva && (
                 <>
@@ -520,6 +577,8 @@ export function AjanlatiLapPage(): ReactElement {
                   <th className={`${TH} text-right`}>Csúszka €</th>
                   <th className={`${TH} text-right`}>Melegcsat. €</th>
                   <th className={`${TH} text-right`}>Próbaöntés €</th>
+                  <th className={TH}>Darabárba</th>
+                  <th className={`${TH} text-right`}>Elszám. db</th>
                 </>
               )}
               <th className={`${TH} text-right`}>Szerszámár €</th>
@@ -561,12 +620,40 @@ export function AjanlatiLapPage(): ReactElement {
       {/* ------------------------------------------------------------ *
           ÖSSZESÍTŐ — a Csaba-lap X/AD oszlopa, helyes néven, EGYSZER
        * ------------------------------------------------------------ */}
-      <section className="flex flex-wrap gap-[18px] rounded-[var(--radius-lg)] border border-border bg-panel p-[14px]">
-        <Osszeg cimke="Szerszámár össz" ertek={`${hu(totals.toolPriceEur, 2)} €`} />
-        <Osszeg cimke="Éves árbevétel" ertek={`${hu(totals.yearlyRevenueEur, 2)} €`} />
-        <Osszeg cimke="Éves öntési munkadíj" ertek={`${hu(totals.yearlyLaborEur, 2)} €`} />
-        <Osszeg cimke="Éves anyagigény" ertek={`${hu(totals.yearlyMaterialKg, 1)} kg`} />
-        <Osszeg cimke="Éves gépóra" ertek={`${hu(totals.hoursForYearlyQty, 2)} h`} />
+      <section className="flex flex-col gap-[12px] rounded-[var(--radius-lg)] border border-border bg-panel p-[14px]">
+        <div className="flex flex-wrap gap-[18px]">
+          <Osszeg cimke="Szerszámár (külön tétel)" ertek={`${hu(totals.toolPriceEur, 2)} €`} />
+          {totals.toolInPriceEur > 0 && (
+            <Osszeg
+              cimke="Szerszámár a darabárban"
+              ertek={`${hu(totals.toolInPriceEur, 2)} €`}
+            />
+          )}
+          {szamoloFej.setupFeeEur > 0 && (
+            <Osszeg
+              cimke="Felrakási díj / alkalom"
+              ertek={`${hu(szamoloFej.setupFeeEur, 2)} €`}
+            />
+          )}
+          {/* ÖNKÖLTSÉG → FEDEZET → ÁRBEVÉTEL, ebben a sorrendben (74. döntés). */}
+          <Osszeg cimke="Éves önköltség" ertek={`${hu(totals.yearlyCostEur, 2)} €`} />
+          <Osszeg cimke="Éves fedezet" ertek={`${hu(totals.yearlyMarginEur, 2)} €`} />
+          <Osszeg cimke="Éves árbevétel" ertek={`${hu(totals.yearlyRevenueEur, 2)} €`} />
+          <Osszeg cimke="Éves öntési munkadíj" ertek={`${hu(totals.yearlyLaborEur, 2)} €`} />
+          <Osszeg cimke="Éves anyagigény" ertek={`${hu(totals.yearlyMaterialKg, 1)} kg`} />
+          <Osszeg cimke="Éves gépóra" ertek={`${hu(totals.hoursForYearlyQty, 2)} h`} />
+        </div>
+        {/* A lap MINDIG kimondja, milyen módban készült az ár. */}
+        <p className="text-[12px] text-fg-2">
+          {szamoloFej.marginRate > 0
+            ? `Az árak ${hu(szamoloFej.marginRate * 100, 1)}% haszonkulccsal készültek: a darabár az önköltség ${hu(1 + szamoloFej.marginRate, 3)}-szorosa.`
+            : 'Haszonkulcs nincs beállítva — a darabár az ÖNKÖLTSÉG (0% fedezet).'}{' '}
+          {beepitettSorok === 0
+            ? 'A szerszámár minden sorban KÜLÖN tétel, a darabár nem tartalmazza.'
+            : beepitettSorok === rows.length
+              ? 'A szerszámár MINDEN sorban a darabárba van építve, külön tételként nem szerepel.'
+              : `${beepitettSorok} sorban a szerszámár a darabárba építve, ${rows.length - beepitettSorok} sorban külön tétel.`}
+        </p>
       </section>
 
       <Mezo label="Megjegyzés">
@@ -631,6 +718,9 @@ function SorSzerkeszto({
   const merheto = kesz(sor)
   const e = merheto ? eredmeny : undefined
   const gep = eredmeny?.machine
+  // A szerszám-mód kiírása FÜGGETLEN a hiányos-sor őrtől: a szerszámár nem
+  // függ a fészektől és a súlytól.
+  const szerszamJelzes = sor.toolInPiecePrice || eredmeny?.toolInPiecePrice === true
 
   /** A választott termék hat mezőt tölt — JAVASLAT, felülírható. */
   function termeketValaszt(termekId: string): void {
@@ -721,6 +811,9 @@ function SorSzerkeszto({
 
         <Szamolt ertek={e ? e.materialPerPieceEur : null} tizedes={6} />
         <Szamolt ertek={e ? e.laborPerPieceEur : null} tizedes={6} />
+        {/* ÖNKÖLTSÉG és ELADÁSI ár egymás mellett — a kettő különbsége a fedezet
+            (74. döntés). 0%-os haszonkulcsnál a két szám azonos. */}
+        <Szamolt ertek={e ? e.costPerPieceEur : null} tizedes={6} />
         <td className={`${TD} num text-right font-semibold`}>
           {e ? hu(e.piecePriceEur, 6) : '—'}
         </td>
@@ -753,6 +846,24 @@ function SorSzerkeszto({
               onIr={onIr}
             />
             <SzamMezo sor={sor} mezo="toolTrialEur" cimke="Próbaöntés (€)" irhat={irhat} onIr={onIr} />
+            {/* 75. döntés — a kapcsoló SORONKÉNTI: a szerszám soronkénti
+                tulajdonság (a két valós Excel-sor két külön szerszám). */}
+            <td className={TD}>
+              <input
+                type="checkbox"
+                checked={sor.toolInPiecePrice}
+                onChange={(ev) => onIr({ toolInPiecePrice: ev.target.checked })}
+                disabled={!irhat}
+                aria-label="Szerszámár a darabárba építve"
+              />
+            </td>
+            <SzamMezo
+              sor={sor}
+              mezo="toolAmortQty"
+              cimke="Elszámolási darabszám"
+              irhat={irhat}
+              onIr={onIr}
+            />
           </>
         )}
         {/* A szerszámár a BONTÁS TELJES összege (71. döntés) — az Excel `G2`
@@ -760,6 +871,9 @@ function SorSzerkeszto({
             a szerszámár nem függ a fészektől és a súlytól. */}
         <td className={`${TD} num text-right font-semibold`}>
           {eredmeny ? hu(eredmeny.toolPriceEur, 2) : '—'}
+          {eredmeny?.toolInPiecePrice && (
+            <div className="text-[11px] font-normal text-fg-2">a darabárban</div>
+          )}
         </td>
 
         <Szamolt ertek={e ? e.machineHourlyEur : null} tizedes={2} />
@@ -800,17 +914,36 @@ function SorSzerkeszto({
           </td>
         )}
       </tr>
-      {e && (e.shotWeightExceedsMachine || e.cycleTimeOffNominal) && (
+      {(szerszamJelzes ||
+        (e && (e.shotWeightExceedsMachine || e.cycleTimeOffNominal))) && (
         <tr>
           <td colSpan={30} className="border-t border-border px-[14px] pb-[8px]">
             <div className="flex flex-col gap-[4px] text-[12px] text-warn">
-              {e.shotWeightExceedsMachine && (
+              {/* A MÓD kimondva, soronként: a kiadott ajánlaton nem lehet
+                  kétséges, mit tartalmaz a darabár (75. döntés). */}
+              {eredmeny?.toolInPiecePrice && (
+                <span className="flex items-center gap-[6px]">
+                  <Warning size={14} />A szerszámár ({hu(eredmeny.toolPriceEur, 2)} €) BELE van
+                  építve a darabárba: {hu(eredmeny.toolAmortQty, 0)} db-ra elosztva{' '}
+                  {hu(eredmeny.toolPerPieceEur, 6)} €/db — külön tételként NEM szerepel. Ha a
+                  vevő ennél kevesebbet hív le, a szerszám valós darabár-hányada a számított
+                  többszöröse lesz (fele akkora lehívásnál a kétszerese).
+                </span>
+              )}
+              {sor.toolInPiecePrice && !eredmeny?.toolInPiecePrice && (
+                <span className="flex items-center gap-[6px]">
+                  <Warning size={14} />A szerszámár beépítése be van kapcsolva, de nincs
+                  elszámolási darabszám (sem éves mennyiség), ezért NEM érvényesült: a szerszámár
+                  külön tételként marad. Írd be az elszámolási darabszámot.
+                </span>
+              )}
+              {e && e.shotWeightExceedsMachine && (
                 <span className="flex items-center gap-[6px]">
                   <Warning size={14} />A lövéssúly {hu(e.shotWeightG, 0)} g &gt; a(z) {e.machine.name}{' '}
                   gép {hu(e.machine.maxShotWeightG, 0)} g-os korlátja.
                 </span>
               )}
-              {e.cycleTimeOffNominal && (
+              {e && e.cycleTimeOffNominal && (
                 <span className="flex items-center gap-[6px]">
                   <Warning size={14} />A ciklusidő ({hu(szam(sor.cycleTimeS), 0)} s) messze van a
                   lövésár mögötti névlegestől ({NOMINAL_CYCLE_TIME_S} s) — a származtatott óradíj{' '}
@@ -827,6 +960,11 @@ function SorSzerkeszto({
   )
 }
 
+/** A `SorBemenet` szöveg-értékű kulcsai (a `toolInPiecePrice` boolean). */
+type SzovegMezo = {
+  [K in keyof SorBemenet]: SorBemenet[K] extends string ? K : never
+}[keyof SorBemenet]
+
 /** Egy szám-mező a soron. A mezők SZÖVEGKÉNT élnek — a félkész bevitel látszik. */
 function SzamMezo({
   sor,
@@ -836,7 +974,8 @@ function SzamMezo({
   onIr,
 }: {
   sor: SorBemenet
-  mezo: keyof SorBemenet
+  /** CSAK a szöveges mezők — a boolean kapcsolónak saját cellája van. */
+  mezo: SzovegMezo
   cimke: string
   irhat: boolean
   onIr: (patch: Partial<SorBemenet>) => void
