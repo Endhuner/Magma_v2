@@ -55,6 +55,31 @@ export interface ShortageRow {
   shortage: number
 }
 
+/**
+ * „A papír azt állítja, áru ment ki — a raktárban semmi nem mozdult."
+ *
+ * BIZTONSÁGI FELMÉRÉS, keszlet-pénz F5. A nettó-plafon (`rendelt − eddigi
+ * nettó levonás`) helyesen védi a készletet a KÉTSZERES levonástól, de emiatt
+ * egy MÁR TELJESEN LEVONT rendelésre kiállított újabb jegy `deduct = 0`-val
+ * megy át — és mivel a `shortage` is 0, se hiány-dialógus, se bármilyen jelzés
+ * nem született. A 60 másodperces ismétlés-védelem csak a dupla kattintást
+ * fogja; azon kívül (és a jegyek TÖRLÉSE után, ami készletet sosem ad vissza)
+ * a papír és a polc némán szétvált.
+ *
+ * NEM tiltjuk: a pótló/helyesbítő bizonylat kiállítása jogos eset, és a v3 is
+ * engedte. De KIMONDJUK — a válaszban, a felületen és az auditban is.
+ */
+export interface NoMovementRow {
+  orderId: string
+  orderNumber: string
+  productName: string
+  /** Amennyit a papír állít. */
+  shipNow: number
+  /** A rendelésre EDDIG elkönyvelt nettó levonás (a plafon oka). */
+  alreadyDeducted: number
+  amountPc: number
+}
+
 /** A kiállított jegy kliens-alakja (camelCase, JSON-mezők parse-olva). */
 export interface IssuedNoteView {
   id: string
@@ -77,6 +102,8 @@ export interface IssueResult {
   orders: Array<{ id: string; orderNumber: string; updatedAt: string; fullyShipped: boolean }>
   /** A MEGERŐSÍTÉSSEL commitolt hiányok (üres, ha teljes volt a fedezet). */
   shortages: ShortageRow[]
+  /** Amire a papír szerint áru ment ki, de a polc nem mozdult (F5). */
+  noStockMovement: NoMovementRow[]
 }
 
 /**
@@ -166,6 +193,7 @@ export function issueDeliveryNote(input: IssueInput, actor: AuditActor): IssueRe
     )
     const remaining = new Map<string, number>()
     const plan: DeductPlanRow[] = []
+    const nemMozdult: NoMovementRow[] = []
     for (const order of orders) {
       const product = productStmt.get(order.product_id) as
         | (InventoryProductRef & { auto_update_inventory: number })
@@ -182,7 +210,21 @@ export function issueDeliveryNote(input: IssueInput, actor: AuditActor): IssueRe
       }
 
       // A v3 képlete: levonandó = min(kért, max(0, rendelt − eddigi nettó), készleten).
-      const required = Math.min(shipNow, Math.max(0, order.amount_pc - netDeductedForOrder(order.id)))
+      const eddigiNetto = netDeductedForOrder(order.id)
+      const required = Math.min(shipNow, Math.max(0, order.amount_pc - eddigiNetto))
+      // F5: a plafon kimerült, de a papír mennyiséget állít — ez a néma
+      // szétválás. A `shortage` itt 0 marad (nem hiány!), ezért külön kell
+      // kimondani, különben nyomtalanul átmegy.
+      if (shipNow > 0 && required === 0) {
+        nemMozdult.push({
+          orderId: order.id,
+          orderNumber: order.order_number,
+          productName: order.product_name,
+          shipNow,
+          alreadyDeducted: eddigiNetto,
+          amountPc: order.amount_pc,
+        })
+      }
       const item = findInventoryItem(order, product)
       // A polc alul 0-ra vágva (keszlet-pénz F1): a `bookInventory` őre óta
       // negatív egyenleg már nem keletkezhet, de a v3-ból ÖRÖKÖLT adatban
@@ -267,6 +309,9 @@ export function issueDeliveryNote(input: IssueInput, actor: AuditActor): IssueRe
             fullyShipped: shippedForOrder(loadNotesForOrder(o.id), o.id, o.amount_pc) >= o.amount_pc,
           })),
           shortages: [],
+          // Az ismétlés-védelem UGYANAZT a jegyet adja vissza — nem született
+          // új papír, tehát nincs mit szétválasztani.
+          noStockMovement: [],
         },
         itemIds: [],
       }
@@ -341,12 +386,24 @@ export function issueDeliveryNote(input: IssueInput, actor: AuditActor): IssueRe
 
     // 6. Jegy-audit — CMR-párnál mindkét jegyre; a hiány-összegzés a
     //    changes-ben marad nyomozható (42. döntés: az audit nem törölhető).
-    const shortageChanges: AuditFieldChange[] = shortages.map((s) => ({
-      field: 'shortage',
-      label: 'Hiány',
-      before: '',
-      after: `${s.productName || s.orderNumber}: ${s.shortage} db (kért: ${s.requested}, készleten: ${s.available})`,
-    }))
+    const shortageChanges: AuditFieldChange[] = shortages
+      .map((s) => ({
+        field: 'shortage',
+        label: 'Hiány',
+        before: '',
+        after: `${s.productName || s.orderNumber}: ${s.shortage} db (kért: ${s.requested}, készleten: ${s.available})`,
+      }))
+      // F5: a készletmozgás NÉLKÜL kiállított sorok is a naplóba kerülnek —
+      // az audit nem törölhető (42. döntés), tehát utólag is kideríthető,
+      // melyik papír mögött nem volt raktár-mozgás, és miért.
+      .concat(
+        nemMozdult.map((n) => ({
+          field: 'noStockMovement',
+          label: 'Készletmozgás nélkül',
+          before: '',
+          after: `${n.productName || n.orderNumber}: a papír ${n.shipNow} db-ot állít, de a rendelésre már ${n.alreadyDeducted} db le van vonva a ${n.amountPc} db-ból — a polc nem mozdult.`,
+        })),
+      )
     const entityName = `${customerName} — ${orders.length} rendelés`
     recordAudit(
       { entityType: 'deliveryNote', entityId: noteId, entityName, action: 'create', changes: shortageChanges, actor },
@@ -388,6 +445,7 @@ export function issueDeliveryNote(input: IssueInput, actor: AuditActor): IssueRe
         linkedNote: linkedNoteId !== null ? view(linkedNoteId, 'delivery', noteId) : null,
         orders: resultOrders,
         shortages,
+        noStockMovement: nemMozdult,
       },
       itemIds,
     }

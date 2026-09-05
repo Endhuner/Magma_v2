@@ -185,4 +185,46 @@ describe('issueDeliveryNote — biztonsági élek', () => {
     expect(masodik.note.id).not.toBe(elso.note.id)
     expect(itemQty('t-a')).toBe(30)
   })
+
+  it('a KÉSZLETMOZGÁS NÉLKÜL kiállított jegy nem megy át némán (keszlet-pénz F5 gyökere)', () => {
+    // A nettó-plafon helyesen véd a kétszeres levonástól — de emiatt egy MÁR
+    // TELJESEN LEVONT rendelésre a `deduct` 0, a `shortage` szintén 0, tehát
+    // eddig SEMMI nem jelezte, hogy a papír mennyiséget állít, a polc viszont
+    // nem mozdult. Nem tiltjuk (pótló/helyesbítő bizonylat jogos), de kimondjuk.
+    tx('t-a', 300, 'out', 'rend-a', null) // a rendelés teljes 300-a már levonva
+
+    const result = issueDeliveryNote(
+      { type: 'delivery', orderIds: ['rend-a'], issueDate: '2026-09-04', shipped: { 'rend-a': { qtyPc: 120 } } },
+      actor,
+    )
+
+    expect(result.shortages).toEqual([]) // NEM hiány — a plafon szándékosan 0
+    expect(result.noStockMovement).toEqual([
+      expect.objectContaining({
+        orderId: 'rend-a',
+        shipNow: 120,
+        alreadyDeducted: 300,
+        amountPc: 300,
+      }),
+    ])
+    expect(itemQty('t-a')).toBe(100) // a polc tényleg nem mozdult
+
+    // …és a napló őrzi (42. döntés: az audit nem törölhető).
+    const naplo = getSqlite()
+      .prepare(
+        `select changes from audit_log where entity_type = 'deliveryNote' and entity_id = ?`,
+      )
+      .get(result.note.id) as { changes: string }
+    expect(naplo.changes).toContain('noStockMovement')
+    expect(naplo.changes).toContain('120')
+  })
+
+  it('a NORMÁL részszállítás nem kap készletmozgás-jelzést', () => {
+    const result = issueDeliveryNote(
+      { type: 'delivery', orderIds: ['rend-a'], issueDate: '2026-09-04', shipped: { 'rend-a': { qtyPc: 40 } } },
+      actor,
+    )
+    expect(result.noStockMovement).toEqual([])
+    expect(itemQty('t-a')).toBe(60)
+  })
 })

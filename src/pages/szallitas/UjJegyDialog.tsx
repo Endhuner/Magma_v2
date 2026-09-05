@@ -59,9 +59,19 @@ export interface FelajanlhatoRendeles {
   updatedAt: string
 }
 
+/** Sor, amire a papír mennyiséget állít, de a raktár nem mozdult (F5). */
+interface NincsMozgasSor {
+  orderNumber: string
+  productName: string
+  shipNow: number
+  alreadyDeducted: number
+  amountPc: number
+}
+
 interface KiallitasValasz {
   requiresConfirmation?: boolean
   shortages: HianySor[]
+  noStockMovement?: NincsMozgasSor[]
   orders?: Array<FelajanlhatoRendeles & { fullyShipped: boolean }>
   note?: { type: 'delivery' | 'cmr' }
 }
@@ -189,6 +199,17 @@ export function UjJegyDialog({ open, onClose, onSiker }: UjJegyDialogProps): Rea
           ? 'CMR és kísérő szállítólevél kiállítva — a sorszámot az első nyomtatás adja.'
           : 'Szállítólevél kiállítva — a sorszámot az első nyomtatás adja.',
       )
+      // F5: a papír mennyiséget állít, a polc viszont nem mozdult (a rendelésre
+      // már minden le van vonva). Ez jogos eset — pótló vagy helyesbítő
+      // bizonylat —, de eddig NÉMÁN ment át. Most kimondjuk; a napló is őrzi.
+      const nincsMozgas = valasz.noStockMovement ?? []
+      if (nincsMozgas.length > 0) {
+        toast.warning(
+          `Készletmozgás nélkül állt ki: ${nincsMozgas
+            .map((n) => `${n.productName || n.orderNumber} (${n.shipNow} db)`)
+            .join(', ')} — ezekre a rendelésekre már minden le van vonva, ezért a raktár nem változott.`,
+        )
+      }
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: keys.resource('delivery-notes') }),
         queryClient.invalidateQueries({ queryKey: keys.resource('inventory') }),
