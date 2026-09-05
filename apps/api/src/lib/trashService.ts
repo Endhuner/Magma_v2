@@ -14,7 +14,7 @@ import { randomUUID } from 'node:crypto'
 import type { Logger } from 'pino'
 import { config } from '../config.js'
 import { getSqlite } from '../db/connection.js'
-import { IntegrityError, InternalError, NotFoundError } from './errors.js'
+import { ConflictError, IntegrityError, InternalError, NotFoundError } from './errors.js'
 import { type AuditActor, recordAudit, systemActor } from './auditService.js'
 import { type AuditEntityType, entityLabelFor } from './auditLabels.js'
 
@@ -306,7 +306,39 @@ export function restoreFromTrash(
 
     // Entitás-horog a tranzakción BELÜL: a visszaállítás a törlés MELLÉKHATÁSÁT
     // is visszafordítja (ld. a TrashableSpec.afterRestore indoklását).
-    if (spec.afterRestore) spec.afterRestore(payload, actor)
+    //
+    // MIÉRT A BURKOLÁS (a készlet>=0 invariáns és a visszaállítás-könyvelés
+    // egymásra hatása, mérve): a horog készletet könyvel, a `bookInventory`
+    // pedig a >= 0 invariánsra VALIDATION-t dob. A kettő együtt olyan sort
+    // ragasztott a lomtárba, ami magától nem szabadult ki: a selejt törlése
+    // készletet TEREMT (mindig sikerül), azt kiszállítják, és onnantól a
+    // fordított mozgás nem fér el — a felhasználó pedig nyers mezőhibát kapott
+    // („Legfeljebb N db vonható le."), ami nem mondta meg, MIÉRT és mit tegyen.
+    // NEM vágunk 0-ra: az némán szétvinné a készletet és a naplót — pont az a
+    // hibaosztály, amit a felmérés végig üldözött. Helyette 409 a KIÚTTAL,
+    // mert a sor visszaállítható, amint a fedezet megvan.
+    //
+    // A KÓD-alapú felismerés SZÁNDÉKOS az `instanceof` helyett: a teljes
+    // tesztcsomagban a hiba egy MÁSIK modulpéldányból jött, ezért az
+    // `err instanceof ValidationError` hamis lett, és a nyers 400 ment ki
+    // (a csomag ezen bukott, míg a fájl önmagában zöld volt).
+    if (spec.afterRestore) {
+      try {
+        spec.afterRestore(payload, actor)
+      } catch (err) {
+        const kod = (err as { code?: unknown } | null)?.code
+        if (kod === 'VALIDATION') {
+          const reszletek = err instanceof Error ? err.message : ''
+          throw new ConflictError(
+            'A visszaállítás készletmozgással jár, és ehhez most nincs elég fedezet a polcon. ' +
+              'Előbb vezess be készletet (raktári bevét vagy műszak rögzítése), utána a lomtárból ' +
+              `visszaállítható. Részletek: ${reszletek}`,
+            { context: { trashId, entityType: row.entity_type }, cause: err },
+          )
+        }
+        throw err
+      }
+    }
 
     recordAudit(
       {

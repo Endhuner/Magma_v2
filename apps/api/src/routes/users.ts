@@ -61,7 +61,10 @@ export async function usersRoutes(app: FastifyInstance): Promise<void> {
       update: ['admin'],
       delete: ['admin'],
     },
-    redactOutput: ({ pinHash: _pinHash, ...rest }) => rest,
+    // A `sessionEpoch` is kimarad a válaszból: a szervernek belül kell (a
+    // visszavont token felismeréséhez), de a listát minden `users:read`
+    // jogosult látja, és a mező elárulná, ki mikor lépett ki utoljára.
+    redactOutput: ({ pinHash: _pinHash, sessionEpoch: _sessionEpoch, ...rest }) => rest,
   })
 
   /**

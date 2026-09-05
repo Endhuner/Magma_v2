@@ -625,6 +625,55 @@ describe('lomtár-visszaállítás és a fagyott fészek', () => {
     }
   })
 
+  /**
+   * A KÉSZLET >= 0 INVARIÁNS (F1) ÉS A VISSZAÁLLÍTÁS-KÖNYVELÉS (F2) EGYÜTTHATÁSA.
+   * Külön-külön mindkettő helyes, de együtt olyan sort ragasztottak a lomtárba,
+   * ami magától nem szabadult ki, és a felhasználó csak egy nyers mezőhibát
+   * látott. A visszaállítás NEM vág 0-ra (az némán szétvinné a készletet és a
+   * naplót) — 409 a KIÚTTAL, és a sor visszaállítható, amint van fedezet.
+   */
+  it('a fedezet nélküli visszaállítás olvasható 409-et ad, és a fedezet pótlása után sikerül', async () => {
+    const res = await postShift({ orderId: 'rend-a', date: '2026-09-01', shift: 'de', startShots: 0, endShots: 100 })
+    const { shift } = res.json() as { shift: { id: string } }
+    const selejt = await app.inject({
+      method: 'POST', url: '/api/v1/defects',
+      payload: { orderId: 'rend-a', quantity: 50, reason: 'sorja' },
+    })
+    const selejtId = (selejt.json() as { id: string }).id
+    expect(inventoryRowOf('termek-f')).toMatchObject({ quantity: 350 })
+
+    // A selejt törlése készletet TEREMT, a műszak törlése aztán elviszi a polcot.
+    expect((await app.inject({ method: 'DELETE', url: `/api/v1/defects/${selejtId}` })).statusCode).toBe(204)
+    expect(inventoryRowOf('termek-f')).toMatchObject({ quantity: 400 })
+    expect((await app.inject({ method: 'DELETE', url: `/api/v1/shifts/${shift.id}` })).statusCode).toBe(204)
+    expect(inventoryRowOf('termek-f')).toMatchObject({ quantity: 0 })
+
+    // A selejt visszaállítása 50 db-ot vonna le a 0-ról: elbukik — de OLVASHATÓAN.
+    const elbukik = await app.inject({
+      method: 'POST', url: `/api/v1/trash/${trashIdOf('defect', selejtId)}/restore`,
+    })
+    expect(elbukik.statusCode).toBe(409)
+    const hiba = (elbukik.json() as { error: { code: string; message: string } }).error
+    expect(hiba.code).toBe('CONFLICT')
+    expect(hiba.message).toMatch(/nincs elég fedezet/)
+    expect(hiba.message).toMatch(/raktári bevét|műszak rögzítése/)
+    // A sor a lomtárban MARADT, a készlet nem mozdult.
+    expect(inventoryRowOf('termek-f')).toMatchObject({ quantity: 0 })
+    expect(trashIdOf('defect', selejtId)).toBeTruthy()
+
+    // A KIÚT valódi: a fedezet pótlása után ugyanaz a visszaállítás átmegy.
+    expect(
+      (await app.inject({ method: 'POST', url: `/api/v1/trash/${trashIdOf('shift', shift.id)}/restore` }))
+        .statusCode,
+    ).toBe(200)
+    expect(inventoryRowOf('termek-f')).toMatchObject({ quantity: 400 })
+    const sikerul = await app.inject({
+      method: 'POST', url: `/api/v1/trash/${trashIdOf('defect', selejtId)}/restore`,
+    })
+    expect(sikerul.statusCode).toBe(200)
+    expect(inventoryRowOf('termek-f')).toMatchObject({ quantity: 350 })
+  })
+
   it('F6: a fészek-arány a MŰSZAK sorában fagy — 0 lövésre javítás után a termék MAI fészke nem szivárog vissza', async () => {
     const res = await postShift({ orderId: 'rend-a', date: '2026-09-01', shift: 'de', startShots: 0, endShots: 100 })
     const { shift } = res.json() as { shift: { id: string; updatedAt: string } }

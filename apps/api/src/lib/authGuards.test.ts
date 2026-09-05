@@ -377,6 +377,32 @@ describe('kilépés = szerver-oldali visszavonás (munkamenet F1)', () => {
     expect(sor.session_epoch).toBeNull()
   })
 
+  it('a munkamenet-korszak a VÁLASZBAN sem jelenik meg', async () => {
+    // A mező a szervernek belül kell (visszavont token felismerése), de a
+    // felhasználó-listát minden `users:read` jogosult látja, és a korszak
+    // elárulná, ki mikor lépett ki utoljára. A `pinHash` mellé kerül.
+    const { usersRoutes } = await import('../routes/users.js')
+    felvesz('u-10', 'admin')
+    const crudApp = Fastify({ logger: false })
+    await registerAuthPlugins(crudApp)
+    await crudApp.register(usersRoutes, { prefix: '/api/v1' })
+    await crudApp.ready()
+    const suti = { [COOKIE_NAME]: crudApp.jwt.sign({ sub: 'u-10', name: 'x', role: 'admin' }) }
+
+    const lista = await crudApp.inject({ method: 'GET', url: '/api/v1/users', cookies: suti })
+    const elem = await crudApp.inject({ method: 'GET', url: '/api/v1/users/u-10', cookies: suti })
+    await crudApp.close()
+
+    expect(lista.statusCode).toBe(200)
+    expect(elem.statusCode).toBe(200)
+    // Sem a lista, sem az elem-válasz nem hordozhatja — a nyers törzsben nézzük,
+    // hogy egy mélyen ágyazott mező se csússzon át.
+    expect(lista.body).not.toContain('sessionEpoch')
+    expect(elem.body).not.toContain('sessionEpoch')
+    expect(lista.body).not.toContain('pinHash')
+    expect(elem.body).not.toContain('pinHash')
+  })
+
   it('a kilépés más felhasználó munkamenetét nem érinti', async () => {
     const enyem = sutivel('operator', { id: 'u-1' })
     const masike = sutivel('admin', { id: 'u-2' })
