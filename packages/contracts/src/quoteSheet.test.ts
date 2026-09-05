@@ -318,3 +318,43 @@ describe('quoteRowSchema — a bizalmi határ', () => {
   it('negatív elszámolási darabszámot elutasít', () =>
     expect(quoteRowSchema.safeParse({ ...SOR2, toolAmortQty: -1 }).success).toBe(false))
 })
+
+/**
+ * 10. kör utójavítás: a `toolPriceEur` JELENTÉSE megváltozott (csak a külön
+ * tételes sorok), és az ajánlat-LISTA „össz" oszlopa ezt írta ki — beépítéses
+ * ajánlatnál 17 000 € helyett 8500 €-t. A teljes szerszámköltségnek SAJÁT,
+ * helyesen nevezett mezője kell, különben a következő hívó ugyanígy téved.
+ */
+describe('totals.toolTotalEur — a TELJES szerszámköltség, módtól függetlenül', () => {
+  const kulon = calcQuoteSheet(FEJ, [SOR2, SOR3])
+  const vegyes = calcQuoteSheet(FEJ, [
+    { ...SOR2, toolInPiecePrice: true, toolAmortQty: 200000 },
+    SOR3,
+  ])
+  const mindBeepitve = calcQuoteSheet(FEJ, [
+    { ...SOR2, toolInPiecePrice: true, toolAmortQty: 200000 },
+    { ...SOR3, toolInPiecePrice: true, toolAmortQty: 200000 },
+  ])
+
+  it('mindkét szerszám külön tétel: 17 000 €', () => {
+    expect(kulon.totals.toolTotalEur).toBeCloseTo(17000, 6)
+    expect(kulon.totals.toolPriceEur).toBeCloseTo(17000, 6)
+    expect(kulon.totals.toolInPriceEur).toBeCloseTo(0, 6)
+  })
+  it('az egyik beépítve: az ÖSSZ akkor is 17 000 € (8500 + 8500)', () => {
+    expect(vegyes.totals.toolTotalEur).toBeCloseTo(17000, 6)
+    expect(vegyes.totals.toolPriceEur).toBeCloseTo(8500, 6)
+    expect(vegyes.totals.toolInPriceEur).toBeCloseTo(8500, 6)
+  })
+  it('mindkettő beépítve: az ÖSSZ változatlanul 17 000 €', () => {
+    expect(mindBeepitve.totals.toolTotalEur).toBeCloseTo(17000, 6)
+    expect(mindBeepitve.totals.toolPriceEur).toBeCloseTo(0, 6)
+  })
+  it('az ÖSSZ mindig a két rész összege', () => {
+    for (const e of [kulon, vegyes, mindBeepitve])
+      expect(e.totals.toolTotalEur).toBeCloseTo(
+        e.totals.toolPriceEur + e.totals.toolInPriceEur,
+        9,
+      )
+  })
+})

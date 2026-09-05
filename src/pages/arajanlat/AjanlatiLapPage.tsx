@@ -47,8 +47,10 @@ import {
   URES_SOR,
   bemenetbolSor,
   kihagyottSorok,
+  kulcsbolSzazalek,
   sorbolBemenet,
   sorokBol,
+  szazalekbolKulcs,
   termekbolSor,
   ujSorId,
   type Ajanlat,
@@ -409,9 +411,9 @@ export function AjanlatiLapPage(): ReactElement {
           <Mezo label="Haszonkulcs (%)">
             <input
               type="number"
-              step="0.1"
-              value={Math.round(fej.marginRate * 1000) / 10}
-              onChange={(e) => fejetIr({ marginRate: szam(e.target.value) / 100 })}
+              step="0.01"
+              value={kulcsbolSzazalek(fej.marginRate)}
+              onChange={(e) => fejetIr({ marginRate: szazalekbolKulcs(szam(e.target.value)) })}
               disabled={!irhat}
               className={NUM}
             />
@@ -646,7 +648,7 @@ export function AjanlatiLapPage(): ReactElement {
         {/* A lap MINDIG kimondja, milyen módban készült az ár. */}
         <p className="text-[12px] text-fg-2">
           {szamoloFej.marginRate > 0
-            ? `Az árak ${hu(szamoloFej.marginRate * 100, 1)}% haszonkulccsal készültek: a darabár az önköltség ${hu(1 + szamoloFej.marginRate, 3)}-szorosa.`
+            ? `Az árak ${hu(kulcsbolSzazalek(szamoloFej.marginRate), 2)}% haszonkulccsal készültek: a darabár az önköltség ${hu(1 + szamoloFej.marginRate, 4)}-szorosa.`
             : 'Haszonkulcs nincs beállítva — a darabár az ÖNKÖLTSÉG (0% fedezet).'}{' '}
           {beepitettSorok === 0
             ? 'A szerszámár minden sorban KÜLÖN tétel, a darabár nem tartalmazza.'

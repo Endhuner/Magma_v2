@@ -206,3 +206,25 @@ export function termekbolSor(alap: SorBemenet, termek: TermekElotoltes): SorBeme
     cycleTimeS: opcionalis(termek.cycleTime),
   }
 }
+
+/**
+ * Haszonkulcs: a mezőben KIÍRT százalék és a TÁROLT kulcs ugyanaz a szám.
+ *
+ * A kettőt külön kerekíteni pénzügyi képernyőn hazugság: a 4.28.0 a kiírást
+ * egy tizedesre kerekítette, a tárolt értéket nem — 12,34% beírására a lap
+ * „12,3%"-ot állított, miközben 1,1234-gyel árazott. Ezért a két irány EGY
+ * helyen, UGYANARRA a századszázalékos rácsra kerekít: a lebegőpontos zaj
+ * (0,15 × 100 = 15,000000000000002) eltűnik, a beírt század viszont megmarad.
+ *
+ * Egy MÁR MENTETT, finomabb kulcsot ez nem ír át — csak igazat mond róla.
+ */
+export function szazalekbolKulcs(szazalek: number): number {
+  if (!Number.isFinite(szazalek) || szazalek <= 0) return 0
+  return Math.round(szazalek * 100) / 10000
+}
+
+/** A tárolt kulcs → a mezőbe kiírt százalék (a `szazalekbolKulcs` párja). */
+export function kulcsbolSzazalek(kulcs: number): number {
+  if (!Number.isFinite(kulcs) || kulcs <= 0) return 0
+  return Math.round(kulcs * 10000) / 100
+}

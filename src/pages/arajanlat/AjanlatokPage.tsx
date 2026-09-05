@@ -105,7 +105,10 @@ export function AjanlatokPage(): ReactElement {
                     <td className={`${TD} num text-fg-2`}>{formatHuDateTime(sor.createdAt)}</td>
                     <td className={`${TD} num text-right`}>{sorok.length}</td>
                     <td className={`${TD} num text-right`}>{hu(totals.yearlyRevenueEur, 2)}</td>
-                    <td className={`${TD} num text-right`}>{hu(totals.toolPriceEur, 2)}</td>
+                    {/* A TELJES szerszámköltség: a `toolPriceEur` a 10. kör óta CSAK a külön
+                        tételes sorokat összegzi, így egy beépítéses ajánlaton 17 000 €
+                        helyett 8500 €-t írt ki egy „össz" feliratú oszlopba. */}
+                    <td className={`${TD} num text-right`}>{hu(totals.toolTotalEur, 2)}</td>
                     <td className={`${TD} num text-fg-2`}>{formatHuDateTime(sor.updatedAt)}</td>
                     {irhat && (
                       <td className={`${TD} text-right`}>

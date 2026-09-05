@@ -12,7 +12,9 @@ import {
   bemenetbolSor,
   sorbolBemenet,
   kihagyottSorok,
+  kulcsbolSzazalek,
   sorokBol,
+  szazalekbolKulcs,
   termekbolSor,
   ujSorId,
   type TermekElotoltes,
@@ -157,5 +159,37 @@ describe('sorbolBemenet — a mentett sor visszatöltése a mezőkbe', () => {
     const b = sorbolBemenet(bemenetbolSor(URES_SOR))
     expect(b.weightG).toBe('')
     expect(b.cavityCount).toBe('')
+  })
+})
+
+/**
+ * 10. kör utójavítás: a haszonkulcs-mező a KIÍRÁST kerekítette egy tizedesre,
+ * a TÁROLT értéket nem — 12,34% beírására a lap „12,3%"-ot állított, miközben
+ * 1,1234-gyel árazott. Pénzügyi képernyőn a kiírt és a használt kulcs
+ * ugyanaz a szám kell legyen.
+ */
+describe('haszonkulcs — a kiírt százalék és a tárolt kulcs ugyanaz', () => {
+  it('a beírt 12,34% NEM csonkul 12,3-ra', () => {
+    expect(szazalekbolKulcs(12.34)).toBeCloseTo(0.1234, 12)
+    expect(kulcsbolSzazalek(0.1234)).toBe(12.34)
+  })
+  it('oda-vissza: amit a mező kiír, azzal árazunk', () => {
+    for (const sz of [0, 5, 12.34, 15, 7.5, 33.33, 100]) {
+      const kulcs = szazalekbolKulcs(sz)
+      expect(kulcsbolSzazalek(kulcs)).toBe(sz)
+    }
+  })
+  it('a lebegőpontos zaj nem szivárog ki a mezőbe', () => {
+    // 0,15 × 100 = 15,000000000000002 — kerekítés nélkül EZ került a mezőbe.
+    expect(kulcsbolSzazalek(0.15)).toBe(15)
+    expect(kulcsbolSzazalek(0.07)).toBe(7)
+  })
+  it('egy MÁR MENTETT, kerekítetlen kulcs igazat mond, nem kerekítve hazudik', () => {
+    // A 4.28.0 ezt 0,1234-ként mentette és „12,3%"-ot írt ki.
+    expect(kulcsbolSzazalek(0.1234)).toBe(12.34)
+  })
+  it('szemét bevitel 0 kulcs', () => {
+    expect(szazalekbolKulcs(Number.NaN)).toBe(0)
+    expect(szazalekbolKulcs(-5)).toBe(0)
   })
 })

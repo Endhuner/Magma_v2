@@ -266,6 +266,16 @@ export interface QuoteSheetTotals {
   toolPriceEur: number
   /** A DARABÁRBA épített sorok szerszámára — hogy a kettő össze legyen mérhető. */
   toolInPriceEur: number
+  /**
+   * A TELJES szerszámköltség — `toolPriceEur + toolInPriceEur`, a módtól
+   * függetlenül ugyanaz a szám.
+   *
+   * Ez kell mindenhova, ahol „szerszámár össz" a kérdés. A `toolPriceEur`
+   * neve ezt ígéri, de a 10. kör óta CSAK a külön tételes sorokat összegzi —
+   * az ajánlat-lista emiatt írt ki 17 000 € helyett 8500 €-t egy beépítéses
+   * ajánlatnál. Aki összeget akar, ezt olvassa.
+   */
+  toolTotalEur: number
   /** Éves önköltség (€) — a fedezet másik fele. */
   yearlyCostEur: number
   /** Éves haszon (€) = árbevétel − önköltség. */
@@ -371,6 +381,7 @@ export function calcQuoteSheet(
   const totals: QuoteSheetTotals = {
     toolPriceEur: 0,
     toolInPriceEur: 0,
+    toolTotalEur: 0,
     yearlyCostEur: 0,
     yearlyMarginEur: 0,
     yearlyRevenueEur: 0,
@@ -381,6 +392,7 @@ export function calcQuoteSheet(
   for (const r of kiszamolt) {
     totals.toolPriceEur += r.toolSeparateEur
     totals.toolInPriceEur += r.toolInPiecePrice ? r.toolPriceEur : 0
+    totals.toolTotalEur += r.toolPriceEur
 
     totals.yearlyCostEur += r.yearlyCostEur
     totals.yearlyMarginEur += r.yearlyRevenueEur - r.yearlyCostEur
