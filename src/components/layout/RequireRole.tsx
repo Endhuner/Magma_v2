@@ -31,7 +31,7 @@ export function RequireRole({
   need = 'read',
   children,
 }: {
-  allowed: UserRole[]
+  allowed: readonly UserRole[]
   resource?: PermissionResource
   /** A `NAV` elem kért szintje — a törzsadat-képernyők `write`-ot kérnek. */
   need?: 'read' | 'write'

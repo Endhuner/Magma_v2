@@ -67,7 +67,7 @@ export interface NavItem {
   path: string
   label: string
   /** KÓDOLT alsó korlát — csak ott szűkít, ahol a szerveren is szerep-őr áll. */
-  roles: UserRole[]
+  roles: readonly UserRole[]
   /** Az oldal fő szerver-erőforrása (a jogosultság-mátrix sora). */
   resource?: PermissionResource
   /** Milyen szint kell a menüponthoz. Alapértelmezés: `read`. */
@@ -78,7 +78,7 @@ export interface NavGroup {
   key: string
   label: string
   icon: Icon
-  roles: UserRole[]
+  roles: readonly UserRole[]
   /** Almenü nélküli fő elemnél. */
   path?: string
   /** Almenü nélküli fő elem erőforrása. */
@@ -90,10 +90,10 @@ export interface NavGroup {
 }
 
 /** Exportált, mert a `main.tsx` menüpont NÉLKÜLI al-útvonalai is ezt kérik. */
-export const ALL: UserRole[] = ['admin', 'operator', 'viewer']
-const AO: UserRole[] = ['admin', 'operator']
-const AV: UserRole[] = ['admin', 'viewer']
-const A: UserRole[] = ['admin']
+export const ALL: readonly UserRole[] = ['admin', 'operator', 'viewer']
+const AO: readonly UserRole[] = ['admin', 'operator']
+const AV: readonly UserRole[] = ['admin', 'viewer']
+const A: readonly UserRole[] = ['admin']
 
 export const NAV: NavGroup[] = [
   { key: 'attekintes', label: 'Áttekintés', icon: SquaresFour, roles: AV, path: '/' },
@@ -248,7 +248,7 @@ export function defaultPathFor(role: UserRole | null): string {
  */
 export function visibleNav(role: UserRole | null, levels: RoleLevels): NavGroup[] {
   const lathato = (item: {
-    roles: UserRole[]
+    roles: readonly UserRole[]
     resource?: PermissionResource
     need?: 'read' | 'write'
   }): boolean =>

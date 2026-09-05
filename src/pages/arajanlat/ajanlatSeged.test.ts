@@ -11,6 +11,7 @@ import {
   URES_SOR,
   bemenetbolSor,
   sorbolBemenet,
+  kihagyottSorok,
   sorokBol,
   termekbolSor,
   ujSorId,
@@ -98,6 +99,22 @@ describe('sorokBol — az idegen `items` blob nem viheti el a listát', () => {
     const ep = bemenetbolSor({ ...URES_SOR, id: 'r1', weightG: '4', cavityCount: '8' })
     // Egy v3-ból örökölt tétel: nincs se `weightG`, se `cavityCount`.
     expect(sorokBol([ep, { description: 'régi tétel', qty: 3 }])).toEqual([ep])
+  })
+})
+
+describe('kihagyottSorok — a kihagyás LÁTSZIK, nem némán vész el', () => {
+  it('ép blobnál nulla', () => {
+    const ep = bemenetbolSor({ ...URES_SOR, id: 'r1', weightG: '4', cavityCount: '8' })
+    expect(kihagyottSorok([ep])).toBe(0)
+    expect(kihagyottSorok([])).toBe(0)
+  })
+  it('a nem-tömb blob is nulla (nincs mit elveszíteni)', () => {
+    expect(kihagyottSorok('')).toBe(0)
+    expect(kihagyottSorok(null)).toBe(0)
+  })
+  it('megszámolja, hány tételt nem tud beolvasni', () => {
+    const ep = bemenetbolSor({ ...URES_SOR, id: 'r1', weightG: '4', cavityCount: '8' })
+    expect(kihagyottSorok([ep, { description: 'régi tétel' }, 42])).toBe(2)
   })
 })
 

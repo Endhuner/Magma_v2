@@ -23,7 +23,7 @@
  * adata) — a `SablonSzerkesztoPage` mintája; a friss adatra alapozás némán
  * felülírna.
  */
-import { useState, type ReactElement } from 'react'
+import { useEffect, useState, type ReactElement } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
@@ -46,6 +46,7 @@ import { keys, useItem, useUpdate, type ListResult } from '@/lib/queries'
 import {
   URES_SOR,
   bemenetbolSor,
+  kihagyottSorok,
   sorbolBemenet,
   sorokBol,
   termekbolSor,
@@ -121,6 +122,8 @@ export function AjanlatiLapPage(): ReactElement {
   const [sorok, setSorok] = useState<SorBemenet[]>([])
   const [piszkos, setPiszkos] = useState(false)
   const [szerszamNyitva, setSzerszamNyitva] = useState(true)
+  /** Hány tárolt tételt nem lehetett beolvasni — ilyenkor a mentés TILOS. */
+  const [kihagyott, setKihagyott] = useState(0)
 
   function draftBetolt(rekord: Ajanlat): void {
     setAlap(rekord)
@@ -130,6 +133,7 @@ export function AjanlatiLapPage(): ReactElement {
     setMegjegyzes(rekord.notes)
     setFej(parseQuoteHead(rekord.calc))
     setSorok(sorokBol(rekord.items).map(sorbolBemenet))
+    setKihagyott(kihagyottSorok(rekord.items))
     setPiszkos(false)
   }
 
@@ -157,6 +161,28 @@ export function AjanlatiLapPage(): ReactElement {
   )
 
   const { rows, totals } = calcQuoteSheet(szamoloFej, sorok.map(bemenetbolSor))
+
+  /**
+   * A nem mentett piszkozat védelme lapelhagyáskor (frissítés, fül bezárása).
+   *
+   * ponytail: az app `BrowserRouter`-t használ, ott nincs `useBlocker` — az
+   * alkalmazáson BELÜLI menü-navigációt ezért csak a lap saját „Ajánlatok"
+   * gombja kérdezi vissza. Teljes lefedettséghez `createBrowserRouter` kellene
+   * (az egész `AppRoot` átállítása), ami ezért az egy dialógusért nem éri meg.
+   */
+  useEffect(() => {
+    if (!piszkos) return
+    const ora = (e: BeforeUnloadEvent): void => e.preventDefault()
+    window.addEventListener('beforeunload', ora)
+    return () => window.removeEventListener('beforeunload', ora)
+  }, [piszkos])
+
+  /** A saját „Ajánlatok" gomb — piszkos piszkozatnál visszakérdez. */
+  function elhagyhato(e: { preventDefault: () => void }): void {
+    if (piszkos && !window.confirm('Nem mentett módosításaid vannak. Biztosan elhagyod a lapot?')) {
+      e.preventDefault()
+    }
+  }
 
   function fejetIr(patch: Partial<QuoteSheetHead>): void {
     setFej({ ...fej, ...patch })
@@ -203,7 +229,9 @@ export function AjanlatiLapPage(): ReactElement {
   }
 
   function ment(): void {
-    if (!alap || !irhat) return
+    // A beolvashatatlan tétel a mentéssel VÉGLEG eltűnne: a lap csak azt írja
+    // vissza, amit meg tud jeleníteni. Amíg van ilyen, a mentés tilos.
+    if (!alap || !irhat || kihagyott > 0) return
     mentes.mutate(
       {
         alap,
@@ -242,19 +270,33 @@ export function AjanlatiLapPage(): ReactElement {
   return (
     <div className="flex flex-col gap-[16px]">
       <div className="flex flex-wrap items-center gap-[10px]">
-        <Link to="/arajanlat" className={BTN2}>
+        <Link to="/arajanlat" onClick={elhagyhato} className={BTN2}>
           <CaretLeft size={15} />
           Ajánlatok
         </Link>
         <div className="flex-1" />
         {piszkos && <span className="text-[13px] text-warn">Nem mentett módosítás</span>}
         {irhat && (
-          <button type="button" onClick={ment} disabled={mentes.isPending} className={BTN}>
+          <button
+            type="button"
+            onClick={ment}
+            disabled={mentes.isPending || kihagyott > 0}
+            className={BTN}
+          >
             <FloppyDisk size={16} />
             Mentés
           </button>
         )}
       </div>
+
+      {kihagyott > 0 && (
+        <p className="flex items-center gap-[6px] rounded-[var(--radius-lg)] border border-warn bg-panel px-[12px] py-[10px] text-[13px] text-warn">
+          <Warning size={16} />
+          {kihagyott} tárolt tételsor nem olvasható be (régi vagy sérült adat), ezért nem is látszik
+          a táblában. A mentés le van tiltva, hogy ezek a sorok ne vesszenek el — szólj a
+          rendszergazdának.
+        </p>
+      )}
 
       {/* ------------------------------------------------------------ *
           FEJ — a KÖZÖS, fagyasztott paraméterek
@@ -418,9 +460,16 @@ export function AjanlatiLapPage(): ReactElement {
           sem, ha a Kalkulátor beállítását vagy a terméktörzset később átírják.
         </p>
         <p className="text-[12px] text-fg-2">
-          Az ár {hu(szamoloFej.mpbEurPerKg, 2)} €/kg zamak anyagáron készült; eltérés súlyarányosan
-          érvényesítve.
+          Az ár {hu(szamoloFej.mpbEurPerKg, 2)} €/kg zamak anyagáron és {hu(szamoloFej.eurHuf, 0)}{' '}
+          HUF/€ árfolyamon készült; anyagár-eltérés súlyarányosan érvényesítve.
         </p>
+        {(szamoloFej.eurHuf !== fej.eurHuf || szamoloFej.mpbEurPerKg !== fej.mpbEurPerKg) && (
+          <p className="flex items-center gap-[6px] text-[12px] text-warn">
+            <Warning size={14} />A táblában látható árak NEM a beírt értékekkel készültek: az üres
+            (vagy nulla) mező helyett a rendszer alapértéke számol. Írd be a valódi árfolyamot és
+            anyagárat — a mentés addig sem megy át.
+          </p>
+        )}
       </section>
 
       {/* ------------------------------------------------------------ *

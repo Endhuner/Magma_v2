@@ -53,6 +53,18 @@ export function sorokBol(nyers: unknown): QuoteRow[] {
   })
 }
 
+/**
+ * Hány tételt NEM tudott beolvasni a `sorokBol`.
+ *
+ * A kihagyás magában néma adatvesztés lenne: a lap a MEGMARADT sorokat írja
+ * vissza mentéskor, tehát egy beolvashatatlan tétel a következő mentéssel
+ * VÉGLEG eltűnne. A szám alapján a lap figyelmeztet ÉS letiltja a mentést.
+ */
+export function kihagyottSorok(nyers: unknown): number {
+  if (!Array.isArray(nyers)) return 0
+  return nyers.length - sorokBol(nyers).length
+}
+
 /** Egy tételsor a felületen — minden mező szöveg (az `id` kivételével). */
 export type SorBemenet = { [K in keyof QuoteRow]: string }
 
