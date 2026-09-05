@@ -332,7 +332,7 @@ export const PERMISSION_RESOURCE_LABELS: Record<
   },
   'price-lists': {
     label: 'Árazás',
-    hint: 'Vevői árlisták (mozgó anyagáras darabár és munkadíj), az Árak képernyő, a rendelés-lista ár-oszlopai és a darabár-kalkulátor. Írás: az aktuális anyagár átírása és a duplikátum-jelölt törlése. PÉNZÜGYI ADAT — alapból mindkét szerepnél zárva.',
+    hint: 'Vevői árlisták (mozgó anyagáras darabár és munkadíj), az Árak képernyő, a rendelés-lista ár-oszlopai, a darabár-kalkulátor és az ajánlati lapok (fej + tételsorok). Írás: az aktuális anyagár átírása, a duplikátum-jelölt törlése és az ajánlat mentése. PÉNZÜGYI ADAT — alapból mindkét szerepnél zárva.',
   },
   users: { label: 'Dolgozók', hint: 'Dolgozói törzsadat (a PIN-kezelés mindig adminjog)' },
   templates: {

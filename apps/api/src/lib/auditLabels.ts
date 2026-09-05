@@ -247,11 +247,15 @@ const FIELD_LABELS: Partial<Record<AuditEntityType, Record<string, string>>> = {
     kind: 'Karbantartás típusa',
     cost: 'Költség',
   },
+  // 12. terv 1. feladata: a négy korábbi mezőnév EGYIKE SEM létezik a `quotes`
+  // táblában — a Változásnapló nyers oszlopneveket írt volna ki. Ezek a
+  // ténylegesen írt mezők (a számolt oszlopok nem tárolódnak, 70. döntés).
   quote: {
-    customerId: 'Vevő',
-    validUntil: 'Érvényesség',
-    total: 'Végösszeg',
-    currency: 'Pénznem',
+    customerName: 'Vevő',
+    number: 'Hivatkozás',
+    items: 'Tételsorok',
+    calc: 'Ajánlat-paraméterek',
+    notes: 'Megjegyzés',
   },
   priceList: {
     customerId: 'Vevő',

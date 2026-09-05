@@ -178,11 +178,14 @@ describe('árazás-erőforrás (68. döntés — pénzügyi adat, zárva indul)'
     expect(DEFAULT_ROLE_PERMISSIONS.viewer['price-lists']).toBe('none')
   })
 
-  it('operátor alapból: árlista-lista 403, számított ár-végpontok 403', async () => {
+  it('operátor alapból: árlista-lista 403, számított ár-végpontok 403, AJÁNLATOK 403', async () => {
     for (const url of [
       '/api/v1/price-lists',
       '/api/v1/price-lists/rows',
       '/api/v1/price-lists/order-prices',
+      // 12. terv 1. feladata: az ajánlati lap ÚJRAHASZNÁLJA ezt a sort — nem
+      // született `quotes` mátrix-sor (73. döntés), tehát a mérés is itt van.
+      '/api/v1/quotes',
     ]) {
       const res = await app.inject({ method: 'GET', url, cookies: operator })
       expect(res.statusCode, url).toBe(403)
@@ -232,6 +235,21 @@ describe('árazás-erőforrás (68. döntés — pénzügyi adat, zárva indul)'
     expect(canSeeSseType('operator', 'price-lists')).toBe(false)
     expect(canSeeSseType('viewer', 'price-lists')).toBe(false)
     expect(canSeeSseType('admin', 'price-lists')).toBe(true)
+  })
+
+  /**
+   * A `SSE_TYPE_RESOURCE` `quotes: 'price-lists'` bejegyzésének bizonyítéka.
+   * Enélkül a `broadcast('quotes')` az ISMERETLEN ágra esne (csak az admin
+   * kapná meg), és egy `price-lists: read` megtekintő némán nem frissülne —
+   * az admin-ág ezért nem elég bizonyíték.
+   */
+  it('SSE: a `quotes` típus a `price-lists` sor alatt van — read szinten a megtekintő is kapja', async () => {
+    expect(canSeeSseType('admin', 'quotes')).toBe(true)
+    expect(canSeeSseType('viewer', 'quotes')).toBe(false)
+
+    await megtekintoSzint('price-lists', 'read')
+    expect(canSeeSseType('viewer', 'quotes')).toBe(true)
+    expect(canSeeSseType('operator', 'quotes')).toBe(false)
   })
 
   /** Egy árlista adminként — a szint-váltó tesztek célpontja. */

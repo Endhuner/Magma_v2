@@ -1079,6 +1079,12 @@ export const quotes = sqliteTable(
     yearlyAmount: text('yearly_amount').notNull().default(''),
     moq: text('moq').notNull().default(''),
     mouldLeadtimeWeeks: text('mould_leadtime_weeks').notNull().default(''),
+    /**
+     * ponytail: v3-maradvány, a v4 NEM írja és NEM olvassa. Az ajánlat MPB-je
+     * a `calc` JSON-ban él SZÁMKÉNT, a többi fej-paraméterrel EGYÜTT fagyasztva
+     * (12. terv, 70. döntés) — két helyen tárolva elcsúszna. Az oszlop marad:
+     * a törlése migrációt és kontraktus-újragenerálást kérne, nulla haszonért.
+     */
     mpb: text('mpb').notNull().default(''),
     paymentTerms: text('payment_terms').notNull().default(''),
     incoterms: text('incoterms').notNull().default(''),

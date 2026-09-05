@@ -220,6 +220,12 @@ const SSE_TYPE_RESOURCE: Record<string, PermissionResource> = {
   // Árazás-modul (11. terv 1. feladata): az árlista-mutációk saját sor alatt —
   // az ár-oszlopok és az Árak képernyő ebből frissülnek.
   'price-lists': 'price-lists',
+  // Ajánlati lap (12. terv 1. feladata): az ajánlat ugyanaz a kereskedelmi
+  // know-how, mint az árlista — a `price-lists` sor védi mindkettőt
+  // (73. döntés). E nélkül a `broadcast('quotes')` az ISMERETLEN ágra esne, és
+  // csak az adminhoz jutna el: egy `price-lists: read` megtekintő némán nem
+  // frissülne.
+  quotes: 'price-lists',
   // Kitöltött űrlapok (10. terv 8. feladata): nem önálló erőforrás — az űrlap
   // a dokumentum-ág része, a `pdf-document` sor dönt róla.
   'filled-forms': 'pdf-document',

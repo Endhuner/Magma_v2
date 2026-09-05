@@ -6,7 +6,12 @@
  * teszt bukik. A számok a v3 `quoteCalc.test.ts`-éből jönnek, változatlanul.
  */
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_QUOTE_CALC_SETTINGS, calcQuote, postProcessPieceEur } from './quoteCalc.ts'
+import {
+  DEFAULT_QUOTE_CALC_SETTINGS,
+  NOMINAL_CYCLE_TIME_S,
+  calcQuote,
+  postProcessPieceEur,
+} from './quoteCalc.ts'
 
 const EXCEL = {
   weightG: 4,
@@ -108,6 +113,26 @@ describe('nulla-védelem — a mag nem oszt nullával', () => {
     const b = calcQuote({ ...EXCEL, cycleTimeS: 0 }, DEFAULT_QUOTE_CALC_SETTINGS)
     expect(Number.isFinite(b.piecesPerHour)).toBe(true)
     expect(Number.isFinite(b.machineHourlyHuf)).toBe(true)
+  })
+})
+
+// A NÉVLEGES CIKLUSIDŐ (12. terv 1. feladat, 72. döntés). A gép-tábla óradíj-
+// oszlopa (`O6 = L6*(60/$C$9)*60`) a `C9 = 20` cellán áll — a lövésár tehát egy
+// 20 s-os ciklusidőn rögzített óradíj. A jelzés az ÁRAT nem mozdítja.
+describe('NOMINAL_CYCLE_TIME_S — a lövésár mögötti névleges ciklusidő', () => {
+  it('20 s — a gép-tábla O oszlopa ezzel képzi az óradíjat ($C$9 = 20)', () => {
+    expect(NOMINAL_CYCLE_TIME_S).toBe(20)
+    // Excel O7: Idra 90 HUF/lövés × (60/20) × 60 = 16 200 HUF/h
+    const r = calcQuote({ ...EXCEL, cycleTimeS: 20 }, DEFAULT_QUOTE_CALC_SETTINGS)
+    expect(r.machineHourlyHuf).toBeCloseTo(16200, 6)
+    expect(r.cycleTimeOffNominal).toBe(false)
+  })
+
+  it('a névlegestől ±25%-nál jobban eltérő ciklusidő JELEZ, de az árat nem mozdítja', () => {
+    const a = calcQuote(EXCEL, DEFAULT_QUOTE_CALC_SETTINGS)
+    const b = calcQuote({ ...EXCEL, cycleTimeS: 40 }, DEFAULT_QUOTE_CALC_SETTINGS)
+    expect(b.cycleTimeOffNominal).toBe(true)
+    expect(b.laborPer100Eur).toBeCloseTo(a.laborPer100Eur, 10)
   })
 })
 

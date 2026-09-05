@@ -61,6 +61,16 @@ export const DEFAULT_QUOTE_CALC_SETTINGS: QuoteCalcSettings = {
   defaultMpbEurPerKg: 3,
 }
 
+/**
+ * A lövésár mögötti NÉVLEGES ciklusidő (s) — az Excelből BIZONYÍTOTT: a
+ * gép-tábla óradíj-oszlopa `O6 = L6*(60/$C$9)*60`, és `C9 = 20`. A lövésár
+ * tehát egy 20 s-os ciklusidőn rögzített óradíj (12. terv, 72. döntés).
+ */
+export const NOMINAL_CYCLE_TIME_S = 20
+
+/** Ekkora relatív óradíj-eltéréstől jelzünk (±25%). Az ÁRAT nem mozdítja. */
+export const CYCLE_DEVIATION_LIMIT = 0.25
+
 export interface QuoteCalcInput {
   /** 1 db nettó súlya grammban. */
   weightG: number
@@ -97,6 +107,12 @@ export interface QuoteCalcResult {
   hoursForYearlyQty: number
   /** Éves anyagigény kg leégéssel — Excel D3. */
   yearlyMaterialKg: number
+  /**
+   * A valós ciklusidő a NÉVLEGES 20 s-tól ±25%-nál jobban eltér, tehát a
+   * lövésár-alapú munkadíj félrevisz (hosszú ciklusú darabot alulárazunk).
+   * FIGYELMEZTETÉS: az árat NEM változtatja (72. döntés).
+   */
+  cycleTimeOffNominal: boolean
 }
 
 export function calcQuote(input: QuoteCalcInput, settings: QuoteCalcSettings): QuoteCalcResult {
@@ -116,6 +132,7 @@ export function calcQuote(input: QuoteCalcInput, settings: QuoteCalcSettings): Q
   const piecesPerDay = piecesPerHour * settings.workHoursPerDay
   const shotWeightG = cavityCount * input.weightG * (1 + settings.sprueRate)
   const machineHourlyHuf = machine.shotFeeHuf * shotsPerHour
+  const nevlegesOradij = (machine.shotFeeHuf * 3600) / NOMINAL_CYCLE_TIME_S
 
   return {
     materialPer100Eur,
@@ -135,6 +152,8 @@ export function calcQuote(input: QuoteCalcInput, settings: QuoteCalcSettings): Q
     daysForYearlyQty: input.yearlyQty / piecesPerDay,
     hoursForYearlyQty: input.yearlyQty / piecesPerHour,
     yearlyMaterialKg: (input.yearlyQty * input.weightG * burn) / 1000,
+    cycleTimeOffNominal:
+      Math.abs(machineHourlyHuf - nevlegesOradij) / nevlegesOradij > CYCLE_DEVIATION_LIMIT,
   }
 }
 
