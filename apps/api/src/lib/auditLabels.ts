@@ -247,15 +247,18 @@ const FIELD_LABELS: Partial<Record<AuditEntityType, Record<string, string>>> = {
     kind: 'Karbantartás típusa',
     cost: 'Költség',
   },
-  // 12. terv 1. feladata: a négy korábbi mezőnév EGYIKE SEM létezik a `quotes`
-  // táblában — a Változásnapló nyers oszlopneveket írt volna ki. Ezek a
-  // ténylegesen írt mezők (a számolt oszlopok nem tárolódnak, 70. döntés).
+  // 12. terv 1. feladata: a `validUntil`, `total` és `currency` mezőnév nem
+  // létezik a `quotes` táblában — a Változásnapló nyers oszlopneveket írt volna
+  // ki. A `customerId` viszont LÉTEZIK (schema.ts, indexelve), ezért marad.
+  // A többi a ténylegesen írt mező (a számolt oszlopok nem tárolódnak, 70. döntés).
   quote: {
+    customerId: 'Vevő',
     customerName: 'Vevő',
     number: 'Hivatkozás',
     items: 'Tételsorok',
     calc: 'Ajánlat-paraméterek',
     notes: 'Megjegyzés',
+    validityDays: 'Érvényesség (nap)',
   },
   priceList: {
     customerId: 'Vevő',

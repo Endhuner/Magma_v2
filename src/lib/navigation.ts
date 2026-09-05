@@ -89,7 +89,8 @@ export interface NavGroup {
   items?: NavItem[]
 }
 
-const ALL: UserRole[] = ['admin', 'operator', 'viewer']
+/** Exportált, mert a `main.tsx` menüpont NÉLKÜLI al-útvonalai is ezt kérik. */
+export const ALL: UserRole[] = ['admin', 'operator', 'viewer']
 const AO: UserRole[] = ['admin', 'operator']
 const AV: UserRole[] = ['admin', 'viewer']
 const A: UserRole[] = ['admin']
@@ -176,8 +177,9 @@ export const NAV: NavGroup[] = [
     // (68. döntés), tehát ez a csere nem old fel semmit magától.
     roles: ALL,
     items: [
-      // A 66. döntés: az Ajánlatok lista NEM épül meg — a route „hamarosan"
-      // marad, a `quotes` séma és a `quote` sablonfajta a helyén.
+      // 12. terv: az Ajánlatok lista MEGÉPÜLT (fej + tételsorok), és mélylinkelhető
+      // al-útvonala van (`/arajanlat/:id`, menüpont nélkül, ugyanezzel a joggal).
+      // A 66. döntés maradéka áll: ajánlat-PDF és `QuoteDialog` NINCS.
       { path: '/arajanlat', label: 'Ajánlatok', roles: ALL, resource: 'price-lists' },
       { path: '/arajanlat/kalkulator', label: 'Kalkulátor', roles: ALL, resource: 'price-lists' },
       // A 67. döntés: az Anyagárak oldal NEM épül meg — az anyagár az Árak

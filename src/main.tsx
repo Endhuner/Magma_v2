@@ -22,7 +22,7 @@ import { RequireRole } from './components/layout/RequireRole'
 import { applyStoredDensity } from './lib/density'
 import { installErrorReporting } from './lib/errorReporting'
 import { installSessionWatch } from './lib/sessionWatch'
-import { flatNav } from './lib/navigation'
+import { ALL, flatNav } from './lib/navigation'
 import { KioszkPage } from './pages/jelenlet/KioszkPage'
 import { SablonSzerkesztoPage } from './pages/beallitasok/SablonSzerkesztoPage'
 import './main.css'
@@ -104,6 +104,12 @@ const ArakPage = lazy(() => import('./pages/arak/ArakPage').then((m) => ({ defau
 const KalkulatorPage = lazy(() =>
   import('./pages/arajanlat/KalkulatorPage').then((m) => ({ default: m.KalkulatorPage })),
 )
+const AjanlatokPage = lazy(() =>
+  import('./pages/arajanlat/AjanlatokPage').then((m) => ({ default: m.AjanlatokPage })),
+)
+const AjanlatiLapPage = lazy(() =>
+  import('./pages/arajanlat/AjanlatiLapPage').then((m) => ({ default: m.AjanlatiLapPage })),
+)
 
 /**
  * Ideiglenes üres oldal — a valódi tartalmat egy későbbi feladat adja
@@ -143,9 +149,10 @@ const OLDAL_PATH: Partial<Record<string, ComponentType>> = {
   '/szallitas': SzallitasPage,
   '/dokumentumok/etikett': EtikettPage,
   '/dokumentumok/urlapok': UrlapokPage,
-  // Az /arajanlat és az /arajanlat/anyagarak SZÁNDÉKOSAN nincs itt — UresOldal
-  // marad (66. és 67. döntés): ajánlat-készítés és zamak-jegyzés-nyilvántartó
-  // nem épül, az anyagár az Árak képernyőn, árlistánként EGY mezőben él.
+  // Az /arajanlat/anyagarak SZÁNDÉKOSAN nincs itt — UresOldal marad
+  // (67. döntés): a zamak-jegyzés-nyilvántartó nem épül, az anyagár az Árak
+  // képernyőn, árlistánként EGY mezőben él.
+  '/arajanlat': AjanlatokPage,
   '/arajanlat/kalkulator': KalkulatorPage,
   '/aktualis-arak': ArakPage,
   '/jelenlet': KioszkPage,
@@ -188,6 +195,19 @@ createRoot(host).render(
             />
           )
         })}
+        {/* Mélylinkelhető al-útvonal, menüpont nélkül — a jogosultsága az
+            „Ajánlatok" menüponté (`price-lists`). A `resource` KÖTELEZŐ: az
+            árazás pénzügyi adat, a `roles: ALL` önmagában semmit nem zárna. */}
+        <Route
+          path="/arajanlat/:id"
+          element={
+            <RequireRole allowed={ALL} resource="price-lists">
+              <Suspense fallback={<p className="text-fg-2">Betöltés…</p>}>
+                <AjanlatiLapPage />
+              </Suspense>
+            </RequireRole>
+          }
+        />
         {/* A sablon-szerkesztő mélylinkelhető al-útvonal — nincs menüpontja,
             ezért nem a NAV-ból épül; a jogosultsága a Sablonok menüponté. */}
         <Route

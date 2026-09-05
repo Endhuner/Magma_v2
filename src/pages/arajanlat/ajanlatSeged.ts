@@ -1,0 +1,181 @@
+/**
+ * Az ajánlati lap tiszta segédrétege (12. terv 2. feladat, 69–73. döntés).
+ *
+ * A KÉPLET nincs itt: azt a contracts `calcQuoteRow` / `calcQuoteSheet`-je adja
+ * — ugyanaz a mag, amit a „Csaba" munkalap cella-tesztjei mérnek. Itt csak az
+ * van, amit a képernyő tesz hozzá:
+ *
+ *  - a mezők SZÖVEGKÉNT élnek, hogy a félkész bevitel is látszódjon
+ *    (`bemenetbolSor` / `sorbolBemenet`),
+ *  - előtöltés a terméktörzsből — JAVASLAT, nem kötés (`termekbolSor`),
+ *  - a sor saját azonossága (`ujSorId`): a két valós Excel-sor UGYANAZ a
+ *    `700-00039` rajzszám, két szerszám-változatban — a rajzszám tehát nem
+ *    lehet kulcs.
+ *
+ * A `szam()` és a `hu()` a `kalkulatorSeged.ts`-ből jön (import, nem másolat):
+ * ott már benne van a negatív-őr és a magyar tizedesvessző.
+ */
+import { quoteRowSchema, type QuoteRow } from '@produktivpro/contracts'
+import type { Versioned } from '@/lib/queries'
+import { szam } from './kalkulatorSeged'
+
+/**
+ * Az ajánlat rekord alakja a felületen — a két JSON-mező DESZERIALIZÁLVA.
+ *
+ * A generált kontraktus (`Quote`) az `items`-t és a `calc`-ot `z.string()`-nek
+ * látja, mert a DB-ben TEXT; a `crudFactory` `jsonFields`-e viszont objektumot
+ * ad vissza. Ugyanez a helyzet az `ArakPage` `Arlista` típusánál — a lokális
+ * interfész a HELYES alakot mondja ki.
+ */
+export interface Ajanlat extends Versioned {
+  customerName: string
+  customerId: string
+  /** Szabad szöveges „Hivatkozás" — generált ajánlatszám NINCS (50. döntés). */
+  number: string
+  notes: string
+  createdAt: string
+  /** `QuoteRow[]`, de egy idegen rekord bármi lehet — a `sorokBol` őrzi. */
+  items: unknown
+  /** A FAGYASZTOTT fej (`QuoteSheetHead`) — a `parseQuoteHead` olvassa be. */
+  calc: unknown
+}
+
+/**
+ * A tárolt `items` blob → tételsorok, UGYANAZZAL a sémával, amivel a szerver
+ * zár. A lista egy IDEGEN (v3-ból örökölt) rekordon is meg kell hogy jelenjen:
+ * ott a hiányos sor KIMARAD, nem `NaN`-t visz az összesítőbe.
+ */
+export function sorokBol(nyers: unknown): QuoteRow[] {
+  if (!Array.isArray(nyers)) return []
+  return nyers.flatMap((s) => {
+    const p = quoteRowSchema.safeParse(s)
+    return p.success ? [p.data] : []
+  })
+}
+
+/** Egy tételsor a felületen — minden mező szöveg (az `id` kivételével). */
+export type SorBemenet = { [K in keyof QuoteRow]: string }
+
+/**
+ * A számmá alakítandó mezők. Explicit lista, mert a `bemenetbolSor` a bizalmi
+ * határ kliens-oldali fele: egy elgépelt kulcs itt némán `NaN`-t adna a
+ * mentésbe, amit a szerver 400-zal ver vissza — a felhasználó pedig nem tudná,
+ * melyik mező a hibás.
+ */
+const SZAM_MEZOK = [
+  'cavityCount',
+  'weightG',
+  'cycleTimeS',
+  'yearlyQty',
+  'postProcessEur',
+  'coatingEur',
+  'toolBlockEur',
+  'toolMachiningEur',
+  'toolSlideEur',
+  'toolHotRunnerEur',
+  'toolTrialEur',
+] as const satisfies ReadonlyArray<keyof QuoteRow>
+
+export const URES_SOR: SorBemenet = {
+  id: '',
+  partNumber: '',
+  name: '',
+  material: '',
+  toolSizeNote: '',
+  note: '',
+  cavityCount: '',
+  weightG: '',
+  cycleTimeS: '',
+  yearlyQty: '',
+  machineName: '',
+  postProcessEur: '',
+  coatingEur: '',
+  toolBlockEur: '',
+  toolMachiningEur: '',
+  toolSlideEur: '',
+  toolHotRunnerEur: '',
+  toolTrialEur: '',
+}
+
+/** Új sor-azonosító. A `crypto.randomUUID` régi böngészőkön hiányozhat. */
+export function ujSorId(): string {
+  const c = globalThis.crypto as Crypto | undefined
+  if (c && typeof c.randomUUID === 'function') return c.randomUUID()
+  return `s-${Date.now().toString(16)}-${Math.random().toString(16).slice(2, 10)}`
+}
+
+/**
+ * Mezők → mentendő sor. Az üres mező 0 (nem `NaN`): a félkész sor is menthető,
+ * a számolt cellák pedig a hiányos-sor ágon kötőjelet mutatnak. A negatívot a
+ * `szam()` közös őre vágja 0-ra — a szerver amúgy is elutasítaná.
+ */
+export function bemenetbolSor(b: SorBemenet): QuoteRow {
+  const sor = {
+    id: b.id === '' ? ujSorId() : b.id,
+    partNumber: b.partNumber,
+    name: b.name,
+    material: b.material,
+    toolSizeNote: b.toolSizeNote,
+    note: b.note,
+    machineName: b.machineName,
+  } as QuoteRow
+  for (const mezo of SZAM_MEZOK) sor[mezo] = szam(b[mezo])
+  return sor
+}
+
+/**
+ * Mentett sor → mezők. A NULLA üresen jön vissza: a `0` a „még nem írtam be"
+ * állapot, és kiírva a mező kitöltöttnek látszana.
+ */
+export function sorbolBemenet(sor: QuoteRow): SorBemenet {
+  const b: SorBemenet = {
+    ...URES_SOR,
+    id: sor.id,
+    partNumber: sor.partNumber,
+    name: sor.name,
+    material: sor.material,
+    toolSizeNote: sor.toolSizeNote,
+    note: sor.note,
+    machineName: sor.machineName,
+  }
+  for (const mezo of SZAM_MEZOK) b[mezo] = sor[mezo] === 0 ? '' : String(sor[mezo])
+  return b
+}
+
+/** A terméktörzs mezői, amiket az előtöltés használ (`products` sor). */
+export interface TermekElotoltes {
+  drawingNumber: string
+  productName: string
+  nestCount: number | null
+  weightPerPiece: number | null
+  cycleTime: number | null
+  material: string
+}
+
+/** Szám vagy `null` → mező-szöveg. A hiányzó adat ÜRES marad, nem 0. */
+function opcionalis(ertek: number | null | undefined): string {
+  return typeof ertek === 'number' && Number.isFinite(ertek) ? String(ertek) : ''
+}
+
+/**
+ * Előtöltés a terméktörzsből — JAVASLAT, nem kötés.
+ *
+ * A 102 termékből 77-ben (75%) van fészek + súly + ciklusidő + anyag EGYÜTT; a
+ * maradék 25-nél a hiányzó mező ÜRESEN marad. Egy „automatikusnak látszó, de
+ * 0-t író" mező rosszabb, mint a nyíltan üres: a 0 fészekszám néma hazug árat
+ * adna.
+ *
+ * A kézzel írt árakat (utómunka, bevonat) és a szerszám-bontást NEM érinti —
+ * azok soha nem jönnek a törzsből.
+ */
+export function termekbolSor(alap: SorBemenet, termek: TermekElotoltes): SorBemenet {
+  return {
+    ...alap,
+    partNumber: termek.drawingNumber,
+    name: termek.productName,
+    material: termek.material,
+    cavityCount: opcionalis(termek.nestCount),
+    weightG: opcionalis(termek.weightPerPiece),
+    cycleTimeS: opcionalis(termek.cycleTime),
+  }
+}
