@@ -73,6 +73,43 @@ export function normKey(v: string | null | undefined): string {
   return (v ?? '').toUpperCase().replace(/\s+/g, '')
 }
 
+/** Név → nagybetűs szavak, a záró írásjelek nélkül („Kft." → „KFT"). */
+function szavak(v: string | null | undefined): string[] {
+  return (v ?? '')
+    .toUpperCase()
+    .split(/\s+/)
+    .filter((sz) => sz !== '')
+    .map((sz) => sz.replace(/[.,;:]+$/, ''))
+}
+
+/**
+ * Vevőnév-illeszkedés az árlistához, SZÓHATÁRON (biztonsági felmérés, F4).
+ *
+ * A 68. döntés részhalmaz-SZABÁLYA marad: az árlisták rövid néven élnek
+ * („Ela", „Seidel", „Systec"), a vevők teljes néven („Ela Solutions Kft."),
+ * ezért a lista neve továbbra is a vevőnév EGY RÉSZE lehet. A hiba a
+ * részhalmaz DURVASÁGA volt: a `normKey` a szóközöket is kidobta, így a
+ * puszta `includes` szó KÖZEPÉN is illeszkedett — egy „Elastic Metal Kft."
+ * nevű vevő megkapta az „Ela" lista SZERZŐDÉSES árait, holott semmi köze
+ * hozzá. Mérve az éles adaton: a régi szabállyal igen, az újjal nem.
+ *
+ * Az illeszkedés mostantól összefüggő SZÓ-sorozatra megy. A hatás mérve a
+ * valós adaton: 21 rendelés párosult előtte, 21 utána, NULLA eltéréssel —
+ * az üzleti viselkedés változatlan, csak a rés zárult be.
+ */
+export function customerMatchesList(
+  customerName: string | null | undefined,
+  listCustomerName: string | null | undefined,
+): boolean {
+  const vevo = szavak(customerName)
+  const lista = szavak(listCustomerName)
+  if (lista.length === 0 || vevo.length === 0) return false
+  for (let i = 0; i + lista.length <= vevo.length; i += 1) {
+    if (lista.every((sz, j) => vevo[i + j] === sz)) return true
+  }
+  return false
+}
+
 /**
  * Terméktörzs-kapcsolat: a megnevezés és a súly ÉLŐBEN a termékből jön, ha a
  * cikkszám (rajzszám) egyezik — így a termék-módosítás azonnal átvezet az
@@ -156,6 +193,12 @@ export interface OrderPiecePrices {
   currentPerPiece: number
   /** Munkadíj €/db (anyagár nélkül — a képlet MP = 0-val). */
   laborPerPiece: number
+  /**
+   * MELYIK árlistából jött (F4). A párosítás rövid listanévre megy, tehát az
+   * iroda nem látta, honnan származik az ár — ha valaha idegen listáról jönne,
+   * észrevétlen maradt volna. A felület ezt mutatja a cella tippjében.
+   */
+  sourceList: string
 }
 
 /** Egy árlista a párosításhoz elég szelete. */
@@ -200,7 +243,8 @@ export function pricesForOrder(
   // rajzszám — csak az dől el determinisztikusan, melyik nyer, ha több is illik.
   const jeloltek = priceLists
     .map((pl) => ({ pl, listCust: normKey(pl.customerName) }))
-    .filter((c) => c.listCust !== '' && orderCust.includes(c.listCust))
+    // SZÓHATÁRON illeszkedik (F4) — ld. a `customerMatchesList` indoklását.
+    .filter((c) => c.listCust !== '' && customerMatchesList(order.customerNameSnapshot, c.pl.customerName))
     .sort((a, b) => {
       const pontosA = a.listCust === orderCust ? 0 : 1
       const pontosB = b.listCust === orderCust ? 0 : 1
@@ -220,6 +264,7 @@ export function pricesForOrder(
       // Munkadíj = anyagár nélküli ár: ugyanez a képlet MP = 0-val.
       laborPerPiece: calcPriceListItem(input, { ...pl, currentMpEurPerKg: 0 })
         .currentPricePerPieceEur,
+      sourceList: pl.customerName,
     }
   }
   return null

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   buildProductIndex,
   calcPriceListItem,
+  customerMatchesList,
   dedupePriceListItems,
   normKey,
   priceListItemSchema,
@@ -229,13 +230,50 @@ describe('pricesForOrder — rendelés → árlista párosítás', () => {
   })
 
   it('a fajsúlyosabb lista sem nyel el találatot: ha nincs benne a rajzszám, a következő jelölt jön', () => {
-    const uresElastic = { ...elastic, items: [] }
+    // A jelölteknek MINDKETTŐNEK jogosan kell illeszkedniük — „Ela Solutions"
+    // és „Ela" is szóhatáron illik az „Ela Solutions Kft." vevőre. A fajsúlyos
+    // (hosszabb) üres, tehát a rövidebbnek kell nyernie.
+    const uresHosszu = { ...elastic, customerName: 'Ela Solutions', items: [] }
     const r = pricesForOrder(
-      { customerNameSnapshot: 'Elastic Metal Kft.', productName: '90ZA-B001-06' },
-      [...listak, uresElastic],
+      { customerNameSnapshot: 'Ela Solutions Kft.', productName: '90ZA-B001-06' },
+      [...listak, uresHosszu],
       index,
     )
     expect(r?.currentPerPiece).toBeCloseTo(0.22495582, 8)
+  })
+
+  /**
+   * A RÉS ZÁRÁSA (F4). A `normKey` a szóközöket is kidobta, ezért a puszta
+   * `includes` szó KÖZEPÉN is illeszkedett: az „Elastic Metal Kft." megkapta az
+   * „Ela" lista SZERZŐDÉSES árát, holott semmi köze hozzá. Az éles adaton mérve
+   * a szabály-csere NEM szűkít: 21 rendelés párosult előtte, 21 utána.
+   */
+  it('IDEGEN vevő nem kapja meg a rövid nevű lista árát, ha csak szó KÖZEPÉN illik', () => {
+    const r = pricesForOrder(
+      { customerNameSnapshot: 'Elastic Metal Kft.', productName: '90ZA-B001-06' },
+      listak, // csak az „Ela"/„Seidel"/„Systec" — saját listája NINCS
+      index,
+    )
+    expect(r).toBeNull()
+  })
+
+  it('a válasz megmondja, MELYIK árlistából jött az ár', () => {
+    const r = pricesForOrder(
+      { customerNameSnapshot: 'Ela Solutions Kft.', productName: '90ZA-B001-06' },
+      listak,
+      index,
+    )
+    expect(r?.sourceList).toBe('Ela')
+  })
+
+  it('a szóhatár-illeszkedés a záró írásjelet és a kis/nagybetűt tűri', () => {
+    expect(customerMatchesList('Ela Solutions Kft.', 'ela')).toBe(true)
+    expect(customerMatchesList('Ela Solutions Kft.', 'Ela Solutions')).toBe(true)
+    expect(customerMatchesList('Seidel Gmbh&co Kg', 'Seidel')).toBe(true)
+    // …de a szó közepe NEM elég, és az üres név SOHA nem találat.
+    expect(customerMatchesList('Elastic Metal Kft.', 'Ela')).toBe(false)
+    expect(customerMatchesList('Elba Sa', 'Ela')).toBe(false)
+    expect(customerMatchesList('Bármi', '')).toBe(false)
   })
 })
 

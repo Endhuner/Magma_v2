@@ -315,8 +315,20 @@ const CELLA: Record<
   // Az ár-cellák: `ar === undefined` → kötőjel, NEM nulla. A felmérés 11
   // párosítatlan rendelése valóban árazatlan, nem ingyenes. Hat tizedes,
   // magyar formátum — a v3 „Aktuális árak" oldalának alakja.
-  darabar: { osztaly: 'num text-right', ertek: (_s, { ar }) => euroDb(ar?.currentPerPiece) },
-  munkadij: { osztaly: 'num text-right', ertek: (_s, { ar }) => euroDb(ar?.laborPerPiece) },
+  // A `title` megmondja, MELYIK árlistából jött az ár (F4): a párosítás rövid
+  // listanévre megy, tehát enélkül az iroda nem látta a forrást.
+  darabar: {
+    osztaly: 'num text-right',
+    ertek: (_s, { ar }) => (
+      <span title={ar ? `Árlista: ${ar.sourceList}` : undefined}>{euroDb(ar?.currentPerPiece)}</span>
+    ),
+  },
+  munkadij: {
+    osztaly: 'num text-right',
+    ertek: (_s, { ar }) => (
+      <span title={ar ? `Árlista: ${ar.sourceList}` : undefined}>{euroDb(ar?.laborPerPiece)}</span>
+    ),
+  },
   szallitott: {
     osztaly: 'num text-right',
     // Summary nélkül (jog-hiba, hálózati hiba, betöltés) kötőjel — NEM
