@@ -38,7 +38,7 @@ import { machinePlanningAssignments, machinePlanningLog, machines, orders } from
 import { auditActorFrom, recordAudit } from '../lib/auditService.js'
 import { requireAuth } from '../lib/authGuards.js'
 import { NotFoundError, withBusyRetry } from '../lib/errors.js'
-import { requirePermission } from '../lib/permissions.js'
+import { dolgozoNev, requirePermission } from '../lib/permissions.js'
 import {
   irTervNaplo,
   kovetkezoPosition,
@@ -60,6 +60,13 @@ const logQuerySchema = z.object({
 })
 
 const ures = (col: unknown): SQL<string> => sql<string>`coalesce(${col}, '')`
+
+/**
+ * A gépkártyán nem jelenhet meg lezárt ügy (JOG-4). A halmaz SZŰKEBB, mint a
+ * `removePlanningForClosedOrder`-é (az a Kész-t is leveszi): a Kész rendelés az
+ * élő nézetben is látszik, tehát a tervezőn sem rejtjük el.
+ */
+const LEZART_ALLAPOTOK: readonly string[] = ['Kiszállítva', 'Számlázva']
 
 export async function planningRoutes(app: FastifyInstance): Promise<void> {
   const guard = { preHandler: [requireAuth, requirePermission('production-planning', 'read')] }
@@ -105,13 +112,17 @@ export async function planningRoutes(app: FastifyInstance): Promise<void> {
       .orderBy(asc(machinePlanningAssignments.machineId), asc(machinePlanningAssignments.position))
       .all()
 
-    const total =
-      db
-        .select({ n: sql<number>`count(*)` })
-        .from(machinePlanningAssignments)
-        .where(where)
-        .get()?.n ?? 0
-    return { items, total }
+    // ILLESZTÉSI JAVÍTÁS (JOG-4). A tervező ablaka `production-planning: read`
+    // jogon nyílik, és joinolt rendelés-adatot ad — vevőt, mennyiséget,
+    // határidőt — annak is, akinek az `orders` és a `customers` sora `none`.
+    // A /production/overview ugyanezt a képesség-jogot a NÉGY gyártási
+    // státuszra szűkíti; itt nem volt szűkítés, tehát mérve három LEZÁRT
+    // (Számlázva) rendelés kereskedelmi adata látszott az operátornak. A
+    // lezárt rendelés amúgy sem maradhatna a gépen: a státusz-váltás
+    // `removePlanningForClosedOrder`-je leveszi — ezek a sorok a szabály
+    // előttről ragadtak ott.
+    const lathato = items.filter((sor) => !LEZART_ALLAPOTOK.includes(sor.status ?? ''))
+    return { items: lathato, total: lathato.length }
   })
 
   app.get('/machine-planning-log', guard, async (req) => {
@@ -130,7 +141,9 @@ export async function planningRoutes(app: FastifyInstance): Promise<void> {
       .all()
     const total =
       db.select({ n: sql<number>`count(*)` }).from(machinePlanningLog).where(where).get()?.n ?? 0
-    return { items, total }
+    // JOG-1: a napló nevesíti, ki mikor mozgatott — a NÉV a `shifts`-szel
+    // azonos szabály szerint megy ki (ld. `dolgozoNev`).
+    return { items: items.map((sor) => ({ ...sor, userName: dolgozoNev(req, sor.userName) })), total }
   })
 
   /* ===================================================================== *

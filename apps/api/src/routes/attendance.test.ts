@@ -646,12 +646,33 @@ function maHelyi(offsetNap = 0): string {
 }
 
 describe('kioszk-rács (GET /attendance/kiosk)', () => {
-  it('munkamenet nélkül válaszol, és CSAK aktív dolgozót ad', async () => {
+  /**
+   * ILLESZTÉSI JAVÍTÁS (JOG-2). A rács eddig SEMMILYEN őr nélkül állt: a
+   * hálózaton bárki lekérdezhette, ki van bent és ki van szabadságon. A
+   * műhelyi tablet útja megmarad — ugyanaz az őr, mint az offline bélyegzésen:
+   * eszközkód VAGY munkamenet + `attendance` jog.
+   */
+  it('munkamenet és eszközkód NÉLKÜL nem ad ki semmit', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/v1/attendance/kiosk' })
+    expect(res.statusCode).toBe(401)
+  })
+
+  it('a tablet ESZKÖZKÓDDAL munkamenet nélkül is látja a rácsot', async () => {
+    const kod = generateKioskToken({ userId: null, userName: 'teszt', requestId: null })
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/v1/attendance/kiosk',
+      headers: { 'x-kiosk-token': kod.token },
+    })
+    expect(res.statusCode).toBe(200)
+  })
+
+  it('munkamenettel válaszol, és CSAK aktív dolgozót ad', async () => {
     sqlite
       .prepare("INSERT INTO users (id, name, role, active) VALUES ('inaktiv', 'Volt Kolléga', 'operator', 0)")
       .run()
     // Szándékosan SEMMILYEN fejléc: a tablet a PIN-es rögzítés előtt is látja a rácsot.
-    const res = await app.inject({ method: 'GET', url: '/api/v1/attendance/kiosk' })
+    const res = await app.inject({ method: 'GET', url: '/api/v1/attendance/kiosk', headers: asUser(OP_A) })
     expect(res.statusCode).toBe(200)
     const body = res.json() as { date: string; employees: Array<{ name: string }> }
     expect(body.date).toBe(maHelyi())
@@ -664,7 +685,7 @@ describe('kioszk-rács (GET /attendance/kiosk)', () => {
     sqlite
       .prepare("INSERT INTO users (id, name, role, active) VALUES ('iroda', 'Irodai Admin', 'admin', 1)")
       .run()
-    const res = await app.inject({ method: 'GET', url: '/api/v1/attendance/kiosk' })
+    const res = await app.inject({ method: 'GET', url: '/api/v1/attendance/kiosk', headers: asUser(OP_A) })
     expect(res.statusCode).toBe(200)
     const nevek = (res.json() as { employees: Array<{ name: string }> }).employees.map((e) => e.name)
     expect(nevek).not.toContain('Irodai Admin')
@@ -694,7 +715,7 @@ describe('kioszk-rács (GET /attendance/kiosk)', () => {
       )
       .run(OP_B.id, tegnap, ma, OP_A.id, tegnap, ma)
 
-    const res = await app.inject({ method: 'GET', url: '/api/v1/attendance/kiosk' })
+    const res = await app.inject({ method: 'GET', url: '/api/v1/attendance/kiosk', headers: asUser(OP_A) })
     const body = res.json() as {
       employees: Array<{ id: string; onLeave: boolean; punches: Array<{ id: string }> }>
     }
@@ -719,7 +740,7 @@ describe('kioszk-rács (GET /attendance/kiosk)', () => {
       outAt: null,
     })
     return app
-      .inject({ method: 'GET', url: '/api/v1/attendance/kiosk' })
+      .inject({ method: 'GET', url: '/api/v1/attendance/kiosk', headers: asUser(OP_A) })
       .then((res) => {
         const body = res.json() as {
           employees: Array<{ id: string; punches: Array<{ id: string; outAt: string | null }> }>
@@ -739,7 +760,7 @@ describe('kioszk-rács (GET /attendance/kiosk)', () => {
       inAt: `${tegnap}T19:00:00.000Z`,
       outAt: `${tegnap}T22:00:00.000Z`,
     })
-    const res = await app.inject({ method: 'GET', url: '/api/v1/attendance/kiosk' })
+    const res = await app.inject({ method: 'GET', url: '/api/v1/attendance/kiosk', headers: asUser(OP_A) })
     const body = res.json() as { employees: Array<{ id: string; punches: unknown[] }> }
     expect(body.employees.find((e) => e.id === OP_A.id)?.punches).toEqual([])
   })
@@ -753,7 +774,7 @@ describe('kioszk-rács (GET /attendance/kiosk)', () => {
       inAt: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
       outAt: null,
     })
-    const res = await app.inject({ method: 'GET', url: '/api/v1/attendance/kiosk' })
+    const res = await app.inject({ method: 'GET', url: '/api/v1/attendance/kiosk', headers: asUser(OP_A) })
     const body = res.json() as { employees: Array<{ id: string; punches: Array<{ id: string }> }> }
     expect(body.employees.find((e) => e.id === OP_A.id)?.punches.map((p) => p.id)).toEqual([
       'mai-nyitott',

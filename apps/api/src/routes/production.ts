@@ -42,7 +42,7 @@ import { auditActorFrom } from '../lib/auditService.js'
 import { requireAuth, requireRole } from '../lib/authGuards.js'
 import { assertVersionMatches } from '../lib/concurrency.js'
 import { NotFoundError } from '../lib/errors.js'
-import { requirePermission } from '../lib/permissions.js'
+import { dolgozoNev, requirePermission } from '../lib/permissions.js'
 import {
   deleteDefect,
   deleteShift,
@@ -122,7 +122,7 @@ export async function productionRoutes(app: FastifyInstance): Promise<void> {
 
     const total =
       db.select({ n: sql<number>`count(*)` }).from(productionShifts).where(where).get()?.n ?? 0
-    return { items, total }
+    return { items: items.map((sor) => ({ ...sor, userName: dolgozoNev(req, sor.userName) })), total }
   })
 
   app.get('/defects', guard, async (req) => {

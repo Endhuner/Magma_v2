@@ -65,7 +65,7 @@ import {
   saveRolePermissions,
 } from '../lib/permissions.js'
 import { broadcast } from '../lib/sseBroadcaster.js'
-import { NotFoundError } from '../lib/errors.js'
+import { ForbiddenError, NotFoundError } from '../lib/errors.js'
 
 /** Az ismert kulcsok és a hozzájuk tartozó olvasó/író pár. */
 const SETTINGS: Record<
@@ -73,6 +73,8 @@ const SETTINGS: Record<
   {
     get: (log: FastifyBaseLogger) => unknown
     save: (value: unknown, actor: AuditActor) => unknown
+    /** A GET is adminjog (az írás minden kulcson az). */
+    adminOnlyGet?: true
   }
 > = {
   [ATTENDANCE_SETTINGS_KEY]: { get: getAttendanceSettings, save: saveAttendanceSettings },
@@ -80,7 +82,18 @@ const SETTINGS: Record<
   // Szerepenkénti hozzáférés-mátrix (8. terv 3. feladata). Az írás — mint
   // minden beállításé — adminjog; ismeretlen erőforrás, ismeretlen szint vagy
   // egy `admin` kulcs 400-at ad (`rolePermissionsSchema`, `.strict()`).
-  [ROLE_PERMISSIONS_KEY]: { get: getRolePermissions, save: saveRolePermissions },
+  // ILLESZTÉSI JAVÍTÁS (JOG-3): az OLVASÁS is adminjog. A kulcs-allowlist
+  // ugyanabba a `settings: read` körbe tette a mátrixot, mint a munkanaptárt
+  // és a pótlék-szorzókat, amiket a 37. döntés kifejezetten „üzemi
+  // közismeret"-ként nyitott meg — a szerepenkénti hozzáférés-térkép nem az:
+  // mérve az operátor és a megtekintő is kiolvasta MINDKÉT szerep MINDEN
+  // sorát. Ugyanez a fájl a kioszk-eszközkódot pont ezért vette ki erről az
+  // útról; a mátrix ott maradt.
+  [ROLE_PERMISSIONS_KEY]: {
+    get: getRolePermissions,
+    save: saveRolePermissions,
+    adminOnlyGet: true,
+  },
   // A polc-nézet állvány-konfigja (10. terv 2. feladat). A GET-hez a meglévő
   // `settings: read` elég; a PUT — mint minden beállításé — admin. A
   // `material-booked-through` BELSŐ kulcs, ide szándékosan NEM kerül be.
@@ -141,7 +154,13 @@ export async function settingsRoutes(app: FastifyInstance): Promise<void> {
   app.get<{ Params: { key: string } }>(
     '/settings/:key',
     { preHandler: [requireAuth, requirePermission('settings')] },
-    async (req) => entryFor(req.params.key).get(req.log),
+    async (req) => {
+      const entry = entryFor(req.params.key)
+      if (entry.adminOnlyGet === true && req.user?.role !== 'admin') {
+        throw new ForbiddenError('Ehhez nincs jogosultságod.')
+      }
+      return entry.get(req.log)
+    },
   )
 
   app.put<{ Params: { key: string } }>(

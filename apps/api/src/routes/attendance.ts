@@ -742,12 +742,21 @@ export async function attendanceRoutes(app: FastifyInstance): Promise<void> {
 
   /**
    * Kioszk-rács (37. rés): a mai sávok és a szabadság-állapot dolgozónként.
-   * NINCS munkamenet-őr — az üzemi tablet a PIN-es rögzítés előtt is látja a
-   * rácsot. Amit kiad (aktív dolgozók neve + bent/szabadságon állapot), az a
-   * belépőképernyő `/auth/users-public` listájával azonos kitettségi szint;
-   * időadatot csak a MAI napról ad, javítani/törölni pedig csak adminjoggal lehet.
+   *
+   * ILLESZTÉSI JAVÍTÁS (JOG-2). A rácson eddig SEMMILYEN őr nem állt, azzal az
+   * indoklással, hogy amit kiad, az „a belépőképernyő `/auth/users-public`
+   * listájával azonos kitettségi szint". Ez mérve NEM igaz: a users-public
+   * csak azonosítót, nevet és szerepet ad, a rács viszont nevesített
+   * dolgozókról ad be-időbélyeget ÉS jóváhagyott szabadság-állapotot — a
+   * `/leave` ugyanezt idegen dolgozóra 403-mal zárja. A hálózaton bárki
+   * lekérdezhette, ki van bent és ki van szabadságon.
+   *
+   * A műhelyi tablet útja megmarad: UGYANAZ az őr, mint az offline
+   * bélyegzésen — eszközkód (`x-kiosk-token`) VAGY munkamenet + `attendance`
+   * jog. Az írás oldala eddig is ezt kérte; innentől az olvasás sem
+   * eszköz-független.
    */
-  app.get('/attendance/kiosk', async (req) => {
+  app.get('/attendance/kiosk', { preHandler: offlinePunchGuard }, async (req) => {
     const db = getDb()
     const now = new Date()
     // A SZERVER helyi napja — nem a tableté (a kliens ezt kapja meg `date`-ben).

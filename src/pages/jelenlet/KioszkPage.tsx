@@ -161,7 +161,16 @@ export function KioszkPage(): ReactElement {
 
   const { data, isLoading, isError, error } = useQuery({
     queryKey: KIOSK_QUERY_KEY,
-    queryFn: () => apiFetch<KioszkValasz>('/attendance/kiosk'),
+    // A rács a bélyegzéssel AZONOS azonosságot küld (JOG-2): a beállított
+    // tablet az eszközkódot, mindenki más a munkamenetét. Enélkül a rácsot a
+    // hálózaton bárki lekérdezhette — nevesített dolgozók be-időbélyegével és
+    // jóváhagyott szabadságával.
+    queryFn: () => {
+      const kod = getEszkozkod()
+      return apiFetch<KioszkValasz>('/attendance/kiosk', {
+        ...(kod === null ? {} : { headers: { 'x-kiosk-token': kod } }),
+      })
+    },
   })
 
   // --- Eszközkód (egyszeri tablet-beállítás, F4) --------------------------

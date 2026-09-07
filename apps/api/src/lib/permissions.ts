@@ -41,7 +41,7 @@
  * visszavonható a Jogosultságok képernyőn („Vissza az alapértelmezettre").
  */
 import { eq } from 'drizzle-orm'
-import type { FastifyBaseLogger, preHandlerAsyncHookHandler } from 'fastify'
+import type { FastifyBaseLogger, FastifyRequest, preHandlerAsyncHookHandler } from 'fastify'
 import { z } from 'zod'
 import {
   DEFAULT_ROLE_PERMISSIONS,
@@ -288,4 +288,28 @@ export function requirePermission(
       return sendError(reply, 'FORBIDDEN', 'Ehhez nincs jogosultságod')
     }
   }
+}
+
+/**
+ * A dolgozó NEVE a gyártási soron — csak annak, aki maga is a műhely része.
+ *
+ * ILLESZTÉSI JAVÍTÁS (JOG-1). A műszak-előzmény és a tervezési napló
+ * nevesítette, KI dolgozott mikor, melyik gépen — a megtekintőnek is, akinek a
+ * `users` ÉS az `attendance` sora is `none`, és akinek a Napi lista
+ * (`/attendance`) éppen ezért ad 403-at. A név önmagában a
+ * `/auth/users-public` miatt amúgy is ismert; a rés a NÉV és a MUNKAIDŐ
+ * összekötése volt. Az 58. döntés a gyártás-képességjogot a rendelés/termék
+ * belső olvasására mondja ki — a `users.name`-ről egy szó sincs benne.
+ *
+ * Aki maga is műszakot rögzít (`production: write` — az operátor napi
+ * munkája), a kolléga műszak-aláírását továbbra is látja; a `users: read`
+ * (alapból admin) szintén. A csak-olvasó irodai megfigyelő üres nevet kap, a
+ * gyártási tény (nap, műszak, gép, darab) változatlanul megvan.
+ */
+export function dolgozoNev(req: FastifyRequest, nev: string): string {
+  const role = req.user?.role
+  const lathat =
+    levelAllows(levelFor(role, 'users', req.log), 'read') ||
+    levelAllows(levelFor(role, 'production', req.log), 'write')
+  return lathat ? nev : ''
 }

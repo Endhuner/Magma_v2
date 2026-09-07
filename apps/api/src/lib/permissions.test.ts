@@ -697,3 +697,126 @@ describe('CODED_CAPS — a kódolt korlát tényleg zár', () => {
     expect(capAllows('delivery-notes', 'write')).toBe(true)
   })
 })
+
+/**
+ * ILLESZTÉSI VIZSGÁLAT — négy rés az ILLESZTÉSEKEN: minden modul kapuja
+ * önmagában jó volt, de egy másik modul végpontja adta ki ugyanazt az adatot.
+ */
+describe('illesztési rések a modulok között', () => {
+  let viewer: Record<string, string>
+
+  beforeEach(() => {
+    viewer = sessionCookies(app, 'viewer')
+  })
+
+  it('JOG-2: a kioszk-rács munkamenet és eszközkód NÉLKÜL nem adja ki a jelenlétet', async () => {
+    const nyilt = await app.inject({ method: 'GET', url: '/api/v1/attendance/kiosk' })
+    expect(nyilt.statusCode).toBe(401)
+
+    // A műhelyi tablet útja marad: eszközkóddal (ahogy az offline bélyegzés).
+    const kod = await app.inject({ method: 'POST', url: '/api/v1/kiosk-token', cookies: admin })
+    expect(kod.statusCode).toBe(201)
+    const token = (kod.json() as { token: string }).token
+    const tablet = await app.inject({
+      method: 'GET',
+      url: '/api/v1/attendance/kiosk',
+      headers: { 'x-kiosk-token': token },
+    })
+    expect(tablet.statusCode).toBe(200)
+
+    // A megtekintőnek `attendance: none` — a rácson át sem kapja meg.
+    const megtekinto = await app.inject({
+      method: 'GET',
+      url: '/api/v1/attendance/kiosk',
+      cookies: viewer,
+    })
+    expect(megtekinto.statusCode).toBe(403)
+
+    // Az operátor (attendance: read) a saját műhelyi rácsát látja.
+    const op = await app.inject({ method: 'GET', url: '/api/v1/attendance/kiosk', cookies: operator })
+    expect(op.statusCode).toBe(200)
+  })
+
+  it('JOG-3: a teljes jogosultsági mátrix nem olvasható ki `settings: read`-del', async () => {
+    for (const cookies of [operator, viewer]) {
+      const res = await app.inject({
+        method: 'GET',
+        url: '/api/v1/settings/role-permissions',
+        cookies,
+      })
+      expect(res.statusCode).toBe(403)
+    }
+    // Az adminé marad — a Jogosultságok képernyő ebből tölt.
+    const admine = await app.inject({
+      method: 'GET',
+      url: '/api/v1/settings/role-permissions',
+      cookies: admin,
+    })
+    expect(admine.statusCode).toBe(200)
+
+    // A többi kulcs továbbra is `settings: read` (üzemi közismeret, 37. döntés).
+    const naptar = await app.inject({
+      method: 'GET',
+      url: '/api/v1/settings/work-calendar',
+      cookies: operator,
+    })
+    expect(naptar.statusCode).toBe(200)
+  })
+
+  it('JOG-1: a műszak-előzmény nem nevesíti a dolgozót annak, akinek a `users` zárva', async () => {
+    const c = getSqlite()
+    c.prepare(`insert into customers (id, name) values ('v-1', 'Vevo')`).run()
+    c.prepare(
+      `insert into products (id, customer_id, customer_name_snapshot, product_name)
+       values ('t-1', 'v-1', 'Vevo', 'Fedél')`,
+    ).run()
+    c.prepare(
+      `insert into orders (id, customer_id, customer_name_snapshot, product_id, product_name)
+       values ('r-1', 'v-1', 'Vevo', 't-1', 'Fedél')`,
+    ).run()
+    c.prepare(
+      `insert into production_shifts (id, order_id, date, shift, shots_count, produced_quantity, user_id)
+       values ('m-1', 'r-1', '2026-09-07', 'de', 100, 200, 'teszt-operator')`,
+    ).run()
+
+    const megtekinto = (
+      await app.inject({ method: 'GET', url: '/api/v1/shifts?orderId=r-1', cookies: viewer })
+    ).json() as { items: Array<{ userName: string; date: string }> }
+    expect(megtekinto.items[0].userName).toBe('')
+    // A gyártási tény maga megmarad — csak a NÉV és a munkaidő összekötése esik ki.
+    expect(megtekinto.items[0].date).toBe('2026-09-07')
+
+    const operatore = (
+      await app.inject({ method: 'GET', url: '/api/v1/shifts?orderId=r-1', cookies: operator })
+    ).json() as { items: Array<{ userName: string }> }
+    expect(operatore.items[0].userName).not.toBe('')
+  })
+
+  it('JOG-4: a géptervezés nem adja ki a LEZÁRT rendelések kereskedelmi adatát', async () => {
+    const c = getSqlite()
+    c.prepare(`insert into customers (id, name) values ('v-2', 'Seidel')`).run()
+    c.prepare(
+      `insert into products (id, customer_id, customer_name_snapshot, product_name)
+       values ('t-2', 'v-2', 'Seidel', 'Persely')`,
+    ).run()
+    c.prepare(`insert into machines (id, name) values ('g-1', 'Agrati')`).run()
+    const rendeles = c.prepare(
+      `insert into orders (id, customer_id, customer_name_snapshot, product_id, product_name, amount_pc, status)
+       values (?, 'v-2', 'Seidel', 't-2', 'Persely', 12000, ?)`,
+    )
+    rendeles.run('r-elo', 'Gyártásban')
+    rendeles.run('r-zart', 'Számlázva')
+    const terv = c.prepare(
+      `insert into machine_planning_assignments (id, machine_id, order_id, position, assigned_at)
+       values (?, 'g-1', ?, ?, '2026-09-07T05:00:00.000Z')`,
+    )
+    terv.run('mp-1', 'r-elo', 0)
+    terv.run('mp-2', 'r-zart', 1)
+
+    const lista = (
+      await app.inject({ method: 'GET', url: '/api/v1/machine-planning', cookies: operator })
+    ).json() as { items: Array<{ orderId: string }>; total: number }
+    expect(lista.items.map((i) => i.orderId)).toEqual(['r-elo'])
+    expect(lista.total).toBe(1)
+  })
+})
