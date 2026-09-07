@@ -282,3 +282,40 @@ describe('POST/PATCH /orders — a vevőnév befagyasztása', () => {
     expect((res.json() as Rendeles).customerNameSnapshot).toBe('Másik Kft.')
   })
 })
+
+/**
+ * ILLESZTÉSI VIZSGÁLAT (lánc-6) — a kezdőlapi kártyák kliens-oldalon
+ * összesítenek egy `limit=500`-as listából, a szerver hard plafonja szintén
+ * 500 (`crudFactory` MAX_LIMIT). A vizsgálat ezt csak KÓDBÓL állította (az
+ * adatbázisban 32 rendelés van); itt MÉRVE: 501 rendelésnél a lista 500 sort
+ * ad, a `total` viszont 501 — a kártyának ebből tudnia kell, hogy csonka.
+ */
+describe('a lista-plafon MÉRHETŐ: a total a teljes halmazról szól', () => {
+  let app: Awaited<ReturnType<typeof buildTestApp>>
+
+  beforeEach(async () => {
+    app = await buildTestApp()
+    seed()
+    const conn = getSqlite()
+    const be = conn.prepare(
+      `insert into orders (id, customer_id, customer_name_snapshot, product_id, product_name, status)
+       values (?, 'vevo-1', 'Egyik Kft.', 'termek-vevo-1', 'Fedél', 'Felvéve')`,
+    )
+    conn.transaction(() => {
+      for (let i = 0; i < 501; i += 1) be.run(`tomeg-${i}`)
+    })()
+  })
+
+  it('a plafon fölött a lista csonka, és a total ezt kimondja', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/v1/orders?status=Felvéve&limit=500' })
+    expect(res.statusCode).toBe(200)
+    const lista = res.json() as Lista
+    expect(lista.items).toHaveLength(500)
+    expect(lista.total).toBe(504) // a seed 3 rendelése + az 501 tömeges
+  })
+
+  it('500 fölé kért limit nem tágítja a plafont', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/v1/orders?limit=1000' })
+    expect(res.statusCode).toBe(400)
+  })
+})

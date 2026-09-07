@@ -74,6 +74,23 @@ function Szam({ cimke, ertek }: { cimke: string; ertek: number }): ReactElement 
   )
 }
 
+/**
+ * A kártyák egy `limit=500`-as listából összesítenek kliens-oldalon, a szerver
+ * hard plafonja (`crudFactory` MAX_LIMIT) szintén 500 — a plafon fölött a
+ * kártya a halmaz EGY RÉSZÉT számolná meg, és semmi nem jelezné, hogy csonka
+ * (mérve: 504 rendelésnél a lista 500 sort ad). A `total` mindig a teljes
+ * halmazról szól: ha nagyobb, kimondjuk, és a részletes képernyőre küldünk.
+ */
+function Csonka({ lista }: { lista: { items: unknown[]; total: number } | undefined }): ReactElement | null {
+  if (lista === undefined || lista.total <= lista.items.length) return null
+  return (
+    <p className="text-[12px] text-warn">
+      A kártya csak az első {lista.items.length} sorral számol a {lista.total}-ből — a teljes kép a
+      részletes képernyőn.
+    </p>
+  )
+}
+
 function Ures({ szoveg }: { szoveg: string }): ReactElement {
   return <p className="text-[13px] text-fg-2">{szoveg}</p>
 }
@@ -207,6 +224,7 @@ function FigyelmetIgenyel(): ReactElement {
               jobb: `${datumMegjelenit(r.requiredDate)} · ${formatHuSzam(r.hiany)} db`,
             }))}
           />
+          <Csonka lista={rendelesek.data} />
         </>
       )}
     </Kartya>
@@ -250,6 +268,7 @@ function AlacsonyKeszlet(): ReactElement {
               jobb: `${formatHuSzam(t.quantity)} / ${formatHuSzam(t.lowStockThreshold ?? 0)} db`,
             }))}
           />
+          <Csonka lista={keszlet.data} />
         </>
       )}
     </Kartya>
@@ -308,6 +327,7 @@ function EsedekesKarbantartas(): ReactElement {
               jobb: badge?.felirat ?? '',
             }))}
           />
+          <Csonka lista={naplo.data} />
         </>
       )}
     </Kartya>
@@ -343,12 +363,15 @@ function Szallitas(): ReactElement {
       ) : stat.eHavi === 0 ? (
         <Ures szoveg="Ebben a hónapban még nincs kiállított jegy." />
       ) : (
-        <p className="text-[13px]">
-          <span className="num text-[22px] font-semibold">{stat.eHavi}</span> jegy ebben a hónapban
-          <span className="ml-[8px] text-fg-2">
-            (összesen <span className="num">{stat.ossz}</span>)
-          </span>
-        </p>
+        <>
+          <p className="text-[13px]">
+            <span className="num text-[22px] font-semibold">{stat.eHavi}</span> jegy ebben a hónapban
+            <span className="ml-[8px] text-fg-2">
+              (összesen <span className="num">{stat.ossz}</span>)
+            </span>
+          </p>
+          <Csonka lista={jegyek.data} />
+        </>
       )}
     </Kartya>
   )
