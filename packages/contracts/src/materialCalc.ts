@@ -20,6 +20,17 @@ export interface MaterialShiftLike {
   productId: string
   date: string
   shotsCount: number
+  /**
+   * A MŰSZAKRA BEFAGYASZTOTT fészekszám (0011). Ha van, EZ a tény — a termék
+   * mai fészke csak a NULL-os (0011 előtti) sorok tartaléka.
+   *
+   * ILLESZTÉSI JAVÍTÁS (lánc-5): a Gyártás azért fagyasztja be, hogy „a
+   * törzsadat átírása ne írja át a régi tényt", az Anyag viszont a termék MAI
+   * fészkével szorzott — ugyanarról az 50 lövéses műszakról a két modul két
+   * különböző fészekszámmal beszélt, és egy fészekszám-javítás VISSZAMENŐLEG
+   * írta át a beolvasztott kilókat.
+   */
+  nestCount?: number | null
 }
 
 /** Egy termék anyag-szempontból elég szelete. A súlyok grammban. */
@@ -90,7 +101,9 @@ export function computeConsumptionKg(
     const product = productById.get(shift.productId)
     if (!product) continue
     if (!materialNameMatches(materialItemName, product.material)) continue
-    totalKg += shotConsumptionKg(product, shift.shotsCount)
+    const feszek =
+      typeof shift.nestCount === 'number' && shift.nestCount > 0 ? shift.nestCount : product.nestCount
+    totalKg += shotConsumptionKg({ ...product, nestCount: feszek }, shift.shotsCount)
   }
   return Math.round(totalKg * 10) / 10
 }

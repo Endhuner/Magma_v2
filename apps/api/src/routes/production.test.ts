@@ -540,6 +540,35 @@ describe('GET /api/v1/production/overview és POST /api/v1/production/order-stat
     expect(json.today).toBeDefined()
   })
 
+  /**
+   * ILLESZTÉSI VIZSGÁLAT (lánc-4). A Gyártás modul ISMERI a selejtet (saját
+   * dialógus, a készletből azonnal le is vonja), a haladás-számításból mégis
+   * kihagyta: a soron egyetlen selejt-mező sem volt, tehát a képernyő
+   * „elkészült, 1000/1000"-et ünnepelt, miközben 50 db selejt miatt csak 950
+   * jó darab létezett — a hiány először a jegykiállításnál, a raktárban derült
+   * ki, amikor a rendelés a Kész státusszal már lekerült a gépről.
+   */
+  it('a soron ott a rendelésre rögzített SELEJT is — a haladás nem csak bruttó', async () => {
+    getSqlite()
+      .prepare(
+        `insert into production_defects (id, order_id, quantity, reason, date)
+         values ('s-a', 'rend-a', 50, 'sorja', '2026-09-01')`,
+      )
+      .run()
+    const json = (
+      await app.inject({ method: 'GET', url: '/api/v1/production/overview' })
+    ).json() as { orders: Array<Record<string, unknown>> }
+    const rendA = json.orders.find((o) => o.id === 'rend-a')
+    expect(rendA).toMatchObject({ producedTotal: 200, defectsTotal: 50 })
+  })
+
+  it('selejt nélküli rendelésen a selejt-összeg 0, nem hiányzó mező', async () => {
+    const json = (
+      await app.inject({ method: 'GET', url: '/api/v1/production/overview' })
+    ).json() as { orders: Array<Record<string, unknown>> }
+    expect(json.orders.find((o) => o.id === 'rend-a')).toMatchObject({ defectsTotal: 0 })
+  })
+
   it('order-status: verziófejléccel léptet, production_logot ír; szállítási státuszt nem fogad el', async () => {
     const order = getSqlite()
       .prepare(`select updated_at from orders where id = 'rend-a'`)

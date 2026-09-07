@@ -336,6 +336,19 @@ export async function productionRoutes(app: FastifyInstance): Promise<void> {
     }>
     const aggrByOrder = new Map(aggr.map((a) => [a.order_id, a]))
 
+    // SELEJT rendelésenként (illesztési vizsgálat, lánc-4). A gyártott darab a
+    // műszakokból BRUTTÓ; a selejtet a Gyártás ismeri (saját dialógus, a
+    // készletből azonnal le is vonja), a haladás mégis nélküle számolt — a
+    // képernyő „elkészült, 1000/1000"-et ünnepelt, miközben 50 db hiányzott,
+    // és a hiány először a jegykiállításnál, a raktárban derült ki.
+    const selejtek = sqlite
+      .prepare(
+        `SELECT order_id, COALESCE(SUM(quantity), 0) AS n
+           FROM production_defects GROUP BY order_id`,
+      )
+      .all() as Array<{ order_id: string; n: number }>
+    const selejtByOrder = new Map(selejtek.map((d) => [d.order_id, d.n]))
+
     // Utolsó gép rendelésenként ÉS termékenként (gép-előtöltés) — kis adat,
     // JS-ben összerakva. ponytail: pár száz műszaknál ez pont-művelet; ha
     // valaha lassul, a felső korlát egy window-függvényes SQL.
@@ -373,6 +386,7 @@ export async function productionRoutes(app: FastifyInstance): Promise<void> {
         return {
           ...camel(o),
           producedTotal: a?.produced_total ?? 0,
+          defectsTotal: selejtByOrder.get(o.id as string) ?? 0,
           shiftCount: a?.shift_count ?? 0,
           totalShots: a?.total_shots ?? 0,
           lastShiftDate: a?.last_shift_date ?? null,

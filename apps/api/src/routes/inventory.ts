@@ -248,7 +248,8 @@ export async function inventoryRoutes(app: FastifyInstance): Promise<void> {
     // számítómag végzi. 4 tételnél és pár száz műszaknál bőven elég.
     const muszakok = sqlite
       .prepare(
-        `SELECT o.product_id AS productId, s.date, s.shots_count AS shotsCount
+        `SELECT o.product_id AS productId, s.date, s.shots_count AS shotsCount,
+                s.nest_count AS nestCount
            FROM production_shifts s JOIN orders o ON o.id = s.order_id
           WHERE s.date > ?`,
       )

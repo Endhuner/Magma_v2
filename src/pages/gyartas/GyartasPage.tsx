@@ -71,6 +71,8 @@ interface GyartasRendeles {
   nestCount: number | null
   plannedProductionHours: number | null
   producedTotal: number
+  /** A rendelésre rögzített selejt összege — a gyártott darab BRUTTÓ. */
+  defectsTotal: number
   shiftCount: number
   totalShots: number
   lastShiftDate: string | null
@@ -251,7 +253,11 @@ export function GyartasPage(): ReactElement {
         { duration: 9000 },
       )
     }
-    if (valasz.producedTotal >= rendeles.amountPc && rendeles.status !== 'Kész') {
+    // A gyártott darab BRUTTÓ: a selejt már le van vonva a készletből, de a
+    // műszak-összegben benne van. Kész-t a JÓ darabra ajánlunk (lánc-4) —
+    // különben a képernyő elkészültnek mondja azt, amiből hiányzik, és a
+    // hiány először a jegykiállításnál, a raktárban derül ki.
+    if (valasz.producedTotal - rendeles.defectsTotal >= rendeles.amountPc && rendeles.status !== 'Kész') {
       setKeszAjanlatId(rendeles.id)
     }
   }
@@ -389,8 +395,18 @@ export function GyartasPage(): ReactElement {
             <p className="mt-2 text-[14px] text-fg-2">
               A(z) <span className="font-medium text-fg">{keszAjanlat.orderNumber || keszAjanlat.productName}</span>{' '}
               rendelés elérte a rendelt mennyiséget (
-              <span className="num">{formatHuSzam(keszAjanlat.producedTotal)}</span> /{' '}
-              <span className="num">{formatHuSzam(keszAjanlat.amountPc)}</span> db). Átváltjuk Kész-re?
+              <span className="num">
+                {formatHuSzam(keszAjanlat.producedTotal - keszAjanlat.defectsTotal)}
+              </span>{' '}
+              / <span className="num">{formatHuSzam(keszAjanlat.amountPc)}</span> db
+              {keszAjanlat.defectsTotal > 0 && (
+                <>
+                  {' '}
+                  jó darab — {formatHuSzam(keszAjanlat.producedTotal)} gyártott,{' '}
+                  {formatHuSzam(keszAjanlat.defectsTotal)} selejt
+                </>
+              )}
+              ). Átváltjuk Kész-re?
             </p>
             <div className="mt-4 flex justify-end gap-2">
               <button
@@ -528,7 +544,10 @@ function RendelesKartya(props: SzekcioBlokkProps & { rendeles: GyartasRendeles }
   const { rendeles: r, nyitottId, setNyitottId, hianyok, muszakokRendelesenkent, irhat, admin } = props
   const nyitott = nyitottId === r.id
   const surgosseg = deadlineUrgency(r.requiredDate)
-  const haladas = r.amountPc > 0 ? Math.min(100, (r.producedTotal / r.amountPc) * 100) : 0
+  // A haladás a JÓ darabból (bruttó − selejt): a selejt a készletből már le
+  // van vonva, tehát a bruttó szám elkészültnek mutatná a hiányos rendelést.
+  const jodarab = Math.max(0, r.producedTotal - r.defectsTotal)
+  const haladas = r.amountPc > 0 ? Math.min(100, (jodarab / r.amountPc) * 100) : 0
   const hiany = hianyok.get(r.id) ?? []
   const sorok = muszakokRendelesenkent.get(r.id) ?? []
 
@@ -554,10 +573,16 @@ function RendelesKartya(props: SzekcioBlokkProps & { rendeles: GyartasRendeles }
         </span>
         <span className="flex flex-wrap items-center gap-x-3 text-[13px] text-fg-2">
           <span>
-            <span className="num text-fg">{formatHuSzam(r.producedTotal)}</span> /{' '}
-            <span className="num">{formatHuSzam(r.amountPc)}</span> db
-            {' '}(<span className="num">{r.amountPc > 0 ? Math.round((r.producedTotal / r.amountPc) * 100) : 0}%</span>)
+            <span className="num text-fg">{formatHuSzam(jodarab)}</span> /{' '}
+            <span className="num">{formatHuSzam(r.amountPc)}</span> db{' '}
+            (<span className="num">{Math.round(haladas)}%</span>)
           </span>
+          {r.defectsTotal > 0 && (
+            <span className="text-fg-2">
+              <span className="num">{formatHuSzam(r.producedTotal)}</span> gyártott ·{' '}
+              <span className="num">{formatHuSzam(r.defectsTotal)}</span> selejt
+            </span>
+          )}
           <span>
             <span className="num">{formatHuSzam(r.shiftCount)}</span> műszak ·{' '}
             <span className="num">{formatHuSzam(r.totalShots)}</span> lövés

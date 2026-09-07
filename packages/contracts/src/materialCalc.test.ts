@@ -40,3 +40,48 @@ describe('materialCalc — anyagfogyás (63. döntés)', () => {
     ).toBe(0)
   })
 })
+
+/**
+ * ILLESZTÉSI VIZSGÁLAT (lánc-5). A Gyártás modul kimondottan azért fagyasztja
+ * a műszakra a fészekszámot (0011), hogy „a törzsadat átírása ne írja át a
+ * régi tényt" — az Anyag modul viszont a termék MAI fészkével szorozta a
+ * lövésszámot. Ugyanarra az 50 lövéses műszakra a Gyártás 200 db-ot mondott
+ * (fészek 4), az Anyag 400 db-nyi beolvasztott fémet (fészek 8), és a becsült
+ * alapanyag-készlet egyetlen törzsadat-javítástól, VISSZAMENŐLEG csúszott el.
+ */
+describe('a műszakra befagyasztott fészekszám nyer a termék MAI értékével szemben', () => {
+  const termek = {
+    id: 'p1',
+    material: 'Z410',
+    nestCount: 8, // a MAI, javított érték
+    weightPerPieceG: 20,
+    spruWeightG: null,
+  }
+
+  it('a műszak saját fészekszámával számol, ha van', () => {
+    const kg = computeConsumptionKg(
+      'Z410 tömb',
+      [{ productId: 'p1', date: '2026-09-05', shotsCount: 50, nestCount: 4 }],
+      [termek],
+    )
+    expect(kg).toBe(4) // 50 × (4 × 20 g) = 4 kg — NEM 8
+  })
+
+  it('fészekszám nélküli (0011 előtti) műszaknál a termék mai értéke a tartalék', () => {
+    const kg = computeConsumptionKg(
+      'Z410 tömb',
+      [{ productId: 'p1', date: '2026-09-05', shotsCount: 50 }],
+      [termek],
+    )
+    expect(kg).toBe(8)
+  })
+
+  it('a 0 vagy negatív befagyasztott fészek nem tekinthető ténynek', () => {
+    const kg = computeConsumptionKg(
+      'Z410 tömb',
+      [{ productId: 'p1', date: '2026-09-05', shotsCount: 50, nestCount: 0 }],
+      [termek],
+    )
+    expect(kg).toBe(8)
+  })
+})
