@@ -10,29 +10,25 @@
  * könyvtár nélkül. A `showModal()` a böngésző dolga — nincs mit karbantartani.
  */
 import { useEffect, useRef, type ReactElement } from 'react'
+import { displayValue, fieldLabelFor } from '@produktivpro/contracts'
 import { useUtkozes, zarUtkozes, type Elteres } from '@/lib/queries'
 
-/** Rövid, olvasható alak. Objektum/tömb JSON-ként, üres érték jelölve. */
-function ertek(value: unknown): string {
-  if (value === undefined || value === null || value === '') return '—'
-  if (typeof value === 'string') return value
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
-  try {
-    return JSON.stringify(value)
-  } catch {
-    // ponytail: körkörös objektum a UI-ban nem hibaok, a sor akkor is kell.
-    return String(value)
-  }
-}
-
-function ElteresSor({ elteres }: { elteres: Elteres }): ReactElement {
+function ElteresSor({
+  elteres,
+  resource,
+}: {
+  elteres: Elteres
+  resource: string
+}): ReactElement {
   return (
     <tr className="border-t border-border align-top">
       <th scope="row" className="py-2 pr-3 text-left font-medium">
-        {elteres.mezo}
+        {/* Magyar mezőfelirat a KÖZÖS szótárból (`contracts/fieldLabels`) — a
+            Változásnapló ugyanezt a nevet írja ki ugyanerre a mezőre. */}
+        {fieldLabelFor(resource, elteres.mezo)}
       </th>
-      <td className="py-2 pr-3 break-all">{ertek(elteres.sajat)}</td>
-      <td className="py-2 break-all">{ertek(elteres.szerver)}</td>
+      <td className="py-2 pr-3 break-all">{displayValue(elteres.sajat)}</td>
+      <td className="py-2 break-all">{displayValue(elteres.szerver)}</td>
     </tr>
   )
 }
@@ -71,6 +67,12 @@ export function UtkozesDialog(): ReactElement | null {
           A mentés nem történt meg. Az alábbi mezőkben tér el a te verziód a szerverétől — döntsd
           el, melyik maradjon.
         </p>
+        {utkozes.egyebek > 0 && (
+          <p className="mt-2 text-[13px] text-fg-2">
+            Rajtuk kívül {utkozes.egyebek} további mező is megváltozott közben a szerveren — azokhoz
+            nem nyúltál, a döntésed nem érinti őket.
+          </p>
+        )}
 
         <div className="mt-4 max-h-[320px] overflow-auto rounded-[8px] border border-border bg-panel">
           <table className="num w-full text-[13px]">
@@ -97,7 +99,7 @@ export function UtkozesDialog(): ReactElement | null {
                 </tr>
               ) : (
                 utkozes.elteresek.map((elteres) => (
-                  <ElteresSor key={elteres.mezo} elteres={elteres} />
+                  <ElteresSor key={elteres.mezo} elteres={elteres} resource={utkozes.resource} />
                 ))
               )}
             </tbody>

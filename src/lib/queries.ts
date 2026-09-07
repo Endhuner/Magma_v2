@@ -124,8 +124,10 @@ export interface Utkozes {
   szerver: Versioned
   /** Amit a felhasználó menteni akart. */
   sajat: Record<string, unknown>
-  /** Mezőnkénti eltérés — ezt mutatja a dialógus. */
+  /** Mezőnkénti eltérés a MENTENI AKART mezőkön — ezt mutatja a dialógus. */
   elteresek: Elteres[]
+  /** Hány TOVÁBBI mező mozdult el közben a szerveren (a döntéshez nem kell). */
+  egyebek: number
   /** „Az én verzióm nyer": újraküldés a szerver aktuális verziójáról. */
   ujraKuldes: () => void
   /** „A szerveré nyer": elvetés, a friss adat marad. */
@@ -169,22 +171,36 @@ function egyenlo(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b)
 }
 
-function elteresekBol(
+/**
+ * A DÖNTÉSHEZ tartozó eltérések: kizárólag azok a mezők, amiket a felhasználó
+ * ténylegesen menteni akart (a patch kulcsai).
+ *
+ * ILLESZTÉSI JAVÍTÁS (FEL-01). Eddig a patch kulcsai a TELJES szerver-rekord
+ * kulcsaival uniózódtak, tehát a táblázat olyan sorokat is felsorolt,
+ * amikhez a felhasználó hozzá sem nyúlt — és azokra a „A te verziód" oszlop
+ * valótlant állított: a szerkesztés előtti alapértéket, vagy „—"-t egy olyan
+ * oszlopra, ami a régi rekordban még nem is létezett. (Mérve: egy lövésszám-
+ * javításnál négy sor, ebből három szerver-számolta mező.) A többi elmozdult
+ * mezőt nem hallgatjuk el — a dialógus egy mondatban kimondja a számukat.
+ */
+export function elteresekBol(
   alap: Versioned,
   szerver: Versioned,
   sajat: Record<string, unknown>,
-): Elteres[] {
+): { elteresek: Elteres[]; egyebek: number } {
   const kihagy = new Set(['id', 'createdAt', 'updatedAt'])
-  const mezok = new Set([...Object.keys(sajat), ...Object.keys(szerver)])
-  const out: Elteres[] = []
-  for (const mezo of mezok) {
+  const elteresek: Elteres[] = []
+  for (const mezo of Object.keys(sajat)) {
     if (kihagy.has(mezo)) continue
-    const enyem = mezo in sajat ? sajat[mezo] : alap[mezo]
-    const ove = szerver[mezo]
-    if (egyenlo(enyem, ove)) continue
-    out.push({ mezo, sajat: enyem, szerver: ove })
+    if (egyenlo(sajat[mezo], szerver[mezo])) continue
+    elteresek.push({ mezo, sajat: sajat[mezo], szerver: szerver[mezo] })
   }
-  return out
+  let egyebek = 0
+  for (const mezo of Object.keys(szerver)) {
+    if (kihagy.has(mezo) || mezo in sajat) continue
+    if (!egyenlo(alap[mezo], szerver[mezo])) egyebek += 1
+  }
+  return { elteresek, egyebek }
 }
 
 /** A 409-es boríték `current` mezője: a szerver aktuális rekordja. */
@@ -291,7 +307,7 @@ export function useUpdate<T extends Versioned>(
           alap: vars.alap,
           szerver,
           sajat: vars.patch,
-          elteresek: elteresekBol(vars.alap, szerver, vars.patch),
+          ...elteresekBol(vars.alap, szerver, vars.patch),
           ujraKuldes: () => {
             setUtkozes(null)
             // A szerver AKTUÁLIS verziójával küldjük újra: a fejléc így egyezik,

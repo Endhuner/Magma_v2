@@ -17,6 +17,21 @@ export const SUGGESTED_SHIFT_SHOTS = 1440
 /** A de/du műszakpár — az adatban csak ez létezik. */
 export type ShiftPeriod = 'de' | 'du'
 
+/**
+ * A műszak-kód magyar felirata. A rögzítő űrlap legördülője „Délelőtt"-öt
+ * kínált, a listák és a javító dialógus címe viszont a nyers `de` kódot írta
+ * ki — a felhasználó ugyanarra a dologra két nevet látott (FEL-05).
+ */
+export const MUSZAK_FELIRAT: Record<ShiftPeriod, string> = {
+  de: 'Délelőtt',
+  du: 'Délután',
+}
+
+/** Magyar felirat a műszak-kódhoz; ismeretlen kódra maga a kód. */
+export function muszakFelirat(shift: string): string {
+  return MUSZAK_FELIRAT[shift as ShiftPeriod] ?? shift
+}
+
 /** Hány teljes munkanap műszak nélkül → automatikus Szünetel (56. döntés). */
 export const AUTO_PAUSE_WORKDAYS = 2
 

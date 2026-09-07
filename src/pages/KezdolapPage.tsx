@@ -28,6 +28,7 @@ import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { isoDate, levelAllows, type PermissionResource } from '@produktivpro/contracts'
 import { apiFetch } from '@/lib/apiFetch'
+import { formatHuSzam } from '@/lib/formatSzam'
 import { useLevels } from '@/lib/permissions'
 import { keys, useList, type Versioned } from '@/lib/queries'
 import { esedekessegBadge } from '@/pages/gyartas/karbantartasSeged'
@@ -68,7 +69,7 @@ function Szam({ cimke, ertek }: { cimke: string; ertek: number }): ReactElement 
   return (
     <div>
       <p className="text-[12px] text-fg-2">{cimke}</p>
-      <p className="num text-[22px] font-semibold">{ertek}</p>
+      <p className="num text-[22px] font-semibold">{formatHuSzam(ertek)}</p>
     </div>
   )
 }
@@ -203,7 +204,7 @@ function FigyelmetIgenyel(): ReactElement {
             sorok={hatralekosok.slice(0, MUTATOTT).map((r) => ({
               id: r.id,
               bal: `${r.productName || '(névtelen)'} · ${r.customerNameSnapshot}`,
-              jobb: `${datumMegjelenit(r.requiredDate)} · ${r.hiany} db`,
+              jobb: `${datumMegjelenit(r.requiredDate)} · ${formatHuSzam(r.hiany)} db`,
             }))}
           />
         </>
@@ -246,7 +247,7 @@ function AlacsonyKeszlet(): ReactElement {
             sorok={alacsonyak.slice(0, MUTATOTT).map((t) => ({
               id: t.id,
               bal: t.productName || '(névtelen)',
-              jobb: `${t.quantity} / ${t.lowStockThreshold ?? 0} db`,
+              jobb: `${formatHuSzam(t.quantity)} / ${formatHuSzam(t.lowStockThreshold ?? 0)} db`,
             }))}
           />
         </>

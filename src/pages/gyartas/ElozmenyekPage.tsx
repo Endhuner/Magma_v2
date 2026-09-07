@@ -11,9 +11,12 @@
  */
 import { useMemo, useState, type ReactElement } from 'react'
 import { CaretDown, CaretUp } from '@phosphor-icons/react'
+import { muszakFelirat } from '@produktivpro/contracts'
 import { TablaAllapotSor } from '@/components/TablaAllapotSor'
 import { BTN2, FLD, TD, TH } from '@/components/tabla'
+import { formatHuSzam } from '@/lib/formatSzam'
 import { useList } from '@/lib/queries'
+import { datumMegjelenit } from '@/pages/rendelesSeged'
 import {
   osszesito,
   rendezettSorok,
@@ -191,8 +194,8 @@ export function ElozmenyekPage(): ReactElement {
               sorok.map((s) => (
                 // A du-műszak sora halvány háttérrel — ránézésre elválik a délelőttől.
                 <tr key={s.id} className={s.shift === 'du' ? 'bg-panel' : ''}>
-                  <td className={`${TD} num whitespace-nowrap`}>{s.date}</td>
-                  <td className={TD}>{s.shift}</td>
+                  <td className={`${TD} num whitespace-nowrap`}>{datumMegjelenit(s.date)}</td>
+                  <td className={TD}>{muszakFelirat(s.shift)}</td>
                   <td className={TD}>{s.machineName !== '' ? s.machineName : '—'}</td>
                   <td className={TD}>{s.customerName}</td>
                   <td className={TD}>
@@ -202,9 +205,9 @@ export function ElozmenyekPage(): ReactElement {
                     )}
                   </td>
                   <td className={`${TD} num`}>{s.orderNumber || s.ownOrderNumber}</td>
-                  <td className={`${TD} num text-right`}>{s.shotsCount.toLocaleString('hu-HU')}</td>
+                  <td className={`${TD} num text-right`}>{formatHuSzam(s.shotsCount)}</td>
                   <td className={`${TD} num text-right font-medium`}>
-                    {s.producedQuantity.toLocaleString('hu-HU')}
+                    {formatHuSzam(s.producedQuantity)}
                   </td>
                   <td className={`${TD} text-fg-2`}>{s.notes}</td>
                 </tr>
@@ -233,7 +236,7 @@ export function ElozmenyekPage(): ReactElement {
               className="rounded-[var(--radius-lg)] border border-border bg-surface px-4 py-3"
             >
               <p className="text-[12px] text-fg-2">{cimke}</p>
-              <p className="num text-[22px] font-semibold">{ertek.toLocaleString('hu-HU')}</p>
+              <p className="num text-[22px] font-semibold">{formatHuSzam(ertek)}</p>
             </div>
           ))}
         </div>

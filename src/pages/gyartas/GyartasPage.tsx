@@ -26,17 +26,20 @@ import {
   DEFAULT_WORK_CALENDAR,
   deadlineUrgency,
   missingShifts,
+  muszakFelirat,
   workdayFnFor,
   type ShiftPeriod,
   type WorkCalendarSettings,
 } from '@produktivpro/contracts'
 import { FLD } from '@/components/tabla'
 import { apiFetch } from '@/lib/apiFetch'
+import { formatHuSzam } from '@/lib/formatSzam'
 import { useAuth } from '@/lib/auth'
 import { useCanWrite } from '@/lib/permissions'
 import { keys, useList, useRemove, useUpdate, type Versioned } from '@/lib/queries'
 import { queryClient } from '@/lib/queryClient'
 import { AnyagTarolo } from '@/pages/keszlet/AnyagTarolo'
+import { datumMegjelenit } from '@/pages/rendelesSeged'
 import { MuszakDialog, type MuszakMentesValasz } from './MuszakDialog'
 import { SelejtDialog } from './SelejtDialog'
 import {
@@ -244,7 +247,7 @@ export function GyartasPage(): ReactElement {
     if (valasz.rollover !== null) {
       const cel = valasz.rollover.orderNumber || valasz.rollover.ownOrderNumber || valasz.rollover.orderId
       toast.info(
-        `A felesleg (${valasz.rollover.shotsCount} lövés) a(z) ${cel} rendelésre került.`,
+        `A felesleg (${formatHuSzam(valasz.rollover.shotsCount)} lövés) a(z) ${cel} rendelésre került.`,
         { duration: 9000 },
       )
     }
@@ -278,7 +281,7 @@ export function GyartasPage(): ReactElement {
           ).map(([cimke, ertek]) => (
             <div key={cimke} className="rounded-[var(--radius-lg)] border border-border bg-surface px-4 py-3">
               <p className="text-[12px] text-fg-2">{cimke}</p>
-              <p className="num text-[22px] font-semibold">{ertek}</p>
+              <p className="num text-[22px] font-semibold">{formatHuSzam(ertek)}</p>
             </div>
           ))}
         </div>
@@ -312,7 +315,7 @@ export function GyartasPage(): ReactElement {
                   : [...nezet.szekciok, s]
                 nezetValt({ ...nezet, szekciok: kovetkezo })
               }}
-              className={`pp-status inline-flex items-center gap-[6px] rounded-full border px-[11px] py-[4px] text-[12.5px] font-medium ${
+              className={`pp-status inline-flex min-h-[var(--field)] items-center gap-[6px] rounded-full border px-[11px] py-[4px] text-[12.5px] font-medium ${
                 aktiv ? 'border-border-2' : 'border-border opacity-45'
               }`}
               data-status={s}
@@ -386,8 +389,8 @@ export function GyartasPage(): ReactElement {
             <p className="mt-2 text-[14px] text-fg-2">
               A(z) <span className="font-medium text-fg">{keszAjanlat.orderNumber || keszAjanlat.productName}</span>{' '}
               rendelés elérte a rendelt mennyiséget (
-              <span className="num">{keszAjanlat.producedTotal}</span> /{' '}
-              <span className="num">{keszAjanlat.amountPc}</span> db). Átváltjuk Kész-re?
+              <span className="num">{formatHuSzam(keszAjanlat.producedTotal)}</span> /{' '}
+              <span className="num">{formatHuSzam(keszAjanlat.amountPc)}</span> db). Átváltjuk Kész-re?
             </p>
             <div className="mt-4 flex justify-end gap-2">
               <button
@@ -551,15 +554,17 @@ function RendelesKartya(props: SzekcioBlokkProps & { rendeles: GyartasRendeles }
         </span>
         <span className="flex flex-wrap items-center gap-x-3 text-[13px] text-fg-2">
           <span>
-            <span className="num text-fg">{r.producedTotal}</span> / <span className="num">{r.amountPc}</span> db
+            <span className="num text-fg">{formatHuSzam(r.producedTotal)}</span> /{' '}
+            <span className="num">{formatHuSzam(r.amountPc)}</span> db
             {' '}(<span className="num">{r.amountPc > 0 ? Math.round((r.producedTotal / r.amountPc) * 100) : 0}%</span>)
           </span>
           <span>
-            <span className="num">{r.shiftCount}</span> műszak · <span className="num">{r.totalShots}</span> lövés
+            <span className="num">{formatHuSzam(r.shiftCount)}</span> műszak ·{' '}
+            <span className="num">{formatHuSzam(r.totalShots)}</span> lövés
           </span>
           {r.requiredDate !== '' && (
             <span className={surgosseg === 'late' || surgosseg === 'urgent' ? 'font-medium text-bad' : ''}>
-              Határidő: <span className="num">{r.requiredDate}</span>
+              Határidő: <span className="num">{datumMegjelenit(r.requiredDate)}</span>
             </span>
           )}
           {hiany.length > 0 && (
@@ -574,23 +579,23 @@ function RendelesKartya(props: SzekcioBlokkProps & { rendeles: GyartasRendeles }
         <div className="flex flex-col gap-[12px] border-t border-border px-[18px] py-[14px]">
           {irhat && (
             <div className="flex flex-wrap gap-2">
-              <button type="button" onClick={() => props.onMuszak(r, hiany[0] ?? null)} className="inline-flex h-9 items-center rounded-[9px] border border-brand bg-brand px-[13px] text-[13px] font-medium text-brand-fg">
+              <button type="button" onClick={() => props.onMuszak(r, hiany[0] ?? null)} className="inline-flex h-[var(--btn)] items-center rounded-[9px] border border-brand bg-brand px-[13px] text-[13px] font-medium text-brand-fg">
                 Műszak rögzítése
               </button>
-              <button type="button" onClick={() => props.onSelejt(r)} className="inline-flex h-9 items-center rounded-[9px] border border-border-2 px-[13px] text-[13px]">
+              <button type="button" onClick={() => props.onSelejt(r)} className="inline-flex h-[var(--btn)] items-center rounded-[9px] border border-border-2 px-[13px] text-[13px]">
                 Selejt
               </button>
               {(r.status === 'Felvéve' || r.status === 'Szünetel') && (
-                <button type="button" onClick={() => props.onStatusz(r, 'Gyártásban')} className="inline-flex h-9 items-center rounded-[9px] border border-ok px-[13px] text-[13px] text-ok">
+                <button type="button" onClick={() => props.onStatusz(r, 'Gyártásban')} className="inline-flex h-[var(--btn)] items-center rounded-[9px] border border-ok px-[13px] text-[13px] text-ok">
                   Indítás
                 </button>
               )}
               {r.status === 'Gyártásban' && (
                 <>
-                  <button type="button" onClick={() => props.onStatusz(r, 'Szünetel')} className="inline-flex h-9 items-center rounded-[9px] border border-warn px-[13px] text-[13px] text-warn">
+                  <button type="button" onClick={() => props.onStatusz(r, 'Szünetel')} className="inline-flex h-[var(--btn)] items-center rounded-[9px] border border-warn px-[13px] text-[13px] text-warn">
                     Szünetelés
                   </button>
-                  <button type="button" onClick={() => props.onStatusz(r, 'Kész')} className="inline-flex h-9 items-center rounded-[9px] border border-border-2 px-[13px] text-[13px]">
+                  <button type="button" onClick={() => props.onStatusz(r, 'Kész')} className="inline-flex h-[var(--btn)] items-center rounded-[9px] border border-border-2 px-[13px] text-[13px]">
                     Gyártás Kész
                   </button>
                 </>
@@ -617,19 +622,19 @@ function RendelesKartya(props: SzekcioBlokkProps & { rendeles: GyartasRendeles }
                 <tbody>
                   {sorok.map((m) => (
                     <tr key={m.id} className="border-t border-border">
-                      <td className="num py-[6px] pr-3">{m.date}</td>
-                      <td className="py-[6px] pr-3">{m.shift}</td>
+                      <td className="num py-[6px] pr-3">{datumMegjelenit(m.date)}</td>
+                      <td className="py-[6px] pr-3">{muszakFelirat(m.shift)}</td>
                       <td className="py-[6px] pr-3">{m.machineName || '—'}</td>
-                      <td className="num py-[6px] pr-3 text-right">{m.shotsCount}</td>
-                      <td className="num py-[6px] pr-3 text-right">{m.producedQuantity}</td>
+                      <td className="num py-[6px] pr-3 text-right">{formatHuSzam(m.shotsCount)}</td>
+                      <td className="num py-[6px] pr-3 text-right">{formatHuSzam(m.producedQuantity)}</td>
                       <td className="py-[6px] text-right">
                         {irhat && (
-                          <button type="button" onClick={() => props.onSzerkeszt(m)} className="text-[12.5px] font-medium underline">
+                          <button type="button" onClick={() => props.onSzerkeszt(m)} className="inline-flex min-h-[var(--field)] items-center px-2 text-[12.5px] font-medium underline">
                             Javít
                           </button>
                         )}
                         {admin && (
-                          <button type="button" onClick={() => props.onTorol(m)} className="ml-2 text-[12.5px] font-medium text-bad underline">
+                          <button type="button" onClick={() => props.onTorol(m)} className="ml-2 inline-flex min-h-[var(--field)] items-center px-2 text-[12.5px] font-medium text-bad underline">
                             Töröl
                           </button>
                         )}
@@ -667,7 +672,7 @@ function MuszakSzerkeszto({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
       <div className="w-full max-w-[380px] rounded-[var(--radius-lg)] border border-border bg-surface p-5">
         <h2 className="font-serif text-[17px] font-semibold">
-          Műszak javítása — {muszak.date} {muszak.shift}
+          Műszak javítása — {datumMegjelenit(muszak.date)} {muszakFelirat(muszak.shift)}
         </h2>
         <div className="mt-3 flex flex-col gap-[10px]">
           <label className="flex flex-col gap-[5px]">

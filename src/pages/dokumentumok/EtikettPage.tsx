@@ -110,7 +110,9 @@ export function EtikettPage(): ReactElement {
               ? 'Kézi pipa — kattints a váltáshoz.'
               : 'A pipát az admin állítja (orders: write). A nyomtatás ettől függetlenül megy.'
           }
-          className="inline-flex items-center gap-[6px] text-[13px] disabled:cursor-default disabled:opacity-100"
+          // Érintőfelület: a kapcsoló ugyanabban a sorban áll az 52 px-es
+          // nyomtatógombokkal — ujjal is célozhatónak kell lennie (FEL-04).
+          className="inline-flex min-h-[var(--field)] items-center gap-[6px] px-[4px] text-[13px] disabled:cursor-default disabled:opacity-100"
         >
           {allapot.kesz ? (
             <CheckCircle size={17} weight="fill" className="text-good" />
@@ -181,11 +183,12 @@ export function EtikettPage(): ReactElement {
             </option>
           ))}
         </select>
-        <label className="inline-flex items-center gap-[7px] text-[13px] text-fg-2">
+        <label className="inline-flex min-h-[var(--field)] items-center gap-[7px] text-[13px] text-fg-2">
           <input
             type="checkbox"
             checked={nezet.keszElrejt}
             onChange={(e) => frissit({ keszElrejt: e.target.checked })}
+            className="size-[18px]"
           />
           Kiszállítva/Számlázva elrejtése
         </label>

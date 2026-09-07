@@ -21,6 +21,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactElement } from '
 import { useMutation } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import {
+  MUSZAK_FELIRAT,
   SUGGESTED_SHIFT_SHOTS,
   currentShiftNow,
   isoDate,
@@ -31,6 +32,7 @@ import {
 import { OldalsavPanel } from '@/components/OldalsavPanel'
 import { BTN, FLD } from '@/components/tabla'
 import { apiFetch } from '@/lib/apiFetch'
+import { formatHuSzam } from '@/lib/formatSzam'
 import { keys } from '@/lib/queries'
 import { queryClient } from '@/lib/queryClient'
 
@@ -119,7 +121,9 @@ export function MuszakDialog({
     mutationFn: (body: Record<string, unknown>) =>
       apiFetch<MuszakMentesValasz>('/shifts', { method: 'POST', body }),
     onSuccess: async (valasz) => {
-      toast.success(`Műszak rögzítve — ${valasz.shift.shotsCount} lövés, ${valasz.shift.producedQuantity} db`)
+      toast.success(
+        `Műszak rögzítve — ${formatHuSzam(valasz.shift.shotsCount)} lövés, ${formatHuSzam(valasz.shift.producedQuantity)} db`,
+      )
       await queryClient.invalidateQueries({ queryKey: keys.resource('shifts') })
       await queryClient.invalidateQueries({ queryKey: keys.resource('production-overview') })
       onSaved(valasz)
@@ -165,8 +169,8 @@ export function MuszakDialog({
           <label className="flex flex-1 flex-col gap-[5px]">
             <span className="text-[12px] font-medium text-fg-2">Műszak</span>
             <select value={muszak} onChange={(e) => setMuszak(e.target.value as ShiftPeriod)} className={FLD}>
-              <option value="de">Délelőtt</option>
-              <option value="du">Délután</option>
+              <option value="de">{MUSZAK_FELIRAT.de}</option>
+              <option value="du">{MUSZAK_FELIRAT.du}</option>
             </select>
           </label>
         </div>
@@ -226,9 +230,9 @@ export function MuszakDialog({
 
         {/* Élő előnézet — a mentéskor FAGYÓ képlet. */}
         <p className="rounded-[10px] bg-panel px-[14px] py-[10px] text-[14px]">
-          <span className="num font-semibold">{loves}</span> lövés ×{' '}
+          <span className="num font-semibold">{formatHuSzam(loves)}</span> lövés ×{' '}
           <span className="num font-semibold">{feszek}</span> fészek ={' '}
-          <span className="num font-semibold">{darab}</span> db
+          <span className="num font-semibold">{formatHuSzam(darab)}</span> db
         </p>
 
         <button ref={mentesGomb} type="submit" disabled={mentes.isPending} className={BTN}>

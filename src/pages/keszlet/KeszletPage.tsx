@@ -24,6 +24,7 @@ import { BTN, BTN2, FLD, TD, TH } from '@/components/tabla'
 import { TablaAllapotSor } from '@/components/TablaAllapotSor'
 import { apiFetch } from '@/lib/apiFetch'
 import { formatHuDateTime } from '@/lib/formatDate'
+import { formatHuSzam } from '@/lib/formatSzam'
 import { useCanWrite } from '@/lib/permissions'
 import { keys, useList, useRemove, useUpdate, type Versioned } from '@/lib/queries'
 import { AnyagTarolo } from './AnyagTarolo'
@@ -202,8 +203,8 @@ export function KeszletPage(): ReactElement {
                       )}
                     </td>
                     <td className={TD}>{t.customerNameSnapshot}</td>
-                    <td className={`${TD} num text-right`}>{t.quantity}</td>
-                    <td className={`${TD} num text-right`}>{t.totalShots ?? 0}</td>
+                    <td className={`${TD} num text-right`}>{formatHuSzam(t.quantity)}</td>
+                    <td className={`${TD} num text-right`}>{formatHuSzam(t.totalShots ?? 0)}</td>
                     <td className={TD}>{t.location !== '' ? t.location : '—'}</td>
                     <td className={TD}>
                       <StatuszBadge quantity={t.quantity} />
@@ -332,7 +333,7 @@ function PolcNezet({
                             className="block w-full truncate text-left font-medium underline-offset-2 hover:underline"
                             title={t.productName}
                           >
-                            {t.productName} · <span className="num">{t.quantity}</span> db
+                            {t.productName} · <span className="num">{formatHuSzam(t.quantity)}</span> db
                           </button>
                         ))}
                       </div>
@@ -357,7 +358,7 @@ function PolcNezet({
                 className="rounded-[8px] border border-border bg-panel px-[10px] py-[6px] text-left text-[12.5px] hover:border-border-2"
               >
                 <span className="font-medium">{t.productName}</span> ·{' '}
-                <span className="num">{t.quantity}</span> db
+                <span className="num">{formatHuSzam(t.quantity)}</span> db
                 {t.location !== '' && <span className="text-fg-2"> · „{t.location}"</span>}
               </button>
             ))}
@@ -446,9 +447,9 @@ function TetelPanel({
           <dt className="text-fg-2">Rajzszám</dt>
           <dd>{sor.drawingNumber !== '' ? sor.drawingNumber : '—'}</dd>
           <dt className="text-fg-2">Mennyiség</dt>
-          <dd className="num">{sor.quantity} db</dd>
+          <dd className="num">{formatHuSzam(sor.quantity)} db</dd>
           <dt className="text-fg-2">Össz lövés</dt>
-          <dd className="num">{sor.totalShots ?? 0}</dd>
+          <dd className="num">{formatHuSzam(sor.totalShots ?? 0)}</dd>
           <dt className="text-fg-2">Utolsó frissítés</dt>
           <dd>{formatHuDateTime(sor.updatedAt)}</dd>
         </dl>
@@ -491,7 +492,7 @@ function TetelPanel({
                       m.type === 'out' ? 'text-bad' : m.type === 'in' ? 'text-ok' : ''
                     }`}
                   >
-                    {TIPUS_CIMKE[m.type]} <span className="num">{m.quantity}</span>
+                    {TIPUS_CIMKE[m.type]} <span className="num">{formatHuSzam(m.quantity)}</span>
                   </span>
                   <span className="text-fg-2">{formatHuDateTime(m.createdAt)}</span>
                   {m.notes !== '' && <p className="text-fg-2">{m.notes}</p>}
