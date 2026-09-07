@@ -3,6 +3,7 @@
  * örökölt-jelző, túligénylés-figyelmeztetés és a nézet-megjegyzés (52. döntés
  * mintája, a `rendelesSeged` / `keszletSeged` precedense).
  */
+import { packagingForShipment } from '@produktivpro/contracts'
 
 /* ------------------------------------------------------------------ *
  * Szűrés
@@ -207,5 +208,40 @@ export function nezetIr(nezet: SzallitasNezet): void {
     localStorage.setItem(NEZET_KULCS, JSON.stringify(nezet))
   } catch {
     // Nem tudjuk elmenteni; a felület ettől még működik.
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * Csomagolás-előtöltés (illesztési javítás — lánc-2)
+ * ------------------------------------------------------------------ */
+
+/** A rendelés-sor csomagolás-szelete az előtöltéshez. */
+export interface CsomagolasRendeles {
+  amountPc: number
+  boxesCount: number | null
+  palletsCount: number | null
+  grossWeightKg: number | null
+  piecesPerBox: number | null
+}
+
+/**
+ * A doboz/raklap/súly mezők előtöltése a MOST szállított darabszámhoz.
+ *
+ * A dialógus a szállított db-ot a HÁTRALÉKRA töltötte elő (tehát
+ * részmennyiségre), a doboz/raklap/súly mezőket viszont változatlanul a
+ * rendelés TELJES értékeivel — aki csak rábólintott, 200 db-ot küldött ki „10
+ * dobozban, 2 raklapon, 230 kg-mal". A számítás ugyanaz a szerződés-magban élő
+ * függvény, amit a szerver is futtat (`packagingForShipment`), tehát a papír és
+ * az űrlap nem tud szétcsúszni.
+ */
+export function csomagolasElotoltes(
+  rendeles: CsomagolasRendeles,
+  qtyPc: number,
+): { boxes: string; pallets: string; suly: string } {
+  const csomag = packagingForShipment(rendeles, qtyPc)
+  return {
+    boxes: rendeles.boxesCount === null ? '' : String(csomag.boxes),
+    pallets: rendeles.palletsCount === null ? '' : String(csomag.pallets),
+    suly: rendeles.grossWeightKg === null ? '' : String(csomag.grossWeightKg),
   }
 }

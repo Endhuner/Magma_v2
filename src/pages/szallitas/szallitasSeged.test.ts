@@ -3,6 +3,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
+  csomagolasElotoltes,
   NINCS_SORSZAM,
   gyorsTartomany,
   nezetOlvas,
@@ -110,5 +111,32 @@ describe('gyorsTartomany', () => {
 describe('nezetOlvas', () => {
   it('tárhely nélkül (node-környezet) az alapnézetet adja', () => {
     expect(nezetOlvas()).toEqual({ szoveg: '', tipus: 'mind', gyors: 'mind', tol: '', ig: '' })
+  })
+})
+
+describe('csomagolasElotoltes — a részszállítás nem a teljes rendelés csomagolásával megy ki', () => {
+  const rendeles = {
+    amountPc: 1000,
+    boxesCount: 10,
+    palletsCount: 2,
+    grossWeightKg: 230,
+    piecesPerBox: 100,
+  }
+
+  it('részmennyiségre arányosít (a db/dobozból pontos dobozszám)', () => {
+    expect(csomagolasElotoltes(rendeles, 200)).toEqual({ boxes: '2', pallets: '1', suly: '46' })
+  })
+
+  it('a teljes hátralékra a rendelés értékei maradnak', () => {
+    expect(csomagolasElotoltes(rendeles, 1000)).toEqual({ boxes: '10', pallets: '2', suly: '230' })
+  })
+
+  it('a kitöltetlen rendelés-oszlop üres mező marad, nem 0', () => {
+    expect(
+      csomagolasElotoltes(
+        { amountPc: 1000, boxesCount: null, palletsCount: null, grossWeightKg: null, piecesPerBox: 100 },
+        200,
+      ),
+    ).toEqual({ boxes: '', pallets: '', suly: '' })
   })
 })

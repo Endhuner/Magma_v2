@@ -22,7 +22,7 @@
  *    mezője csak FELAJÁNLÁS-adat a kliensnek (59.).
  */
 import { randomUUID } from 'node:crypto'
-import { shippedForOrder, type ShipmentNoteLike } from '@produktivpro/contracts'
+import { packagingForShipment, shippedForOrder, type ShipmentNoteLike } from '@produktivpro/contracts'
 import { getSqlite } from '../db/connection.js'
 import { recordAudit, diffChanges, type AuditActor, type AuditFieldChange } from './auditService.js'
 import { NotFoundError, ValidationError, withBusyRetry } from './errors.js'
@@ -126,7 +126,15 @@ interface OrderRow {
   product_id: string
   product_name: string
   order_number: string
+  own_order_number: string
+  designation: string
+  material: string
+  surface_treatment: string
   amount_pc: number
+  boxes_count: number | null
+  pallets_count: number | null
+  gross_weight_kg: number | null
+  pieces_per_box: number | null
   updated_at: string
 }
 
@@ -169,7 +177,9 @@ export function issueDeliveryNote(input: IssueInput, actor: AuditActor): IssueRe
     //    404; egynél több különböző vevő → 400 (v3 7.8: egy jegy egy vevőé).
     const orderStmt = sqlite.prepare(
       `SELECT o.id, o.customer_id, c.name AS customer_name, o.customer_name_snapshot,
-              o.product_id, o.product_name, o.order_number, o.amount_pc, o.updated_at
+              o.product_id, o.product_name, o.order_number, o.own_order_number, o.designation,
+              o.material, o.surface_treatment, o.amount_pc, o.boxes_count, o.pallets_count,
+              o.gross_weight_kg, o.pieces_per_box, o.updated_at
          FROM orders o JOIN customers c ON c.id = o.customer_id
         WHERE o.id = ?`,
     )
@@ -198,9 +208,9 @@ export function issueDeliveryNote(input: IssueInput, actor: AuditActor): IssueRe
       const product = productStmt.get(order.product_id) as
         | (InventoryProductRef & { auto_update_inventory: number })
         | undefined
-      const shipNow =
-        input.shipped[order.id]?.qtyPc ??
-        Math.max(0, order.amount_pc - shippedForOrder(loadNotesForOrder(order.id), order.id, order.amount_pc))
+      // A rendelésre ÉLŐ (nem lomtárazott) papírokon eddig szereplő mennyiség.
+      const papirEddig = shippedForOrder(loadNotesForOrder(order.id), order.id, order.amount_pc)
+      const shipNow = input.shipped[order.id]?.qtyPc ?? Math.max(0, order.amount_pc - papirEddig)
 
       // Kikapcsolt termék (auto_update_inventory = 0): a rendelés kimarad a
       // levonásból — se hiány-dialógus, se tx (v3-viselkedés).
@@ -211,10 +221,23 @@ export function issueDeliveryNote(input: IssueInput, actor: AuditActor): IssueRe
 
       // A v3 képlete: levonandó = min(kért, max(0, rendelt − eddigi nettó), készleten).
       const eddigiNetto = netDeductedForOrder(order.id)
-      const required = Math.min(shipNow, Math.max(0, order.amount_pc - eddigiNetto))
+      // ILLESZTÉSI JAVÍTÁS (lánc-3) — PAPÍR-PLAFON. A rendelt mennyiséghez mért
+      // plafon a KÉTSZERES levonást csak addig fogja, amíg a papírok is
+      // megvannak. A rendszer saját javítási útja (a jegy nem PATCH-elhető:
+      // „hibás jegyet törölni és újat kiállítani kell") viszont pont ezt
+      // bontja meg: a törléssel a papír-oldal nullázódik, a készlet-oldal
+      // SZÁNDÉKOSAN nem — az újrakiállítás így némán MÁSODSZOR is levont
+      // (mérve: a papír 300 db-ot állít, a polcról 600 db tűnt el, nulla
+      // figyelmeztetéssel). A levonás ezért a PAPÍROKHOZ is kötve van: az élő
+      // jegyek összesen levont mennyisége nem lépheti túl azt, amit a papírok
+      // (ezzel az újjal együtt) állítanak.
+      const papirPlafon = Math.max(0, papirEddig + shipNow - eddigiNetto)
+      const required = Math.min(shipNow, Math.max(0, order.amount_pc - eddigiNetto), papirPlafon)
       // F5: a plafon kimerült, de a papír mennyiséget állít — ez a néma
       // szétválás. A `shortage` itt 0 marad (nem hiány!), ezért külön kell
-      // kimondani, különben nyomtalanul átmegy.
+      // kimondani, különben nyomtalanul átmegy. A papír-plafon (lánc-3)
+      // ugyanezen az őrön szólal meg: a törölt jegy újrakiállítása innentől
+      // nem levon, hanem kimondja, hogy a polc nem mozdult.
       if (shipNow > 0 && required === 0) {
         nemMozdult.push({
           orderId: order.id,
@@ -242,9 +265,41 @@ export function issueDeliveryNote(input: IssueInput, actor: AuditActor): IssueRe
     //    KERESZTBE — a „vagy mindkettő, vagy egyik sem" séma-szabály.
     // A jegy a KÉRT (szállított) mennyiséget tárolja — a túlszállítás látható
     // marad; kliens-sor híján a hátralék-alapú shipNow kerül be.
+    //
+    // A jegy a KIÁLLÍTÁS PILLANATÁT is elteszi (FGY-01): a fej-pillanatkép
+    // (vevő, feladó, nyelv, sablon) mellé a TÉTELSOR is befagy — megnevezés,
+    // anyag, felületkezelés, saját rendelési szám és a MOST szállított
+    // mennyiséghez tartozó csomagolás. Enélkül a rendelés utólagos
+    // szerkesztése visszamenőleg átírta a kiadott, sorszámozott papírt.
     const shippedJson = JSON.stringify(
       Object.fromEntries(
-        plan.map((p) => [p.order.id, input.shipped[p.order.id] ?? { qtyPc: p.shipNow }]),
+        plan.map((p) => {
+          const megadott = input.shipped[p.order.id]
+          const csomag = packagingForShipment(
+            {
+              amountPc: p.order.amount_pc,
+              boxesCount: p.order.boxes_count,
+              palletsCount: p.order.pallets_count,
+              grossWeightKg: p.order.gross_weight_kg,
+              piecesPerBox: p.order.pieces_per_box,
+            },
+            p.shipNow,
+          )
+          return [
+            p.order.id,
+            {
+              qtyPc: megadott?.qtyPc ?? p.shipNow,
+              boxes: megadott?.boxes ?? csomag.boxes,
+              pallets: megadott?.pallets ?? csomag.pallets,
+              grossWeightKg: megadott?.grossWeightKg ?? csomag.grossWeightKg,
+              productName: p.order.product_name,
+              designation: p.order.designation,
+              material: p.order.material,
+              surfaceTreatment: p.order.surface_treatment,
+              ownOrderNumber: p.order.own_order_number,
+            },
+          ]
+        }),
       ),
     )
     const insertNote = sqlite.prepare(

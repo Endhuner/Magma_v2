@@ -13,6 +13,7 @@ export { companyInfo } from './appSettings.js'
 import { companyInfo } from './appSettings.js'
 import {
   fillTemplate,
+  packagingForShipment,
   type PermissionResource,
   type TemplateKind,
   type TemplateRenderData,
@@ -295,7 +296,7 @@ function loadNoteJob(kind: 'delivery' | 'cmr', noteId: string): TemplatePrintJob
                     order_number AS orderNumber, own_order_number AS ownOrderNumber, material,
                     surface_treatment AS surfaceTreatment, amount_pc AS amountPc,
                     boxes_count AS boxesCount, pallets_count AS palletsCount,
-                    gross_weight_kg AS grossWeightKg
+                    gross_weight_kg AS grossWeightKg, pieces_per_box AS piecesPerBox
                FROM orders WHERE id IN (${orderIds.map(() => '?').join(',')})`,
           )
           .all(...orderIds) as Row[])
@@ -311,23 +312,62 @@ function loadNoteJob(kind: 'delivery' | 'cmr', noteId: string): TemplatePrintJob
           .get(str(orders[0].customerId)) as Row | undefined)
       : undefined
 
-  // A séma dokumentált alakja: Record<orderId, { qtyPc, boxes, pallets, grossWeightKg }>
-  // — a jegy-szintű (részszállított) érték nyer, a rendelés-oszlop csak fallback.
+  // A séma dokumentált alakja: Record<orderId, { qtyPc, boxes, pallets,
+  // grossWeightKg }> + a kiállításkori TÉTEL-PILLANATKÉP (productName,
+  // designation, material, surfaceTreatment, ownOrderNumber) — a jegy-szintű
+  // érték nyer, a rendelés MAI oszlopa csak tartalék.
+  //
+  // ILLESZTÉSI JAVÍTÁS (FGY-01). A jegy FEJE fagyasztva volt (vevő, feladó,
+  // nyelv, sablon), a TÖRZSE viszont élőben olvasta a rendelést: egy kiadott,
+  // sorszámozott szállítólevél tételsorát egy későbbi rendelés-szerkesztés
+  // visszamenőleg átírta (mérve: SZL0001 500 db / 11,20 kg → 9999 db /
+  // 777,00 kg, változatlan sorszámmal). A pillanatképet a kiállítás írja
+  // (`deliveryService`); a jelölő nélküli (örökölt/korábbi) jegyeknél a
+  // rendelés-tartalék marad, pontosan az eddigi viselkedés.
   const shipped = parseJsonObject(note.shippedQuantities)
+  const warnings: string[] = []
   const items = orders.map((order) => {
     const rawSq = shipped[str(order.id)]
     const sq = typeof rawSq === 'object' && rawSq !== null ? (rawSq as Record<string, unknown>) : {}
+    const quantity = num(sq.qtyPc ?? order.amountPc)
+    // ILLESZTÉSI JAVÍTÁS (lánc-2). A doboz/raklap/bruttósúly a rendelésen a
+    // TELJES mennyiségre van befagyasztva; részszállításnál a `??` fallback
+    // ezt a teljes csomagolást tette a papírra (200 db „10 dobozban, 2
+    // raklapon, 230 kg-mal"), figyelmeztetés nélkül. A csomagolás a MOST
+    // szállított darabszámhoz igazodik — teljes szállításnál bájtra a régi.
+    const csomag = packagingForShipment(
+      {
+        amountPc: num(order.amountPc),
+        boxesCount: num(order.boxesCount),
+        palletsCount: num(order.palletsCount),
+        grossWeightKg: num(order.grossWeightKg),
+        piecesPerBox: num(order.piecesPerBox),
+      },
+      quantity,
+    )
+    const boxes = num(sq.boxes ?? csomag.boxes)
+    const dbDoboz = num(order.piecesPerBox)
+    // Ha a jegyre KÉZZEL a teljes rendelés dobozszáma került egy
+    // részmennyiséghez, a papír önmagával mond ellent — ugyanaz a szabály,
+    // mint a raklapcímke „fizikailag lehetetlen papír" őrénél.
+    if (dbDoboz > 0 && quantity > 0 && boxes * dbDoboz >= quantity + dbDoboz) {
+      warnings.push(
+        `A(z) ${str(order.orderNumber)} rendelés tételsorán ${boxes} doboz szerepel ${quantity} db-hoz ` +
+          `(${dbDoboz} db/doboz) — ennyi áru ennyi dobozba nem fér ki. Valószínűleg a teljes rendelés ` +
+          'csomagolása került a részszállítás papírjára.',
+      )
+    }
     return {
       orderNumber: str(order.orderNumber),
-      ownOrderNumber: str(order.ownOrderNumber),
-      productName: str(order.productName),
-      designation: str(order.designation),
-      material: str(order.material),
-      surfaceTreatment: str(order.surfaceTreatment),
-      quantity: num(sq.qtyPc ?? order.amountPc),
-      boxes: num(sq.boxes ?? order.boxesCount),
-      pallets: num(sq.pallets ?? order.palletsCount),
-      weight: num(sq.grossWeightKg ?? order.grossWeightKg).toFixed(2),
+      ownOrderNumber: str(sq.ownOrderNumber ?? order.ownOrderNumber),
+      productName: str(sq.productName ?? order.productName),
+      designation: str(sq.designation ?? order.designation),
+      material: str(sq.material ?? order.material),
+      surfaceTreatment: str(sq.surfaceTreatment ?? order.surfaceTreatment),
+      quantity,
+      boxes,
+      pallets: num(sq.pallets ?? csomag.pallets),
+      weight: num(sq.grossWeightKg ?? csomag.grossWeightKg).toFixed(2),
     }
   })
 
@@ -422,7 +462,7 @@ function loadNoteJob(kind: 'delivery' | 'cmr', noteId: string): TemplatePrintJob
     data: { fields, items },
     labels: null,
     sequenceEntityId: str(note.id),
-    warnings: [],
+    warnings,
   }
 }
 

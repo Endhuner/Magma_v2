@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { buildTestApp } from '../test/helpers.js'
 import { getSqlite } from '../db/connection.js'
 import { buildLabelSheet, loadTemplateJob, renderTemplateHtml, resolveTemplate } from './templateRender.js'
+import { issueDeliveryNote } from './deliveryService.js'
 
 /** Minimális adat-erdő: vevő + termék + rendelés + szállítójegy + sablonok. */
 function seedForest() {
@@ -402,5 +403,100 @@ describe('loadTemplateJob — a feladó a jegy pillanatképéből olvas', () => 
     expect(job.data.fields.senderName).toBe('Régi Kft')
     expect(job.data.fields.senderCity).toBe('Győr')
     expect(job.data.fields.senderTaxNumber).toBe('HU111')
+  })
+})
+
+/**
+ * ILLESZTÉSI VIZSGÁLAT — FGY-01 és lánc-2. A jegy FEJE (vevő, feladó, nyelv,
+ * sablon) fagyasztva volt, a TÖRZSE viszont élőben olvasta a rendelést: egy
+ * kiadott, sorszámozott szállítólevelet egy későbbi rendelés-szerkesztés
+ * visszamenőleg átírt. A részszállítás papírjára ráadásul a TELJES rendelés
+ * doboz-, raklap- és bruttósúly-adata került.
+ */
+describe('loadTemplateJob — a kiadott jegy TÖRZSE is a kiállítás pillanatáé', () => {
+  beforeEach(async () => {
+    await buildTestApp()
+  })
+
+  const actor = { userId: 'u-1', userName: 'Teszt Elek', requestId: null }
+
+  function seedUser(): void {
+    getSqlite()
+      .prepare(`INSERT INTO users (id, name, role, active) VALUES ('u-1', 'Teszt Elek', 'admin', 1)`)
+      .run()
+  }
+
+  it('a rendelés utólagos szerkesztése NEM írja át a kiadott papír tételsorát', () => {
+    const id = seedForest()
+    seedUser()
+    const kiallitva = issueDeliveryNote(
+      { type: 'delivery', orderIds: [id.order], issueDate: '2026-09-05', shipped: { [id.order]: { qtyPc: 200 } }, confirmShortage: true },
+      actor,
+    )
+    getSqlite()
+      .prepare(
+        `UPDATE orders SET product_name = 'UJ NEV', designation = 'UJ MEGNEVEZES', material = 'UJ ANYAG',
+                own_order_number = 'UJ-SAJAT', amount_pc = 9999, gross_weight_kg = 777, boxes_count = 99
+          WHERE id = ?`,
+      )
+      .run(id.order)
+
+    const job = loadTemplateJob('delivery', kiallitva.note.id)
+    const item = (job.data.items ?? [])[0]
+    expect(item.productName).toBe('Fedél 42')
+    expect(item.designation).toBe('Öntvény fedél')
+    expect(item.material).toBe('AlSi9Cu3')
+    expect(item.ownOrderNumber).toBe('450099')
+    expect(item.quantity).toBe(200)
+    expect(item.weight).toBe('64.00')
+    expect(job.data.fields.totalWeight).toBe('64.00')
+  })
+
+  it('részszállítás: a papírra NEM a teljes rendelés csomagolása kerül', () => {
+    const id = seedForest()
+    seedUser()
+    const kiallitva = issueDeliveryNote(
+      { type: 'delivery', orderIds: [id.order], issueDate: '2026-09-05', shipped: { [id.order]: { qtyPc: 200 } }, confirmShortage: true },
+      actor,
+    )
+    const item = (loadTemplateJob('delivery', kiallitva.note.id).data.items ?? [])[0]
+    // 1500 db / 30 doboz / 2 raklap / 480 kg → 200 db-ra arányosítva
+    expect(item.boxes).toBe(4)
+    expect(item.pallets).toBe(1)
+    expect(item.weight).toBe('64.00')
+  })
+
+  it('pillanatkép NÉLKÜLI (korábban kiállított) jegy is arányosít a fallback-ágon', () => {
+    const id = seedForest()
+    getSqlite()
+      .prepare(`UPDATE delivery_notes SET shipped_quantities = ? WHERE id = ?`)
+      .run(JSON.stringify({ [id.order]: { qtyPc: 300 } }), id.note)
+    const item = (loadTemplateJob('delivery', id.note).data.items ?? [])[0]
+    expect(item.quantity).toBe(300)
+    expect(item.boxes).toBe(6)
+    expect(item.weight).toBe('96.00')
+  })
+
+  it('a TELJES rendelés kiszállításánál a papír bájtra a rendelés csomagolása marad', () => {
+    const id = seedForest()
+    getSqlite()
+      .prepare(`UPDATE delivery_notes SET shipped_quantities = ? WHERE id = ?`)
+      .run(JSON.stringify({ [id.order]: { qtyPc: 1500 } }), id.note)
+    const item = (loadTemplateJob('delivery', id.note).data.items ?? [])[0]
+    expect(item.boxes).toBe(30)
+    expect(item.pallets).toBe(2)
+    expect(item.weight).toBe('480.00')
+  })
+
+  it('kimondja, ha a jegyre a teljes rendelés dobozszáma került részmennyiséghez', () => {
+    const id = seedForest()
+    getSqlite()
+      .prepare(`UPDATE orders SET pieces_per_box = 50 WHERE id = ?`)
+      .run(id.order)
+    getSqlite()
+      .prepare(`UPDATE delivery_notes SET shipped_quantities = ? WHERE id = ?`)
+      .run(JSON.stringify({ [id.order]: { qtyPc: 200, boxes: 30, pallets: 2, grossWeightKg: 480 } }), id.note)
+    const job = loadTemplateJob('delivery', id.note)
+    expect(job.warnings.join(' ')).toMatch(/doboz/i)
   })
 })

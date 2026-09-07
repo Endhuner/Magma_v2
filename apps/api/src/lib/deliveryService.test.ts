@@ -219,6 +219,43 @@ describe('issueDeliveryNote — biztonsági élek', () => {
     expect(naplo.changes).toContain('120')
   })
 
+  it('TÖRÖLT jegy ÚJRAKIÁLLÍTÁSA nem von le másodszor (lánc-3)', () => {
+    // A rendszer SAJÁT javítási útja: a jegy nem PATCH-elhető, „hibás jegyet
+    // törölni és újat kiállítani kell". A törlés a sort a LOMTÁRBA teszi (a
+    // delivery_notes-ból kikerül), a készletet SZÁNDÉKOSAN nem tölti vissza —
+    // az újrakiállítás viszont a rendelt mennyiséghez mért plafonba ütközött
+    // csak, nem a MÁR KIÁLLÍTOTT papírokhoz, így némán másodszor is levont.
+    const elso = issueDeliveryNote(
+      { type: 'delivery', orderIds: ['rend-a'], issueDate: '2026-09-04', shipped: { 'rend-a': { qtyPc: 40 } } },
+      actor,
+    )
+    expect(itemQty('t-a')).toBe(60)
+
+    getSqlite().prepare(`delete from delivery_notes where id = ?`).run(elso.note.id)
+
+    const ujra = issueDeliveryNote(
+      { type: 'delivery', orderIds: ['rend-a'], issueDate: '2026-09-04', shipped: { 'rend-a': { qtyPc: 40 } } },
+      actor,
+    )
+    expect(itemQty('t-a')).toBe(60) // EGY fizikai szállítmány = EGY levonás
+    expect(ujra.noStockMovement).toEqual([
+      expect.objectContaining({ orderId: 'rend-a', shipNow: 40, alreadyDeducted: 40 }),
+    ])
+  })
+
+  it('a MÁSODIK, valódi részszállítás továbbra is levon (a papír-plafon nem zár be)', () => {
+    issueDeliveryNote(
+      { type: 'delivery', orderIds: ['rend-a'], issueDate: '2026-09-04', shipped: { 'rend-a': { qtyPc: 40 } } },
+      actor,
+    )
+    const masodik = issueDeliveryNote(
+      { type: 'delivery', orderIds: ['rend-a'], issueDate: '2026-09-05', shipped: { 'rend-a': { qtyPc: 30 } } },
+      actor,
+    )
+    expect(itemQty('t-a')).toBe(30)
+    expect(masodik.noStockMovement).toEqual([])
+  })
+
   it('a NORMÁL részszállítás nem kap készletmozgás-jelzést', () => {
     const result = issueDeliveryNote(
       { type: 'delivery', orderIds: ['rend-a'], issueDate: '2026-09-04', shipped: { 'rend-a': { qtyPc: 40 } } },

@@ -24,7 +24,7 @@ import { apiFetch } from '@/lib/apiFetch'
 import { keys, useList, type Versioned } from '@/lib/queries'
 import { queryClient } from '@/lib/queryClient'
 import { AKTIV_ALLAPOTOK, hatralek } from '../rendelesSeged'
-import { tuligenyles } from './szallitasSeged'
+import { csomagolasElotoltes, tuligenyles } from './szallitasSeged'
 
 // ---------------------------------------------------------------------------
 // Szerver-alakok
@@ -40,6 +40,8 @@ interface RendelesSor extends Versioned {
   boxesCount: number | null
   palletsCount: number | null
   grossWeightKg: number | null
+  /** A rendelésre BEFAGYASZTOTT db/doboz (0005) — a doboz-előtöltés alapja. */
+  piecesPerBox: number | null
   status: string
 }
 
@@ -82,6 +84,11 @@ interface BevitelSor {
   boxes: string
   pallets: string
   suly: string
+  /**
+   * A csomagolás-mezőket KÉZZEL írták át — innentől a darabszám változása nem
+   * számolja újra őket (a felhasználó szava az utolsó).
+   */
+  kezi?: boolean
 }
 
 function maISO(): string {
@@ -148,21 +155,28 @@ export function UjJegyDialog({ open, onClose, onSiker }: UjJegyDialogProps): Rea
         const { [r.id]: _torolt, ...maradek } = elozo
         return maradek
       }
-      // Előtöltés: szállított db = HÁTRALÉK, doboz/raklap/súly a rendelésből.
-      return {
-        ...elozo,
-        [r.id]: {
-          qtyPc: String(rendelesHatralek(r)),
-          boxes: r.boxesCount !== null ? String(r.boxesCount) : '',
-          pallets: r.palletsCount !== null ? String(r.palletsCount) : '',
-          suly: r.grossWeightKg !== null ? String(r.grossWeightKg) : '',
-        },
-      }
+      // Előtöltés: szállított db = HÁTRALÉK, a doboz/raklap/súly pedig EHHEZ a
+      // mennyiséghez igazítva. Korábban a rendelés TELJES értékei kerültek ide,
+      // és aki csak rábólintott az előtöltésre, 200 db-ot küldött ki „10
+      // dobozban, 2 raklapon, 230 kg-mal" (lánc-2).
+      const qtyPc = rendelesHatralek(r)
+      return { ...elozo, [r.id]: { qtyPc: String(qtyPc), ...csomagolasElotoltes(r, qtyPc) } }
     })
   }
 
   const sorFrissit = (id: string, patch: Partial<BevitelSor>): void => {
-    setKijelolt((elozo) => ({ ...elozo, [id]: { ...elozo[id], ...patch } }))
+    setKijelolt((elozo) => {
+      const sor = { ...elozo[id], ...patch }
+      // A csomagolás követi a darabszámot, amíg kézzel hozzá nem nyúltak.
+      if ('qtyPc' in patch && sor.kezi !== true) {
+        const r = sorok.find((x) => x.id === id)
+        if (r !== undefined) {
+          Object.assign(sor, csomagolasElotoltes(r, Number(sor.qtyPc === '' ? 0 : sor.qtyPc)))
+        }
+      }
+      if ('boxes' in patch || 'pallets' in patch || 'suly' in patch) sor.kezi = true
+      return { ...elozo, [id]: sor }
+    })
   }
 
   const mentes = useMutation({
@@ -353,7 +367,7 @@ export function UjJegyDialog({ open, onClose, onSiker }: UjJegyDialogProps): Rea
                     ['Doboz', 'boxes'],
                     ['Raklap', 'pallets'],
                     ['Bruttó súly (kg)', 'suly'],
-                  ] as Array<[string, keyof BevitelSor]>
+                  ] as Array<[string, 'qtyPc' | 'boxes' | 'pallets' | 'suly']>
                 ).map(([cimke, mezo]) => (
                   <label key={mezo} className="flex flex-col gap-[4px]">
                     <span className="text-[11.5px] text-fg-2">{cimke}</span>
