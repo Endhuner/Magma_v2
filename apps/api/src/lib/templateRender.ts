@@ -141,16 +141,16 @@ export interface TemplatePrintJob {
 }
 
 /**
- * A címkére kerülő db/doboz: ELSŐSORBAN a rendelésen BEFAGYASZTOTT érték,
- * tartalékként a termék MAI adata (a 0005 migráció előtti sorokhoz).
+ * A címkére kerülő érték: ELSŐSORBAN a rendelésen BEFAGYASZTOTT adat,
+ * tartalékként a termék MAI adata (a 0005 / 0012 migráció előtti sorokhoz).
  *
  * `null` = nem tudjuk. A hívó ilyenkor ÜRESEN hagyja a mezőt (a `fillTemplate`
  * kötőjelet ír), nem gyárt számot: se a doboz-címke „0 db/doboz"-a, se a
  * raklap-címke csendes 1-gyel szorzása nem igaz állítás, és a kettő EGYAZON
  * nyomtatásból két különböző számot adott.
  */
-function frozenPiecesPerBox(order: Row, product: Row | undefined): number | null {
-  for (const raw of [order.piecesPerBox, product?.piecesPerBox]) {
+function fagyasztottSzam(...jeloltek: unknown[]): number | null {
+  for (const raw of jeloltek) {
     if (raw === null || raw === undefined) continue
     const n = Number(raw)
     if (Number.isFinite(n) && n > 0) return n
@@ -473,7 +473,8 @@ function loadLabelJob(kind: 'box-label' | 'pallet-label', orderId: string): Temp
       `SELECT id, customer_id AS customerId, product_id AS productId, product_name AS productName,
               designation, order_number AS orderNumber, material, required_date AS requiredDate,
               amount_pc AS amountPc, boxes_count AS boxesCount, pallets_count AS palletsCount,
-              gross_weight_kg AS grossWeightKg, pieces_per_box AS piecesPerBox
+              gross_weight_kg AS grossWeightKg, pieces_per_box AS piecesPerBox,
+              weight_per_piece AS weightPerPiece, boxes_per_pallet AS boxesPerPallet
          FROM orders WHERE id = ?`,
     )
     .get(orderId) as Row | undefined
@@ -499,8 +500,12 @@ function loadLabelJob(kind: 'box-label' | 'pallet-label', orderId: string): Temp
   // EGY forrás mindkét címkének (3. pont): a rendelésen befagyasztott db/doboz,
   // tartalékként a termék mai értéke. Eddig a két ág külön döntött az üresről —
   // a doboz-címke 0-t írt, a raklap-címke 1-gyel szorzott tovább.
-  const piecesPerBox = frozenPiecesPerBox(order, product)
-  const weightPerPieceG = num(product?.weightPerPiece)
+  const piecesPerBox = fagyasztottSzam(order.piecesPerBox, product?.piecesPerBox)
+  // FGY-02: a darabsúly és a doboz/raklap UGYANARRÓL a címkéről szól, mint a
+  // db/doboz — mindhárom a rendelés pillanatképéből jön, ha van.
+  const weightPerPieceG = num(
+    fagyasztottSzam(order.weightPerPiece, product?.weightPerPiece) ?? 0,
+  )
 
   if (kind === 'box-label') {
     const boxes = Math.max(1, num(order.boxesCount))
@@ -535,7 +540,10 @@ function loadLabelJob(kind: 'box-label' | 'pallet-label', orderId: string): Temp
   // Konzisztens adaton az eredmény bájtra a v3-é.
   const totalPallets = Math.max(1, num(order.palletsCount))
   const totalBoxes = Math.max(1, num(order.boxesCount))
-  const boxesPerPallet = Math.max(1, num(product?.boxesPerPallet))
+  const boxesPerPallet = Math.max(
+    1,
+    num(fagyasztottSzam(order.boxesPerPallet, product?.boxesPerPallet) ?? 0),
+  )
   const grossWeightKg = num(order.grossWeightKg)
 
   const labels: Array<{ fields: Record<string, string | number> }> = []

@@ -13,6 +13,7 @@
 import type { FastifyInstance } from 'fastify'
 import { productInsertSchema } from '@produktivpro/contracts'
 import { products } from '../db/schema.js'
+import { befagyasztVevoNev } from '../lib/customerSnapshot.js'
 import { registerCrudRoutes } from '../lib/crudFactory.js'
 
 const insertSchema = productInsertSchema.omit({ id: true, createdAt: true, updatedAt: true })
@@ -28,5 +29,13 @@ export async function productsRoutes(app: FastifyInstance): Promise<void> {
     searchFields: ['productName', 'drawingNumber', 'articleNumber'],
     sortable: ['productName', 'drawingNumber', 'createdAt', 'updatedAt'],
     defaultSort: 'productName',
+    // A vevőnév a terméken az ÁRLISTA-PÁROSÍTÁS kulcsa (`priceLists.ts`) —
+    // üresen a termék egyetlen árlistára sem illeszkedik (FGY-03).
+    beforeCreate: (values) => befagyasztVevoNev(values),
+    beforeUpdate: (before, patch) => {
+      if (patch.customerId !== undefined && patch.customerId !== before.customerId) {
+        befagyasztVevoNev(patch)
+      }
+    },
   })
 }

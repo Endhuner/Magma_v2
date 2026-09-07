@@ -14,6 +14,9 @@ interface Rendeles {
   id: string
   updatedAt: string
   piecesPerBox: number | null
+  weightPerPiece: number | null
+  boxesPerPallet: number | null
+  customerNameSnapshot: string
 }
 
 interface Lista {
@@ -124,6 +127,25 @@ describe('POST/PATCH /orders — a db/doboz befagyasztása', () => {
     expect(sor.piecesPerBox).toBe(100)
   })
 
+  it('a RAKLAPCÍMKE adata (darabsúly, doboz/raklap) is befagy — FGY-02', async () => {
+    getSqlite()
+      .prepare(`update products set weight_per_piece = 320, boxes_per_pallet = 15 where id = 'termek-vevo-1'`)
+      .run()
+    const sor = await ujRendeles({})
+    expect(sor.weightPerPiece).toBe(320)
+    expect(sor.boxesPerPallet).toBe(15)
+
+    // A törzsadat KÉSŐBBI javítása nem mozdítja a rögzített értéket.
+    getSqlite()
+      .prepare(`update products set weight_per_piece = 900, boxes_per_pallet = 2 where id = 'termek-vevo-1'`)
+      .run()
+    const ujra = (
+      await app.inject({ method: 'GET', url: `/api/v1/orders/${sor.id}` })
+    ).json() as Rendeles
+    expect(ujra.weightPerPiece).toBe(320)
+    expect(ujra.boxesPerPallet).toBe(15)
+  })
+
   it('a termék KÉSŐBBI módosítása nem mozdítja el a rögzített értéket', async () => {
     const sor = await ujRendeles({})
     getSqlite().prepare(`update products set pieces_per_box = 120 where id = 'termek-vevo-1'`).run()
@@ -194,5 +216,69 @@ describe('POST/PATCH /orders — a db/doboz befagyasztása', () => {
     })
     expect(res.statusCode).toBe(200)
     expect((res.json() as Rendeles).piecesPerBox).toBe(100)
+  })
+})
+
+/**
+ * ILLESZTÉSI VIZSGÁLAT (FGY-03) — a `customerNameSnapshot` volt a fagyasztás
+ * egyetlen olyan példánya, amit CSAK a felület írt: a szerver soha nem töltötte
+ * ki, és vevő-váltáskor nem írta újra — miközben UGYANABBAN a PATCH-ben a
+ * db/doboz szabályosan újrafagyott. Hat képernyő (Rendelések, Etikett-
+ * áttekintő, Gyártás, Gyártástervező, Készlet, Árlista-párosítás) vagy üresen,
+ * vagy egy MÁSIK vevő nevével dolgozott.
+ */
+describe('POST/PATCH /orders — a vevőnév befagyasztása', () => {
+  let app: Awaited<ReturnType<typeof buildTestApp>>
+
+  beforeEach(async () => {
+    app = await buildTestApp()
+    seed()
+  })
+
+  async function ujRendeles(patch: Record<string, unknown>): Promise<Rendeles> {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders',
+      payload: {
+        customerId: 'vevo-1',
+        productId: 'termek-vevo-1',
+        productName: 'Fedél',
+        amountPc: 1000,
+        ...patch,
+      },
+    })
+    expect(res.statusCode).toBe(201)
+    return res.json() as Rendeles
+  }
+
+  it('felvételkor a vevő MAI neve rákerül a rendelésre — nem születik üresen', async () => {
+    expect((await ujRendeles({})).customerNameSnapshot).toBe('Egyik Kft.')
+  })
+
+  it('a hívó által megadott név nyer', async () => {
+    expect((await ujRendeles({ customerNameSnapshot: 'Kézi Név' })).customerNameSnapshot).toBe(
+      'Kézi Név',
+    )
+  })
+
+  it('a vevő KÉSŐBBI átnevezése nem mozdítja el a rögzített nevet', async () => {
+    const sor = await ujRendeles({})
+    getSqlite().prepare(`update customers set name = 'Egyik UJ Zrt.' where id = 'vevo-1'`).run()
+    const ujra = (
+      await app.inject({ method: 'GET', url: `/api/v1/orders/${sor.id}` })
+    ).json() as Rendeles
+    expect(ujra.customerNameSnapshot).toBe('Egyik Kft.')
+  })
+
+  it('VEVŐ-VÁLTÁSKOR újrafagy — a régi vevő neve nem maradhat a rendelésen', async () => {
+    const sor = await ujRendeles({})
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/orders/${sor.id}`,
+      headers: { 'x-if-unmodified-since': sor.updatedAt },
+      payload: { customerId: 'vevo-2' },
+    })
+    expect(res.statusCode).toBe(200)
+    expect((res.json() as Rendeles).customerNameSnapshot).toBe('Másik Kft.')
   })
 })

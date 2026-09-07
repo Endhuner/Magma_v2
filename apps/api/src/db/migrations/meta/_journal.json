@@ -85,6 +85,13 @@
       "when": 1756425611000,
       "tag": "0011_muszak_feszek_es_munkamenet",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1756425612000,
+      "tag": "0012_rendeles_cimke_pillanatkep",
+      "breakpoints": true
     }
   ]
 }

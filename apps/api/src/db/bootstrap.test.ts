@@ -200,6 +200,7 @@ describe('bootstrap() — integráció (valódi mappa, valódi SQLite)', () => {
       '0009_muszak_egyediseg',
       '0010_arlista_duplikatumok',
       '0011_muszak_feszek_es_munkamenet',
+      '0012_rendeles_cimke_pillanatkep',
     ])
     expect(result.degraded).toEqual([])
 
@@ -366,6 +367,7 @@ describe('bootstrap() — integráció (valódi mappa, valódi SQLite)', () => {
       '0009_muszak_egyediseg',
       '0010_arlista_duplikatumok',
       '0011_muszak_feszek_es_munkamenet',
+      '0012_rendeles_cimke_pillanatkep',
       '0001_teszt_oszlop',
     ])
 

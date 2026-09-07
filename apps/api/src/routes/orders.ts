@@ -16,41 +16,57 @@ import type { FastifyInstance } from 'fastify'
 import { orderInsertSchema } from '@produktivpro/contracts'
 import { getSqlite } from '../db/connection.js'
 import { orders } from '../db/schema.js'
+import { befagyasztVevoNev } from '../lib/customerSnapshot.js'
 import { registerCrudRoutes } from '../lib/crudFactory.js'
 import { broadcast } from '../lib/sseBroadcaster.js'
 import { removePlanningForClosedOrder } from '../lib/planningService.js'
 
 const insertSchema = orderInsertSchema.omit({ id: true, createdAt: true, updatedAt: true })
 
-/** A termék MAI db/doboza, vagy `null` ha nincs / nem pozitív. */
-function termekDbDoboz(productId: unknown): number | null {
+/** A termék MAI értéke a megadott oszlopból, vagy `null` ha nincs / nem pozitív. */
+function termekSzam(productId: unknown, oszlop: 'pieces_per_box' | 'weight_per_piece' | 'boxes_per_pallet'): number | null {
   if (typeof productId !== 'string' || productId === '') return null
   const row = getSqlite()
-    .prepare(`SELECT pieces_per_box AS ppb FROM products WHERE id = ?`)
-    .get(productId) as { ppb?: unknown } | undefined
-  const n = Number(row?.ppb)
+    .prepare(`SELECT ${oszlop} AS ertek FROM products WHERE id = ?`)
+    .get(productId) as { ertek?: unknown } | undefined
+  const n = Number(row?.ertek)
   return Number.isFinite(n) && n > 0 ? n : null
 }
 
+/** Rendelés-mező → a termék oszlopa, amiből befagy. */
+const FAGYASZTOTT_TERMEK_MEZOK = {
+  piecesPerBox: 'pieces_per_box',
+  weightPerPiece: 'weight_per_piece',
+  boxesPerPallet: 'boxes_per_pallet',
+} as const
+
 /**
- * A db/doboz BEFAGYASZTÁSA a rendelésen — a horog a create/update
+ * A CÍMKE-ADATOK BEFAGYASZTÁSA a rendelésen — a horog a create/update
  * tranzakción belül fut, tehát minden hívóra egyformán hat (űrlap, import,
  * bármilyen API-kliens). Csak akkor ír, ha a hívó maga nem adott értéket:
- * a kézzel megadott db/doboz mindig nyer.
+ * a kézzel megadott érték mindig nyer.
  *
  * MIÉRT KELL: a rendelés eddig a mennyiségeket fagyasztotta be, a címke
- * viszont a terméktörzs MAI db/dobozát olvasta. Az eredmény hamis papír volt
+ * viszont a terméktörzs MAI adatát olvasta. Az eredmény hamis papír volt
  * (10 doboz × az azóta megemelt 120 db/doboz = 1200 db egy 1000 db-os
  * rendelésen). A befagyasztás itt, a bizalmi határon történik — nem a
  * felületen, ami megkerülhető.
  *
+ * A 0012 óta ugyanez áll a DARABSÚLYRA és a DOBOZ/RAKLAPRA (illesztési
+ * vizsgálat, FGY-02): a raklapcímke nettó súlya és karton-elosztása ebből a
+ * kettőből számol, tehát féloldalas fagyasztásnál ugyanaz a címke egyszerre
+ * mutatott befagyasztott db/dobozt és MAI darabsúlyt — mérve „Nettó: 80 kg ·
+ * Bruttó: 60 kg", vagyis fizikailag lehetetlen papírt.
+ *
  * Idempotens értékadás, ezért a SQLITE_BUSY-retry újrafuttatása biztonságos
  * (ld. `beforeCreate` szerződése a `crudFactory`-ban).
  */
-function befagyasztDbDoboz(values: Record<string, unknown>): void {
-  if (values.piecesPerBox !== undefined && values.piecesPerBox !== null) return
-  const ppb = termekDbDoboz(values.productId)
-  if (ppb !== null) values.piecesPerBox = ppb
+function befagyasztCimkeAdat(values: Record<string, unknown>): void {
+  for (const [mezo, oszlop] of Object.entries(FAGYASZTOTT_TERMEK_MEZOK)) {
+    if (values[mezo] !== undefined && values[mezo] !== null) continue
+    const ertek = termekSzam(values.productId, oszlop)
+    if (ertek !== null) values[mezo] = ertek
+  }
 }
 
 export async function ordersRoutes(app: FastifyInstance): Promise<void> {
@@ -66,7 +82,10 @@ export async function ordersRoutes(app: FastifyInstance): Promise<void> {
     statusField: 'status',
     sortable: ['orderNumber', 'orderDate', 'requiredDate', 'status', 'createdAt', 'updatedAt'],
     defaultSort: '-orderDate',
-    beforeCreate: (values) => befagyasztDbDoboz(values),
+    beforeCreate: (values) => {
+      befagyasztCimkeAdat(values)
+      befagyasztVevoNev(values)
+    },
     /**
      * Módosításkor CSAK termék-váltáskor fagyasztunk újra: az új termék
      * db/doboza az érvényes. Minden más szerkesztés (határidő, státusz,
@@ -93,11 +112,18 @@ export async function ordersRoutes(app: FastifyInstance): Promise<void> {
           })
         }
       }
+      // Vevő-váltás → a régi vevő neve egy másik vevőre nézve hazugság.
+      if (patch.customerId !== undefined && patch.customerId !== before.customerId) {
+        befagyasztVevoNev(patch)
+      }
       if (patch.productId === undefined || patch.productId === before.productId) return
-      if (patch.piecesPerBox !== undefined) return
-      // Új termék → új befagyasztott érték; ha az új terméknek nincs db/doboza,
-      // a mező KIÜRÜL. A régi termék adata egy másik termékre nézve hazugság.
-      patch.piecesPerBox = termekDbDoboz(patch.productId)
+      // Új termék → új befagyasztott értékek; ha az új terméknek nincs ilyen
+      // adata, a mező KIÜRÜL. A régi termék adata egy másik termékre nézve
+      // hazugság. A hívó által KÜLDÖTT mezőt itt sem írjuk felül.
+      for (const [mezo, oszlop] of Object.entries(FAGYASZTOTT_TERMEK_MEZOK)) {
+        if (patch[mezo] !== undefined) continue
+        patch[mezo] = termekSzam(patch.productId, oszlop)
+      }
     },
   })
 }

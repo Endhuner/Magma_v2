@@ -582,6 +582,19 @@ export const orders = sqliteTable(
      * nulla. A címke ilyenkor kötőjelet ír, nem hamis számot.
      */
     piecesPerBox: integer('pieces_per_box'),
+    /**
+     * A rögzítéskor BEFAGYASZTOTT darabsúly (g) és doboz/raklap (0012) —
+     * ugyanaz a szándék, mint a `piecesPerBox`-é, csak az magában kevés volt:
+     * a RAKLAPCÍMKE nettó súlya a termék darabsúlyából, a karton-elosztása a
+     * termék doboz/raklapjából számol. Egy törzsadat-javítás így ugyanazon a
+     * címkén hamisította a régi papírt („Nettó: 80 kg · Bruttó: 60 kg"), és
+     * fordíthatta üresre az utolsó raklap lapját.
+     *
+     * `NULL` = nincs pillanatkép (0012 előtti sor) → a betöltő a termék MAI
+     * adatára esik vissza, pontosan a korábbi viselkedésre.
+     */
+    weightPerPiece: real('weight_per_piece'),
+    boxesPerPallet: integer('boxes_per_pallet'),
     palletsCount: integer('pallets_count'),
     grossWeightKg: real('gross_weight_kg'),
     grossWeightKgRaw: text('gross_weight_kg_raw'),

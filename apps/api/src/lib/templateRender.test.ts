@@ -500,3 +500,41 @@ describe('loadTemplateJob — a kiadott jegy TÖRZSE is a kiállítás pillanat�
     expect(job.warnings.join(' ')).toMatch(/doboz/i)
   })
 })
+
+/**
+ * ILLESZTÉSI VIZSGÁLAT (FGY-02) — a raklapcímke féloldalasan volt fagyasztva:
+ * a db/doboz a rendelésről jött, a DARABSÚLY és a DOBOZ/RAKLAP viszont a
+ * terméktörzs MAI értékéről. Egy törzsadat-javítás így ugyanazon a címkén
+ * hamisította a régi papírt.
+ */
+describe('loadTemplateJob — a raklapcímke a rendelés pillanatképéből számol', () => {
+  beforeEach(async () => {
+    await buildTestApp()
+  })
+
+  it('a termék darabsúlyának és doboz/raklapjának átírása NEM mozdítja a régi címkét', () => {
+    const id = seedForest()
+    getSqlite()
+      .prepare(
+        `UPDATE orders SET pieces_per_box = 50, weight_per_piece = 320, boxes_per_pallet = 15
+          WHERE id = ?`,
+      )
+      .run(id.order)
+    const elotte = loadTemplateJob('pallet-label', id.order)
+
+    getSqlite()
+      .prepare(`UPDATE products SET weight_per_piece = 900, boxes_per_pallet = 2 WHERE id = ?`)
+      .run(id.product)
+    const utana = loadTemplateJob('pallet-label', id.order)
+
+    expect(utana.labels).toEqual(elotte.labels)
+    expect(utana.warnings).toEqual([])
+  })
+
+  it('pillanatkép nélküli (0012 előtti) rendelésnél a termék MAI adata a tartalék', () => {
+    const id = seedForest()
+    const job = loadTemplateJob('pallet-label', id.order)
+    // termék: 320 g/db, 15 doboz/raklap; rendelés: 30 doboz, 2 raklap
+    expect((job.labels ?? [])[0].fields.boxesOnPallet).toBe(15)
+  })
+})
