@@ -1,0 +1,126 @@
+# ProduktívPro v4 — Unraid, a v3 MELLETT.
+#
+# A v3 (`magma_folyamat`) ÉRINTETLEN: külön projektnév, külön konténernév, külön
+# kötet, külön gazdagép-port. Ez a fájl a v3-hoz semmilyen módon nem nyúl.
+#
+# Használat (ebből a mappából):
+#   cp .env.example .env     # majd töltsd ki — a titkokat is
+#   docker compose up -d --build
+#
+# A `name` a compose-projekt neve: ettől lesz a kötet `produktivpro-v4_adat`, és
+# ettől nem keveredik semmi a v3 projektjével.
+name: produktivpro-v4
+
+services:
+  # --------------------------------------------------------------------------
+  # Az alkalmazás — Fastify + a lebuildelt SPA, EGY folyamatból.
+  # --------------------------------------------------------------------------
+  app:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      # A cél Unraid x86-64. Fejlesztői ARM gépen ez emulációval épül (lassú):
+      # ld. docs/DOCKER.md „Építés amd64-re".
+      platforms:
+        - linux/amd64
+    image: produktivpro-v4:${V4_IMAGE_TAG:-latest}
+    container_name: produktivpro-v4
+    # init: a puppeteer Chromium-gyermekfolyamatokat indít. PID 1-ként a Node nem
+    # arat zombikat — a docker-init igen.
+    init: true
+    restart: unless-stopped
+
+    # A titkok és a telepítésfüggő értékek innen jönnek (ez a fájl a gitben NINCS).
+    env_file:
+      - .env
+
+    # Ami MINDIG ugyanaz ebben a konténerben. A képfájl is beállítja ezeket, itt
+    # azért is szerepelnek, hogy egy helyen lehessen látni, mi az elvárt üzemmód.
+    environment:
+      NODE_ENV: production
+      # 0.0.0.0 — a konténeren belül muszáj, különben a proxy nem éri el.
+      HOST: 0.0.0.0
+      # Konténeren BELÜLI port. A gazdagépen NINCS közzétéve (ld. `expose`), tehát
+      # nem ütközik semmivel; a v3 portjához semmi köze.
+      PORT: 5050
+      DATA_DIR: /data
+      STATIC_DIR: /app/dist
+      # KÖTELEZŐ igazra a fordított proxy mögött: enélkül a config.ts production-ben
+      # figyelmeztet, és a /ready degraded lesz.
+      COOKIE_SECURE: "true"
+      PDF_ENGINE: chromium
+      TZ: ${TZ:-Europe/Budapest}
+      LOG_FORMAT: json
+      # Napi mentés — a konténer nem tudja, hogy szerveren fut, ezt kérni kell.
+      BACKUP_ENABLED: "true"
+
+    volumes:
+      # Az ADAT. A képfájl üres; a SQLite, a mentések, a .jwt_secret és a
+      # PDF-archívum mind ide kerül.
+      - adat:/data
+
+    # Csak a compose-hálózaton belül látszik — a böngésző a proxyn át jön be.
+    expose:
+      - "5050"
+
+    # Ha MÁR VAN fordított proxyd az Unraidon (SWAG / Nginx Proxy Manager), akkor a
+    # lenti `proxy` szolgáltatás FÖLÖSLEGES: töröld/kommenteld ki, és tedd közzé
+    # ezt a portot, hogy a meglévő proxy ide tudjon mutatni.
+    # A HTTPS ilyenkor is KÖTELEZŐ (COOKIE_SECURE=true), csak nem mi csináljuk.
+    #ports:
+    #  - "${V4_HTTP_PORT:-5480}:5050"
+
+    # A napló ne egye meg a lemezt.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # --------------------------------------------------------------------------
+  # Fordított proxy — a HTTPS-t ő adja.
+  #
+  # MIÉRT KELL: a Fastify ebben a projektben NEM tud TLS-t (nincs https-opció az
+  # indításban), a COOKIE_SECURE=true viszont production-ben kötelező — Secure
+  # cookie-t pedig a böngésző csak HTTPS-en fogad el. Tehát valaminek a konténer
+  # elé kell állnia.
+  #
+  # MIÉRT CADDY: belső, hálózaton belüli kiszolgálásra ez a legkevesebb munka —
+  # a `tls internal` saját CA-t hoz létre és magától újítja a tanúsítványt,
+  # internet, 80-as port és domain-tulajdon NÉLKÜL (a Let's Encrypt mindhármat
+  # kérné). A konfigja négy sor, és nincs benne se OpenSSL-parancssor, se
+  # lejáró, kézzel cserélendő önaláírt tanúsítvány.
+  # ÁRA: a kliensekbe egyszer be kell tenni a Caddy gyökértanúsítványát
+  # (docs/DOCKER.md „A tanúsítvány megbízhatóvá tétele").
+  # --------------------------------------------------------------------------
+  proxy:
+    image: caddy:2-alpine
+    container_name: produktivpro-v4-proxy
+    restart: unless-stopped
+    depends_on:
+      - app
+    environment:
+      # Csak ez az egy érték megy át — a proxynak semmi köze a titkokhoz, ezért
+      # SZÁNDÉKOSAN nincs `env_file` (az a JWT-titkot is beadná neki).
+      # A Caddyfile csak akkor használja, ha a névre szóló tanúsítványt kéred.
+      V4_PUBLIC_HOST: ${V4_PUBLIC_HOST:-}
+    ports:
+      # BALRA a gazdagép portja — ezt írd át, ha ütközik valamivel az Unraidon.
+      # Szándékosan nem 443: az Unraid webes felülete és a v3 elől ki kell térni.
+      - "${V4_HTTPS_PORT:-5443}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # A Caddy belső CA-ja és a kiadott tanúsítványok — ha ez elvész, a
+      # klienseknek ÚJRA meg kell bízniuk az új gyökértanúsítványban.
+      - caddy_adat:/data
+      - caddy_config:/config
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  adat:
+  caddy_adat:
+  caddy_config:

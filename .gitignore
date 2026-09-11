@@ -7,3 +7,8 @@ data/
 *.sqlite-shm
 .DS_Store
 .tsbuild/
+
+# Környezeti fájlok: titkot tartalmaznak (JWT_SECRET), soha ne kerüljenek gitbe.
+# A minták (.env.example, docker/.env.example) igen — azokban nincs valódi érték.
+.env
+!.env.example

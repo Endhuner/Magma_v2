@@ -1,0 +1,36 @@
+# Caddy — a v4 HTTPS-homlokzata a helyi hálózaton.
+#
+# A `:443` bármilyen néven/IP-n válaszol, amin a konténer portja elérhető — így
+# nem kell újraírni a fájlt, ha a szerver IP-je vagy a helyi neve változik.
+
+{
+	# A Caddy alapból e-mail-cím és nyilvános domain nélkül is elindul; itt csak
+	# az automatikus HTTP→HTTPS átirányítás-kísérletet kapcsoljuk ki, mert a
+	# 80-as portot NEM tesszük közzé (belső hálózat, egyetlen belépési pont).
+	auto_https disable_redirects
+}
+
+:443 {
+	# Belső CA: a Caddy saját gyökértanúsítványt generál, azzal ír alá, és magától
+	# újít. Nincs internet-, 80-as port- és domain-igény (a Let's Encrypt mindhármat
+	# kérné). Cserébe a klienseknek egyszer meg kell bízniuk a gyökérben —
+	# ld. docs/DOCKER.md.
+	tls internal
+	# Ha a böngésző NÉV-eltérésre panaszkodik (nem „ismeretlen kiadó", hanem
+	# „a tanúsítvány nem ehhez a névhez szól"), akkor rögzítsd a nevet: írd a
+	# `:443` helyére a fenti sorban, hogy
+	#     https://{$V4_PUBLIC_HOST}:443
+	# és tedd a .env-be, hogy V4_PUBLIC_HOST=produktivpro.otthon (vagy az IP).
+
+	encode zstd gzip
+
+	reverse_proxy app:5050 {
+		# SSE: az alkalmazás eseményfolyamot küld (/api/v1/events). Pufferelve az
+		# élő frissítés akadozna vagy megállna — a -1 azonnali továbbítást jelent.
+		flush_interval -1
+
+		# A Fastify a valódi klienst ezekből látja (naplózás, kizárás IP szerint).
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Forwarded-For {remote_host}
+	}
+}

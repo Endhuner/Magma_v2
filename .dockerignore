@@ -1,0 +1,55 @@
+# A Docker build-kontextus szűrője — ami itt szerepel, azt a `docker build` EL SEM
+# küldi a motornak (tehát a képfájlba se juthat be véletlenül).
+#
+# Vezérelv: a kontextusban CSAK az legyen, ami a `npm ci && npm run build`-hez kell.
+# Minden más (adat, mentés, dokumentáció, teszt, git-történet) vagy titkot szivárogtat,
+# vagy csak lassítja a buildet.
+
+# --- Függőségek és build-kimenetek: a képfájlban ÚJRA elkészülnek ---
+# A host node_modules-ja ráadásul macOS/ARM natív bináriskat tartalmaz (better-sqlite3),
+# ami egy linux/amd64 képfájlban használhatatlan.
+node_modules
+**/node_modules
+dist
+apps/*/dist
+packages/*/dist
+.tsbuild
+**/*.tsbuildinfo
+
+# --- Git-történet: ~18 MB, a futáshoz semmi köze ---
+.git
+.gitignore
+.gitattributes
+
+# --- ADAT: SOHA ne kerüljön képfájlba (a kötetből jön) ---
+# Ide esik a SQLite, a mentések és a .jwt_secret is.
+data
+**/*.sqlite
+**/*.sqlite-wal
+**/*.sqlite-shm
+produktivpro-backup-*.json
+
+# --- Titkok ---
+.env
+.env.*
+
+# --- Dokumentáció, tervek, makettek: ~4,5 MB, a futáshoz nem kell ---
+docs
+design
+ProduktivPro-Rebuild-Spec.md
+.claude
+
+# --- Tesztek: a képfájl nem futtat tesztet (a kapuk a fejlesztői gépen futnak) ---
+**/*.test.ts
+**/*.test.tsx
+apps/api/src/test
+vitest.config.ts
+
+# --- Maga a Docker-készlet: a képfájlnak nem kell önmagáról tudnia ---
+Dockerfile
+.dockerignore
+docker
+
+# --- Szemét ---
+.DS_Store
+**/*.log
