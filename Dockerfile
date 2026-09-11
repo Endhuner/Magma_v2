@@ -105,16 +105,24 @@ COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=prod-deps /app/package.json /app/package-lock.json ./
 COPY --from=builder   /app/apps/api/package.json ./apps/api/package.json
 COPY --from=builder   /app/apps/api/dist ./apps/api/dist
-# A FORRÁSFÁBÓL is kell két mappa — ez nem elnézés, hanem a kód két kimondott döntése:
+# A FORRÁSFÁBÓL is kell két mappa — ez nem elnézés, hanem a kód három kimondott döntése:
 #   - config.ts:695  `migrationsDir` FIXEN az `apps/api/src/db/migrations`-ra mutat,
 #     nincs hozzá környezeti változó; enélkül a szerver az induló migrációnál elhasal
 #     („a migrációs mappa nem létezik") — helyben MÉRVE, nem feltételezve.
+#   - a generált packages/contracts/src/generated/schema.ts a 8. sorában a NYERS
+#     `../../../../apps/api/src/db/schema.ts` forrásfájlt importálja, és a contracts
+#     futásidőben töltődik be (ld. lentebb). Ezért az EGÉSZ `src/db` mappa jön, nem
+#     csak a `migrations`: enélkül a szerver ERR_MODULE_NOT_FOUND-dal el sem indul
+#     — MÉRVE. A tesztfájlokat a .dockerignore már kiszűrte a kontextusból.
 #   - routes/forms.ts:55 a hivatalos nyomtatványokat (mohu.xlsx, intermetal.pdf) az
 #     `apps/api/assets/forms`-ból olvassa, futásidőben.
-COPY --from=builder   /app/apps/api/src/db/migrations ./apps/api/src/db/migrations
+COPY --from=builder   /app/apps/api/src/db ./apps/api/src/db
 COPY --from=builder   /app/apps/api/assets ./apps/api/assets
 # A contracts NYERS .ts-ként fut (ld. a NODE_IMAGE-nél) — a node_modules-beli szimlink
-# ide, a /app/packages/contracts-ba mutat.
+# ide, a /app/packages/contracts-ba mutat. FIGYELEM: ez a sor NEM csak forrást hoz: a
+# contracts saját (fészkelt) node_modules-a is itt jön át, és a drizzle-zod KIZÁRÓLAG
+# ott van meg — a gyökér `npm ci --omit=dev` fájában NINCS (mérve). Ha valaki „kitakarítja"
+# innen a node_modules-t, a szerver azonnal eltörik.
 COPY --from=builder   /app/packages/contracts ./packages/contracts
 COPY --from=builder   /app/dist ./dist
 
