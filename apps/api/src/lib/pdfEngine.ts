@@ -64,8 +64,9 @@ export async function renderPdf(html: string, log: FastifyBaseLogger): Promise<B
   const executablePath = requirePdfEngine()
 
   // ponytail: a Chromium sandbox BEKAPCSOLVA marad. A HTML a kliens törzséből
-  // jön, tehát nem megbízható tartalom; a `--no-sandbox` csak root alatt futó
-  // konténerben lenne indokolt, és a v4-ben nincs konténer.
+  // jön, tehát nem megbízható tartalom. A konténerben (v4.31.0 óta) sem kell
+  // `--no-sandbox`: a user-névteret a docker/chromium-seccomp.json célzott
+  // profilja engedi, a Docker alapszűrője helyett.
   const browser = await puppeteer.launch({
     executablePath,
     headless: true,

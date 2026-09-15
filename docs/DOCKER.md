@@ -171,7 +171,9 @@ sandboxszal indul:
 
 ```sh
 cd /mnt/user/<megosztás>/produktivpro-v4/docker
-# a) a konténer a MI profilunkat kapta (a kimenet eleje: ["seccomp={"defaultAction"…)
+# a) a konténer a MI profilunkat kapta. Várt kimenet-eleje, a \" jelekkel együtt
+#    (a docker így írja ki, ez NEM hiba):  ["seccomp={\"defaultAction\":\"SCMP_ACT_ERRNO\"
+#    Hiba, ha üres ([] vagy null), vagy ha "seccomp=unconfined" áll benne.
 docker inspect produktivpro-v4 --format '{{json .HostConfig.SecurityOpt}}' | cut -c1-60
 # b) a szűrő él a folyamaton (várt: "Seccomp: 2" — a 0 azt jelentené: nincs szűrő)
 docker compose exec app grep '^Seccomp:' /proc/1/status
@@ -238,7 +240,8 @@ location /api/v1/events {
     proxy_http_version 1.1;
     proxy_set_header   Connection "";
     proxy_set_header   Host $host;
-    proxy_set_header   X-Forwarded-Proto $scheme;
+    proxy_set_header   X-Forwarded-Scheme $x_forwarded_scheme;
+    proxy_set_header   X-Forwarded-Proto $x_forwarded_proto;
     proxy_set_header   X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header   X-Real-IP $remote_addr;
     proxy_buffering    off;

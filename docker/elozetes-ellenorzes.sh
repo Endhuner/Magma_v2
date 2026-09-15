@@ -18,7 +18,7 @@
 
 ALAP_KEP="node:24-bookworm-slim"
 # A v4 gazdagép-portja (sima HTTP, az NPM mögött) — a compose V4_HTTP_PORT-ja.
-HTTPS_PORT="${1:-5480}"
+HOST_PORT="${1:-5480}"
 
 echo "==========================================================="
 echo " ProduktívPro v4 — előzetes ellenőrzés"
@@ -94,13 +94,13 @@ echo
 echo "--- 5. Hely és portok ---"
 echo "  szabad hely a Docker tárolójának:"
 df -h "$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || echo /var/lib/docker)" 2>/dev/null | tail -1 | sed 's/^/    /'
-echo "  a tervezett gazdagép-port ($HTTPS_PORT) foglaltsága:"
+echo "  a tervezett gazdagép-port ($HOST_PORT) foglaltsága:"
 # A `grep | sed` csővezeték kimeneti kódja a SED-é volna (mindig 0), ezért a
 # találatot előbb változóba gyűjtjük, és azt vizsgáljuk.
 if command -v ss >/dev/null 2>&1; then
-  PORT_SOR=$(ss -lnt 2>/dev/null | grep -w ":$HTTPS_PORT")
+  PORT_SOR=$(ss -lnt 2>/dev/null | grep -w ":$HOST_PORT")
 elif command -v netstat >/dev/null 2>&1; then
-  PORT_SOR=$(netstat -lnt 2>/dev/null | grep -w ":$HTTPS_PORT")
+  PORT_SOR=$(netstat -lnt 2>/dev/null | grep -w ":$HOST_PORT")
 else
   PORT_SOR=""
   echo "    (nincs ss/netstat — kézzel ellenőrizendő)"
