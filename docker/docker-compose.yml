@@ -10,8 +10,9 @@
 # A HTTPS-t a szerveren MÁR futó NginxProxyManager adja — ld. docs/DOCKER.md
 # „NginxProxyManager". Saját proxy ebben a fájlban szándékosan nincs.
 #
-# A `name` a compose-projekt neve: ettől lesz a kötet `produktivpro-v4_adat`, és
-# ettől nem keveredik semmi a v3 projektjével.
+# A `name` a compose-projekt neve: ettől nem keveredik semmi a v3 projektjével.
+# Docker-KÖTET nincs: az adat csatolt könyvtárban él (`V4_DATA_DIR`), hogy az
+# Unraid appdata-mentése is lássa — az indoklás a `volumes:` blokknál lent.
 name: produktivpro-v4
 
 services:
@@ -66,9 +67,24 @@ services:
       BACKUP_ENABLED: "true"
 
     volumes:
-      # Az ADAT. A képfájl üres; a SQLite, a mentések, a .jwt_secret és a
-      # PDF-archívum mind ide kerül.
-      - adat:/data
+      # Az ADAT — CSATOLT KÖNYVTÁR (bind mount), nem Docker-kötet. A tulajdonos
+      # az Unraid appdata-mappáját választotta (/mnt/user/appdata/produktivpro-v4):
+      # így a beépített appdata-mentés is látja, és a fájlok a megszokott helyen
+      # vannak. Ide kerül a SQLite, a mentések, a .jwt_secret és a PDF-archívum —
+      # a szerver a DATA_DIR-en KÍVÜLRE nem ír (ellenőrizve: config.ts backupDir =
+      # DATA_DIR/backups, a .jwt_secret szintén ide, a PDF-archívum csak külön kérésre).
+      #
+      # TULAJDONJOG — ez a leggyakoribb ok, amiért egy konténer nem indul el
+      # Unraidon. A konténer a `node` felhasználóval fut (uid 1000 — Dockerfile
+      # USER sora), a frissen létrehozott appdata-mappa viszont a gazdagépen
+      # 99:100 (nobody:users). A mappát EGYSZER, a gazdagépen 1000:1000-re kell
+      # állítani; a docs/DOCKER.md kimondja a parancsot.
+      #
+      # MIÉRT NEM a fordítottja (a konténert állítani 99:100-ra, ahogy az Unraid
+      # szokás): a Chromium a saját HOME-jába (/home/node) ír a nyomtatáskor, azt
+      # pedig a képfájl a `node` felhasználónak adta — egy uid-csere ott törne el,
+      # ráadásul némán, csak az első nyomtatásnál.
+      - ${V4_DATA_DIR:?a .env-ben kötelező megadni (pl. /mnt/user/appdata/produktivpro-v4/data)}:/data
 
     # A gazdagép portja — ide mutat az NginxProxyManager Proxy Hostja.
     # NEM ütközik a v3-mal: a `magma_folyamat` a br0 macvlanon SAJÁT IP-n
@@ -85,5 +101,3 @@ services:
         max-size: "10m"
         max-file: "3"
 
-volumes:
-  adat:

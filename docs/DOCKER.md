@@ -58,12 +58,12 @@ Git-távoli nincs. A forrás a helyi hálózaton, az Unraid-megosztáson megy á
 **magán az Unraidon épül** (natív amd64).
 
 A Macen csatold fel a megosztást (Finder → Ugrás → Kapcsolódás szerverhez →
-`smb://<unraid-név-vagy-IP>/<megosztás>`), majd a repó gyökeréből:
+`smb://<unraid-név-vagy-IP>/appdata`), majd a repó gyökeréből:
 
 ```bash
 # CSAK a gitben lévő fájlok mennek át: node_modules, data/, dist/ és a .env NEM.
-mkdir -p "/Volumes/<megosztás>/produktivpro-v4"
-git archive --format=tar HEAD | tar -x -C "/Volumes/<megosztás>/produktivpro-v4"
+mkdir -p "/Volumes/appdata/produktivpro-v4"
+git archive --format=tar HEAD | tar -x -C "/Volumes/appdata/produktivpro-v4"
 ```
 
 Miért `git archive`, és nem a mappa bemásolása:
@@ -78,7 +78,33 @@ Egy dolgot nem csinál: **a gitből törölt fájlokat nem törli** a megosztás
 Ha egy verzió fájlt töröl (a v4.31.2 például a `docker/Caddyfile`-t), az ott marad
 halott fájlként. Ártalmatlan, de ha tiszta mappát akarsz, töröld kézzel.
 
-A szerveren a mappa: `/mnt/user/<megosztás>/produktivpro-v4`.
+A szerveren a mappa: `/mnt/user/appdata/produktivpro-v4`.
+
+### 1.1 Az adatkönyvtár és a tulajdonjoga — EGYSZER, az első indítás előtt
+
+Az adat **csatolt könyvtárban** él (nem Docker-kötetben), hogy az Unraid
+appdata-mentése is lássa. Ide kerül a SQLite-adatbázis, a napi mentések és a
+munkamenet-titok — a képfájl üres, minden adat itt van.
+
+> **Ez a leggyakoribb ok, amiért egy konténer nem indul el Unraidon.** A konténer
+> az `uid 1000` (`node`) felhasználóval fut, az újonnan létrehozott appdata-mappa
+> viszont a gazdagépen `99:100` (nobody:users). Ha a tulajdonos nem stimmel, a
+> szerver „a DATA_DIR nem írható" hibával **el sem indul**.
+
+```sh
+mkdir -p /mnt/user/appdata/produktivpro-v4/data
+chown -R 1000:1000 /mnt/user/appdata/produktivpro-v4/data
+ls -ld /mnt/user/appdata/produktivpro-v4/data      # várt: drwxr-xr-x ... 1000 1000
+```
+
+A `docker/.env`-ben ennek a mappának az útvonala a `V4_DATA_DIR`. Ha kimarad, a
+compose **szándékosan hibával megáll** — nem indítunk el konténert „valahova"
+mentett adattal.
+
+Fordítva **nem** csináljuk (a konténert állítani `99:100`-ra, ahogy az Unraidon
+szokás): a Chromium nyomtatáskor a saját `/home/node` könyvtárába ír, azt a
+képfájl a `node` felhasználónak adta, és egy uid-csere ott törne el — némán, csak
+az első nyomtatásnál.
 
 ---
 
@@ -94,7 +120,7 @@ feltétele teljesül**, és **a szűrő nincs kikapcsolva**. Semmit nem telepít
 próba-konténer `--rm`, a v3-hoz nem nyúl.
 
 ```sh
-cd /mnt/user/<megosztás>/produktivpro-v4/docker
+cd /mnt/user/appdata/produktivpro-v4/docker
 P="$PWD/chromium-seccomp.json"; K=node:24-bookworm-slim
 echo "1. PRÓBA  saját profil, unshare -U   (várt: SIKER)"
 docker run --rm --user 1000:1000 --security-opt seccomp="$P" $K sh -c 'unshare -U true' \
@@ -131,7 +157,7 @@ mellé **mount-névteret** is kér. A kernel ezt jogosulatlan felhasználónak m
 ## 3. A `.env` kitöltése
 
 ```bash
-cd /mnt/user/<megosztás>/produktivpro-v4/docker
+cd /mnt/user/appdata/produktivpro-v4/docker
 cp .env.example .env
 
 # A JWT-titok — enélkül production-ben el sem indul:
@@ -157,7 +183,7 @@ csak üres felhasználótáblánál fut le, tehát a továbbiakban csak kockáza
 ## 4. Építés és indítás
 
 ```sh
-cd /mnt/user/<megosztás>/produktivpro-v4/docker
+cd /mnt/user/appdata/produktivpro-v4/docker
 docker compose up -d --build
 docker compose logs -f app
 ```
@@ -170,7 +196,7 @@ indítva jó.
 sandboxszal indul:
 
 ```sh
-cd /mnt/user/<megosztás>/produktivpro-v4/docker
+cd /mnt/user/appdata/produktivpro-v4/docker
 # a) a konténer a MI profilunkat kapta. Várt kimenet-eleje, a \" jelekkel együtt
 #    (a docker így írja ki, ez NEM hiba):  ["seccomp={\"defaultAction\":\"SCMP_ACT_ERRNO\"
 #    Hiba, ha üres ([] vagy null), vagy ha "seccomp=unconfined" áll benne.
@@ -211,16 +237,29 @@ Az NPM webfelületén: **Hosts → Proxy Hosts → Add Proxy Host**.
 
 **SSL fül:**
 
-- **SSL Certificate:** két út van.
-  - **Let's Encrypt**, ha van saját domained. Belső, internetről nem elérhető
-    gépre csak **DNS-challenge**-dzsel (a „Use a DNS Challenge" kapcsoló, a
-    DNS-szolgáltatód API-kulcsával). Előnye, hogy a kliensekre semmit nem kell
-    telepíteni.
-  - **Custom**: *SSL Certificates → Add SSL Certificate → Custom*, és feltöltöd a
-    saját tanúsítványt és kulcsot (pl. `mkcert`-tel vagy saját CA-val készítve). Ekkor a
-    CA gyökértanúsítványát a kliensekre is telepíteni kell (Windows: „Megbízható legfelső
-    szintű hitelesítésszolgáltatók", Android: Beállítások → Biztonság → Tanúsítvány
-    telepítése, macOS: Kulcskarika → „Mindig megbízom benne").
+- **SSL Certificate** — a tulajdonos **belső nevet vagy IP-t** választott, tehát a
+  **Custom** út a miénk:
+
+  1. Készíts tanúsítványt a belső névre (a legegyszerűbb a `mkcert`: létrehoz egy
+     saját hitelesítőt, és arra állít ki tanúsítványt) — vagy használd a meglévő
+     belső hitelesítőtöket, ha van.
+  2. *SSL Certificates → Add SSL Certificate → Custom*, és töltsd fel a
+     tanúsítványt és a kulcsot.
+  3. **A hitelesítő gyökértanúsítványát minden kliensre telepíteni kell**, különben
+     a böngésző minden megnyitásnál figyelmeztet:
+     - Windows: „Megbízható legfelső szintű hitelesítésszolgáltatók" tároló
+     - Android (a műhelyi tabletek): Beállítások → Biztonság → Tanúsítvány telepítése
+     - macOS: Kulcskarika → a tanúsítványra kattintva „Mindig megbízom benne"
+
+  > **IP-címre kiállított tanúsítvány**: nem minden eszköz fogadja el. Ha a
+  > tabletek hibát adnak, adj a szervernek belső **nevet** (a routeren vagy a
+  > kliensek `hosts` fájljában), és arra állítsd ki a tanúsítványt — a név minden
+  > eszközön működik.
+
+  **Alternatíva, ha egyszer lesz saját domain:** *Let's Encrypt* **DNS-challenge**-dzsel
+  (a „Use a DNS Challenge" kapcsoló, a DNS-szolgáltatód API-kulcsával) belső,
+  internetről nem elérhető gépre is kiállít tanúsítványt — és akkor a kliensekre
+  semmit nem kell telepíteni. A `CORS_ORIGIN`-t ilyenkor át kell írni az új címre.
 - **Force SSL:** be.
 - **HTTP/2 Support:** be.
 - **HSTS:** csak akkor, ha a tanúsítvány már biztosan jó. A HSTS-t a böngésző
@@ -297,10 +336,10 @@ macvlanon van-e. Macvlanról a gazdagép saját IP-je alapból nem érhető el (
 
 ```sh
 # a Macen: az új commit átvitele (1. pont)
-git archive --format=tar HEAD | tar -x -C "/Volumes/<megosztás>/produktivpro-v4"
+git archive --format=tar HEAD | tar -x -C "/Volumes/appdata/produktivpro-v4"
 
 # az Unraidon:
-cd /mnt/user/<megosztás>/produktivpro-v4/docker
+cd /mnt/user/appdata/produktivpro-v4/docker
 docker compose build
 docker compose up -d
 docker compose logs -f app    # a migrációk induláskor futnak le
@@ -348,7 +387,7 @@ docker build -t produktivpro-v4:4.31.2 ..
 Visszaállás:
 
 ```sh
-cd /mnt/user/<megosztás>/produktivpro-v4/docker
+cd /mnt/user/appdata/produktivpro-v4/docker
 # .env:  V4_IMAGE_TAG=4.31.1
 docker compose up -d --no-build
 ```
@@ -376,7 +415,7 @@ mentését is beleértve.
 ### Mentés (a konténer álljon meg a konzisztens másolathoz)
 
 ```sh
-cd /mnt/user/<megosztás>/produktivpro-v4/docker
+cd /mnt/user/appdata/produktivpro-v4/docker
 docker compose stop app
 docker run --rm \
   -v produktivpro-v4_adat:/data:ro \
@@ -391,7 +430,7 @@ mentést is elviszi.
 ### Visszatöltés
 
 ```sh
-cd /mnt/user/<megosztás>/produktivpro-v4/docker
+cd /mnt/user/appdata/produktivpro-v4/docker
 docker compose stop app
 docker run --rm \
   -v produktivpro-v4_adat:/data \
