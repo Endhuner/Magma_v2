@@ -6,7 +6,6 @@ import {
   buildDocumentHtml,
   buildLabelSheet,
   loadTemplateJob,
-  pageCss,
   renderTemplateHtml,
   resolveTemplate,
 } from './templateRender.js'
@@ -240,27 +239,20 @@ describe('buildLabelSheet', () => {
 })
 
 /**
- * LAPMÉRET ÉS TÁJOLÁS a sablon `layout`-jából.
+ * A LAPMÉRET ÉS A MARGÓ BEKÖTÉSE a két HTML-építőbe.
  *
- * MIÉRT VAN EZ A TESZT: a `layout` eddig is TÁROLTA a `pageSize`-t és az
- * `orientation`-t — a szerkesztő elmentette —, de SENKI nem olvasta el, a
- * PDF-motor pedig be volt drótozva A4 állóra. Az éles „Raklap v3" sablon
- * layoutja szó szerint ezt tartalmazta:
- *   {"pageSize":"A4","orientation":"landscape", ...}
- * és 290 mm széles címkével, A4 ÁLLÓ lapra nyomtatódott.
- *
- * A párja a `pdfEngine` `preferCSSPageSize: true`-ja: e nélkül a Chromiumnak
- * átadott `format` felülírná az itt kiírt `@page`-et.
+ * A két szabály KISZÁMOLÁSÁT a `packages/contracts/src/templateLayout.test.ts`
+ * méri (ott van a függvény, és ott az élő „Raklap v3" layoutja is). ITT csak
+ * azt mérjük, ami ennek a modulnak a dolga: hogy a kiszámolt szabályok
+ * TÉNYLEG bekerülnek a kimenetbe — mert eddig pont ez maradt el.
  */
-describe('pageCss — a sablon lapmérete tényleg a papírra kerül', () => {
+describe('a sablon lapmérete és margója bekerül a HTML-be', () => {
   /** Az ÉLES „Raklap v3" layoutja, szó szerint az adatbázisból. */
   const RAKLAP_V3 = {
-    margins: { top: '10', right: '10', bottom: '10', left: '10' },
     gridRows: 5,
     gridCols: 1,
     cellPaddingH: 0,
     cellPaddingV: 0,
-    description: '',
     pageSize: 'A4',
     orientation: 'landscape',
     marginTop: 5,
@@ -269,28 +261,13 @@ describe('pageCss — a sablon lapmérete tényleg a papírra kerül', () => {
     marginLeft: 1,
   }
 
-  it('a címkelap megkapja a sablon lapméretét (a valódi Raklap v3 layouttal)', () => {
-    expect(pageCss(RAKLAP_V3)).toBe('@page { size: A4 landscape; }')
-    expect(buildLabelSheet(['<i>1</i>'], RAKLAP_V3, '')).toContain('@page { size: A4 landscape; }')
+  it('a CÍMKELAP megkapja a lapméretet és a margót', () => {
+    const html = buildLabelSheet(['<i>1</i>'], RAKLAP_V3, '')
+    expect(html).toContain('@page { size: A4 landscape; }')
+    expect(html).toContain('padding: 5mm 5mm 5mm 1mm;')
   })
 
-  it('layout nélkül A4 ÁLLÓ — a meglévő sablonok viselkedése nem változik', () => {
-    // A szállítólevél, a CMR és a két etikett layoutjában nincs pageSize:
-    // ezeknek pontosan annyit kell kapniuk, amit eddig is kaptak.
-    expect(pageCss({})).toBe('@page { size: A4 portrait; }')
-    expect(pageCss({ gridRows: 10, gridCols: 4 })).toBe('@page { size: A4 portrait; }')
-  })
-
-  it('kis-nagybetűtől független, és az ISMERETLEN érték A4 állóra esik vissza', () => {
-    expect(pageCss({ pageSize: 'a4', orientation: 'LANDSCAPE' })).toBe('@page { size: A4 landscape; }')
-    expect(pageCss({ pageSize: 'letter' })).toBe('@page { size: Letter portrait; }')
-    // Elírás vagy magyar szó: NEM kerül bele a CSS-be, mert abból érvénytelen
-    // `@page` lenne, és a Chromium az egész szabályt eldobná — csendben.
-    expect(pageCss({ pageSize: 'A4 fekvő', orientation: 'fekvő' })).toBe('@page { size: A4 portrait; }')
-    expect(pageCss({ pageSize: null, orientation: 42 })).toBe('@page { size: A4 portrait; }')
-  })
-
-  it('a DOKUMENTUM-sablonok is megkapják (szállítólevél, CMR)', () => {
+  it('a DOKUMENTUM is megkapja, és a sablon CSS-e UTÁNA jön', () => {
     const html = buildDocumentHtml(
       {
         template: {
@@ -299,7 +276,7 @@ describe('pageCss — a sablon lapmérete tényleg a papírra kerül', () => {
           name: 'Teszt',
           body: '<p>szia</p>',
           styles: 'p { color: red; }',
-          layout: { pageSize: 'A5', orientation: 'landscape' },
+          layout: { pageSize: 'A5', orientation: 'landscape', marginTop: 8 },
           translations: {},
           supportsItems: false,
         },
@@ -309,9 +286,16 @@ describe('pageCss — a sablon lapmérete tényleg a papírra kerül', () => {
       'hu',
     )
     expect(html).toContain('@page { size: A5 landscape; }')
-    // A sablon saját CSS-e a `@page` UTÁN jön: ha egyszer maga is ír ilyet,
-    // az övé legyen az erősebb.
+    expect(html).toContain('padding: 8mm 0mm 0mm 0mm;')
+    // A sablon saját CSS-e később jön: ha egyszer maga is ír `@page`-et vagy
+    // `body { padding }`-ot, az övé legyen az erősebb.
     expect(html.indexOf('@page')).toBeLessThan(html.indexOf('p { color: red; }'))
+  })
+
+  it('margó NÉLKÜLI layoutnál nincs padding-szabály (a mai sablonok)', () => {
+    const html = buildLabelSheet(['<i>1</i>'], { gridCols: 4, gridRows: 10 }, '')
+    expect(html).toContain('@page { size: A4 portrait; }')
+    expect(html).not.toContain('box-sizing: border-box')
   })
 })
 

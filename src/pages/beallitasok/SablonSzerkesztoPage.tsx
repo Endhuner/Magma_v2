@@ -465,7 +465,10 @@ function ElrendezesFul({
   return (
     <div className="flex flex-col gap-[16px]">
       <label className="flex flex-col gap-[5px]">
-        <span className={CIMKE}>Lapméret</span>
+        {/* A felirat TÁJOLÁS, nem „Lapméret": a választó csak az A4 két
+            állását kínálja, és a `layoutba` a lapméretet fixen A4-re írja. A
+            korábbi felirat lapméret-választást ígért, ami nem létezett. */}
+        <span className={CIMKE}>Tájolás</span>
         <select
           value={elr.orientation}
           onChange={(e) =>

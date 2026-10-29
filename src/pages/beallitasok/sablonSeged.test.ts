@@ -4,6 +4,7 @@
  * mentéshiba `fields` térképe helyőrző-kulcsos — ez a két nem-triviális rész.
  */
 import { describe, expect, it } from 'vitest'
+import { marginCss } from '@produktivpro/contracts'
 import { ApiError } from '@/lib/apiFetch'
 import {
   elonezetHtml,
@@ -60,11 +61,30 @@ describe('layoutba / elrendezesBol', () => {
     expect(layout.pageSize).toBe('A4')
   })
 
-  it('sérült értékekre alapérték jön', () => {
+  it('sérült értékekre alapérték jön — a MARGÓ alapja 0, nem 10', () => {
     const elr = elrendezesBol({ gridCols: 'rossz', marginTop: null, orientation: 42 })
     expect(elr.gridCols).toBe(2)
-    expect(elr.marginTop).toBe(10)
+    // A margó alapértéke SZÁNDÉKOSAN 0 (korábban 10 volt). A szerver a
+    // hiányzó margót nullának veszi (`templateLayout.marginCss`), mert a
+    // meglévő sablonok a margót a saját CSS-ükben kezelik. Ha a fül 10-et
+    // MUTATNA, olyan margót ígérne, ami nem nyomtatódik — és aki csak
+    // megnyitja és elmenti a sablont, annak hirtelen DUPLA margója lenne.
+    // Amit a szerkesztő mutat, az legyen az, ami a papírra kerül.
+    expect(elr.marginTop).toBe(0)
     expect(elr.orientation).toBe('portrait')
+  })
+
+  it('az ELŐNÉZET és a NYOMTATÁS ugyanazt a margó-szabályt kapja', () => {
+    // Ez a tulajdonos kérésének a mérése: „amit az elrendezésnél adunk meg az
+    // legyen a mérvadó. és az előnézetben is azt mutassa". A két oldal UGYANAZT
+    // a `marginCss`-t hívja a közös csomagból, tehát az egyezés szerkezeti —
+    // ez a teszt azt őrzi, hogy a hívás tényleg benne van az előnézetben.
+    const elr = { ...elrendezesBol({}), orientation: 'landscape' as const, marginTop: 5, marginLeft: 1 }
+    const html = elonezetHtml('pallet-label', '<b>x</b>', '', {}, 'hu', elr)
+    expect(html).toContain(marginCss(layoutba(elr, {})))
+    expect(html).toContain('padding: 5mm 0mm 0mm 1mm;')
+    // Fekvő lapnál a doboz is fekvő: 297 mm széles.
+    expect(html).toContain('width: 297mm')
   })
 })
 

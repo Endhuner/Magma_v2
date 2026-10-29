@@ -18,6 +18,8 @@
  */
 import {
   TEMPLATE_CATALOG,
+  lapMillimeter,
+  marginCss,
   fillTemplate,
   validateTemplateBody,
   type TemplateField,
@@ -99,10 +101,16 @@ function szam(value: unknown, alap: number): number {
 export function elrendezesBol(layout: Record<string, unknown>): Elrendezes {
   return {
     orientation: layout.orientation === 'landscape' ? 'landscape' : 'portrait',
-    marginTop: szam(layout.marginTop, 10),
-    marginRight: szam(layout.marginRight, 10),
-    marginBottom: szam(layout.marginBottom, 10),
-    marginLeft: szam(layout.marginLeft, 10),
+    // ALAPÉRTÉK 0, nem 10. A szerver HIÁNYZÓ margót nullának vesz (ld.
+    // `templateRender.marginCss`), mert a meglévő sablonok a margót a saját
+    // CSS-ükben kezelik. Ha itt 10-et MUTATNÁNK, a szerkesztő olyan margót
+    // ígérne, ami nem nyomtatódik — és aki csak megnyitja és elmenti a
+    // sablont, annak hirtelen DUPLA margója lenne. Amit a fül mutat, az legyen
+    // az, ami a papírra kerül.
+    marginTop: szam(layout.marginTop, 0),
+    marginRight: szam(layout.marginRight, 0),
+    marginBottom: szam(layout.marginBottom, 0),
+    marginLeft: szam(layout.marginLeft, 0),
     // A rács-alapértékek a szerver `buildLabelSheet`-jével egyeznek (2×5).
     gridCols: Math.max(1, szam(layout.gridCols, 2)),
     gridRows: Math.max(1, szam(layout.gridRows, 5)),
@@ -146,14 +154,18 @@ export function elonezetHtml(
   elr: Elrendezes,
 ): string {
   const filled = fillTemplate(body, translations, language, mintaAdat(kind))
-  const szeles = elr.orientation === 'landscape' ? 297 : 210
-  const magas = elr.orientation === 'landscape' ? 210 : 297
+  // A LAP MÉRETE ÉS A MARGÓ a KÖZÖS `templateLayout`-ból jön — ugyanabból a két
+  // függvényből, amit a szerver is hív nyomtatáskor (`templateRender`). Így az
+  // „előnézet = papír" egyezés SZERKEZETI, nem véletlen: egy helyen van
+  // leírva, nem két helyen egyformán.
+  const layout = layoutba(elr, {})
+  const [szeles, magas] = lapMillimeter(layout)
   const lapCss = `
     html { background: #e9e9e9; }
-    body { width: ${szeles}mm; min-height: ${magas}mm; margin: 10px auto; box-sizing: border-box;
-      padding: ${elr.marginTop}mm ${elr.marginRight}mm ${elr.marginBottom}mm ${elr.marginLeft}mm;
+    body { width: ${szeles}mm; min-height: ${magas}mm; margin: 10px auto;
       background: #fff; color: #111; box-shadow: 0 1px 8px rgba(0,0,0,.3);
-      font-family: system-ui, sans-serif; font-size: 12px; }`
+      font-family: system-ui, sans-serif; font-size: 12px; }
+    ${marginCss(layout)}`
 
   let tartalom = filled
   let racsCss = ''

@@ -13,7 +13,9 @@ export { companyInfo } from './appSettings.js'
 import { companyInfo } from './appSettings.js'
 import {
   fillTemplate,
+  marginCss,
   packagingForShipment,
+  pageCss,
   type PermissionResource,
   type TemplateKind,
   type TemplateRenderData,
@@ -607,36 +609,12 @@ const LAPMERETEK = ['A3', 'A4', 'A5', 'Letter', 'Legal'] as const
 const TAJOLASOK = ['portrait', 'landscape'] as const
 
 /**
- * A sablon lapmérete és tájolása `@page` szabályként.
- *
- * MIÉRT VAN EZ EGYÁLTALÁN: a sablon `layout` mezője eddig is TÁROLTA a
- * `pageSize` és az `orientation` értékét (a szerkesztő elmentette), de SENKI
- * nem olvasta el — a címkelap-építő csak a rácsot, a dokumentum-építő semmit,
- * a PDF-motor pedig be volt drótozva A4 állóra. Egy felkínált, elmentett és
- * figyelmen kívül hagyott beállítás rosszabb, mint ha nem is lenne: a
- * „Raklap v3" sablon A4 FEKVŐRE volt állítva, 290 mm széles címkével, és
- * állóban, 210 mm-es lapra nyomtatódott.
- *
- * A `preferCSSPageSize: true` a párja a `pdfEngine`-ben — e nélkül a
- * Chromiumnak átadott `format` felülírja ezt a szabályt, és minden marad A4
- * állóban.
- *
- * MARGÓT ITT SZÁNDÉKOSAN NEM ÍRUNK. A motor nulla margóval renderel, mert a
- * margókat a sablon saját CSS-e kezeli (különben a nyomtatott ív és a
- * képernyő-előnézet elcsúszna). A layout `marginTop`/`margins` mezői ezért
- * továbbra sem hatnak — ezt a szerkesztőnek kell majd kimondania, vagy a
- * mezőket el kell onnan venni; ebben a javításban csak a LAPMÉRET él.
- *
- * Ismeretlen vagy hiányzó értéknél A4 álló, ami a mai viselkedés — tehát a
- * meglévő sablonok (szállítólevél, CMR, etikett) változatlanul nyomtatnak.
+ * A LAPMÉRET és a MARGÓ a közös `templateLayout`-ból jön (`pageCss`,
+ * `marginCss`), nem itt számolódik. MIÉRT: ugyanezt a két szabályt az élő
+ * ELŐNÉZET is használja a szerkesztőben, és a tulajdonos kérése pont az, hogy
+ * a kettő egyezzen. Két külön számolás esetén az egyezés véletlen lenne, és az
+ * első egyoldalú módosításnál elcsúszna.
  */
-export function pageCss(layout: Record<string, unknown>): string {
-  const kertMeret = String(layout.pageSize ?? '').trim().toLowerCase()
-  const meret = LAPMERETEK.find((m) => m.toLowerCase() === kertMeret) ?? 'A4'
-  const kertTajolas = String(layout.orientation ?? '').trim().toLowerCase()
-  const tajolas = TAJOLASOK.find((t) => t === kertTajolas) ?? 'portrait'
-  return `@page { size: ${meret} ${tajolas}; }`
-}
 
 export function buildLabelSheet(
   cells: string[],
@@ -658,6 +636,7 @@ export function buildLabelSheet(
   }
   const css = `
     ${pageCss(layout)}
+    ${marginCss(layout)}
     .label-page { display: grid; grid-template-columns: repeat(${cols}, 1fr); page-break-after: always; }
     .label-page:last-child { page-break-after: auto; }
     .label-cell { padding: ${padV}mm ${padH}mm; overflow: hidden; }
@@ -670,7 +649,7 @@ export function buildDocumentHtml(job: TemplatePrintJob, language: string): stri
   const body = fillTemplate(job.template.body, job.template.translations, language, job.data)
   // A `@page` a sablon saját CSS-e ELŐTT áll: ha egy sablon valaha maga is ír
   // `@page`-et, az övé legyen az erősebb (később jön, azonos specifikusságon).
-  const css = `${pageCss(job.template.layout)}\n${job.template.styles}`
+  const css = `${pageCss(job.template.layout)}\n${marginCss(job.template.layout)}\n${job.template.styles}`
   return `<!doctype html><html><head><meta charset="utf-8"><style>${css}</style></head><body>${body}</body></html>`
 }
 
