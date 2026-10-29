@@ -178,14 +178,19 @@ function futtat(sourceFile: string): { code: number; report: string; target: str
 
 describe('a terveken kívüli forrás-tábla', () => {
   it('MEGBUKTATJA a kaput, és a riport megnevezi a táblát a sorszámával', () => {
+    // A tábla neve SZÁNDÉKOSAN kitalált. Korábban itt `tools` állt, és a teszt
+    // eltört abban a pillanatban, amikor a tools VALÓDI tervet kapott — a
+    // premisszája ettől érvénytelen lett, nem a kód. Egy olyan névvel, ami
+    // soha nem lesz igazi v3-tábla, a teszt azt méri, amit mérni akar: hogy a
+    // kapu megbuktat MINDEN olyan forrás-táblát, amiről egyetlen terv sem szól.
     const source = syntheticSource(`
-      CREATE TABLE tools (id TEXT PRIMARY KEY, name TEXT);
-      INSERT INTO tools (id, name) VALUES ('t1','Marószerszám'), ('t2','Fúró'), ('t3','Menetfúró');
+      CREATE TABLE sosem_letezo_tabla (id TEXT PRIMARY KEY, name TEXT);
+      INSERT INTO sosem_letezo_tabla (id, name) VALUES ('t1','Egy'), ('t2','Kettő'), ('t3','Három');
     `)
     const { code, report } = futtat(source)
     expect(code).toBe(1)
     expect(report).toContain('**ELUTASÍTVA**')
-    expect(report).toContain('tools')
+    expect(report).toContain('sosem_letezo_tabla')
     expect(report).toContain('3 sor')
   })
 

@@ -176,6 +176,29 @@ type Ctx = {
   statusCounts: Map<string, number>
   /** `"régi → új"` → hány vevő nyelve képződött így (ld. `mapCustomerLanguage`). */
   languageCounts: Map<string, number>
+  /**
+   * A CÉL `users.id`-jai — az `audit_log` árva hivatkozásainak kiszűréséhez.
+   * Lustán töltődik (`targetUserIds`), mert a users-terv fut le elsőként.
+   */
+  targetUserIds?: Set<string>
+  /** `"user_id|user_name"` → hány árva naplósor — egy riport-megjegyzés / felhasználó. */
+  orphanAuditUsers?: Map<string, number>
+}
+
+/**
+ * A cél `users` tábla azonosítói, egyszer beolvasva.
+ *
+ * MIÉRT: a v4 `audit_log.user_id`-ja IDEGEN KULCS a `users.id`-ra. A v3-ban nem
+ * volt az, ezért a forrásban olyan naplósorok is vannak, amelyek egy azóta
+ * TÖRÖLT felhasználóra hivatkoznak — FK-hibával mind kiesne. A v4 séma pont
+ * erre van felkészítve (`onDelete: 'set null'`, és a `user_name` marad a nyom).
+ */
+function targetUserIds(ctx: Ctx): Set<string> {
+  if (ctx.targetUserIds === undefined) {
+    const rows = ctx.target.prepare('SELECT id FROM "users"').all() as Row[]
+    ctx.targetUserIds = new Set(rows.map((r) => String(r.id)))
+  }
+  return ctx.targetUserIds
 }
 
 /**
@@ -258,6 +281,16 @@ export type Plan = {
   numbers?: Record<string, 'real' | 'int'>
   /** Származtatott/felülíró mezők. `null` visszatérés = a sort kihagyjuk. */
   transform?: (row: Row, ctx: Ctx) => Row | null
+  /**
+   * A v4 EGYEDI indexe miatt ütköző sorok kezelése.
+   *
+   * A `columns` a kulcs. Ha egy sor kulcsa már volt, a sor CSAK AKKOR esik ki,
+   * ha ÜZLETILEG is azonos a megelőzővel — vagyis dupla mentés. Ha eltér,
+   * séma-panasz lesz belőle és a kapu megállít, mert akkor valódi adat tűnne
+   * el. Az `id`, a `created_at` és az `updated_at` az azonosság vizsgálatából
+   * mindig kimarad; az `ignore` további oszlopokat vehet ki.
+   */
+  dedupeBy?: { columns: readonly string[]; ignore?: readonly string[] }
   /** Megjegyzés a darabszám-táblához. */
   note?: string
 }
@@ -369,7 +402,35 @@ export const PLANS: Plan[] = [
     transform: (row, ctx) => resolveCustomerColumn(ctx, 'inventory_items', row, 'customer', { required: false }),
   },
   { source: 'inventory_transactions', target: 'inventory_transactions', order: 'created_at, id' },
-  { source: 'production_shifts', target: 'production_shifts', order: 'created_at, id' },
+  {
+    // ESZKÖZLISTA. A v4-ben a `tools` tábla LÉTEZIK, oszloponként egyezik a
+    // v3-mal (egy kivétellel, ld. `drop`) — csak a FELÜLET csonk még
+    // (/keszlet/eszkozlista). Az adatot ezért ÁTVISSZÜK: amikor a képernyő
+    // elkészül, a tételek már a helyükön lesznek. (Korábban ez a tábla sem
+    // tervben, sem a kihagyottak közt nem volt, és a kapu joggal panaszkodott.)
+    source: 'tools',
+    target: 'tools',
+    order: 'created_at, id',
+    drop: {
+      purchase_price:
+        'a v4-ben nincs beszerzési ár az eszközöknél; a forrás MIND A 4 sorában 0 (mérve), tehát nem veszik el adat',
+    },
+  },
+  {
+    // A v4-ben EGYEDI index van az (order_id, date, shift) hármason
+    // (`shifts_order_date_shift_unique_idx`); a v3-ban nem volt.
+    //
+    // A mért forrásban EGY ütköző pár van: ugyanaz a rendelés, nap és műszak,
+    // és minden üzleti mező azonos (1665 lövés, 13320 db, ugyanaz a gép),
+    // 64 másodperc eltéréssel mentve — dupla kattintás. A v3 ezt a 13320
+    // darabot KÉTSZER számolta; a v4 egyetlen sora a HELYES szám. Ha valaha
+    // ÜZLETILEG is eltérő pár jön, abból séma-panasz lesz és ember dönt.
+    source: 'production_shifts',
+    target: 'production_shifts',
+    order: 'created_at, id',
+    dedupeBy: { columns: ['order_id', 'date', 'shift'] },
+    note: 'az (order_id, date, shift) hármason a v4-ben EGYEDI index van; a bájtra azonos dupla mentés kiesik',
+  },
   { source: 'production_defects', target: 'production_defects', order: 'created_at, id' },
   { source: 'production_logs', target: 'production_logs', order: 'created_at, id' },
   {
@@ -390,6 +451,33 @@ export const PLANS: Plan[] = [
     target: 'audit_log',
     order: 'created_at, id',
     drop: { entity_label: 'a magyar entitás-címke a szerveren él, nem az adatban (v4 séma-döntés)' },
+    // A `user_id` a v4-ben IDEGEN KULCS a `users.id`-ra, a v3-ban nem volt az.
+    // A mért forrásban 106 sor egy azóta TÖRÖLT felhasználóra („Dani",
+    // 2026-05-05 … 05-19) hivatkozik — FK-hibával mind a 106 kiesett volna.
+    // A v4 séma viszont pont ezt az esetet írja le: „A felhasználó törlésekor
+    // NULL-ra vált; a `user_name` marad a nyom." Tehát a hivatkozást NULL-ra
+    // írjuk: a naplósor ÁTJÖN, és a NÉV megmarad benne — nem vesztünk nyomot.
+    transform: (row, ctx) => {
+      const nyers = row.user_id
+      const id = nyers === null || nyers === undefined ? '' : String(nyers)
+      if (id === '') return { user_id: null }
+      if (targetUserIds(ctx).has(id)) return {}
+      const nev = String(row.user_name ?? '')
+      const kulcs = `${id}|${nev}`
+      ctx.orphanAuditUsers ??= new Map()
+      const eddig = ctx.orphanAuditUsers.get(kulcs) ?? 0
+      ctx.orphanAuditUsers.set(kulcs, eddig + 1)
+      // Felhasználónként EGY megjegyzés, nem soronként — 106 sor egy sort ér.
+      if (eddig === 0) {
+        ctx.reporter.note(
+          `audit_log: a(z) „${nev === '' ? '(név nélkül)' : nev}" nevű, a users táblában már NEM létező ` +
+            `felhasználóra (${id}) hivatkozó naplósorok user_id-je NULL lesz. A user_name megmarad nyomnak, ` +
+            `a sorok átjönnek — ez a v4 séma kimondott viselkedése (onDelete: 'set null').`,
+        )
+      }
+      return { user_id: null }
+    },
+    note: 'a törölt felhasználóra hivatkozó sorok user_id-je NULL, a user_name megmarad (v4 séma-döntés)',
   },
   {
     source: 'trash',
@@ -652,6 +740,8 @@ function runPlan(ctx: Ctx, plan: Plan): void {
 
   const prepared: Row[] = []
   let skipped = 0
+  /** dedupeBy: kulcs → a kulcsot ELŐSZÖR megszerző, már elfogadott sor. */
+  const latottKulcsok = new Map<string, Row>()
 
   for (const row of sourceRows) {
     const values: Row = {}
@@ -691,6 +781,43 @@ function runPlan(ctx: Ctx, plan: Plan): void {
       continue
     }
     Object.assign(values, extra ?? {})
+
+    if (plan.dedupeBy !== undefined) {
+      const kulcs = plan.dedupeBy.columns.map((c) => String(row[c] ?? '')).join('\u0000')
+      const elozo = latottKulcsok.get(kulcs)
+      if (elozo !== undefined) {
+        const kihagyott = new Set<string>([
+          idColumn,
+          'created_at',
+          'updated_at',
+          ...(plan.dedupeBy.ignore ?? []),
+        ])
+        const elteresek = Object.keys(values)
+          .filter((k) => !kihagyott.has(k))
+          .filter((k) => String(values[k] ?? '') !== String(elozo[k] ?? ''))
+          .sort()
+        const kulcsLeiras = plan.dedupeBy.columns.join(', ')
+        if (elteresek.length === 0) {
+          ctx.reporter.skippedRow({
+            table: plan.source,
+            id: String(row[idColumn]),
+            reason:
+              `a v4 egyedi indexén (${kulcsLeiras}) ütközik a(z) ${String(elozo[idColumn])} sorral, ` +
+              `és minden ÜZLETI mezője azonos vele — dupla mentés, a v3 ezt kétszer számolta`,
+          })
+        } else {
+          ctx.reporter.schemaIssue(
+            `${plan.source}: a(z) ${String(row[idColumn])} sor a v4 egyedi indexén (${kulcsLeiras}) ütközik ` +
+              `a(z) ${String(elozo[idColumn])} sorral, de ELTÉR ezekben: ${elteresek.join(', ')}. ` +
+              `Automatikusan nem dobunk el valódi adatot — döntsd el kézzel, melyik a jó.`,
+          )
+        }
+        skipped += 1
+        continue
+      }
+      latottKulcsok.set(kulcs, values)
+    }
+
     prepared.push(values)
   }
 
@@ -1168,11 +1295,16 @@ function migrateSequences(ctx: Ctx): void {
 /**
  * 8. lépés: a jelenlét ÜRES adatbázissal indul.
  *
- * A forrás egyetlen `attendance_entries` sora Imi 2026-07-12-i, LEZÁRATLAN
- * próba-bélyegzése. Átemelve nyitott sávot csinálna, ami a következő kioszkos
- * bélyegzését 409-cel utasítaná el. Ezért nem hozunk át semmit — de NEM
- * hallgatjuk el: ha valaha egynél több sor van a forrásban, az séma-panasz,
- * és a kapu megállítja az élesítést, hogy ember döntsön.
+ * A forrásban csak PRÓBA-bélyegzések vannak (mérve, 2026-10-29-én kettő, mind
+ * Imi): egy LEZÁRATLAN (be 05:44, ki üres) és egy NULLA HOSSZÚ (14:03→14:03).
+ * A lezáratlant átemelve nyitott sáv keletkezne, ami a következő kioszkos
+ * bélyegzést 409-cel utasítaná el; a nulla hosszú pedig nem munkaidő.
+ *
+ * NEM a sorok SZÁMÁT nézzük — az minden új próba-bélyegzéssel elavulna, és egy
+ * beégetett szám miatt a kapu akkor is megállna, amikor nem kell. A TARTALMAT
+ * vizsgáljuk: valódi munkának az számít, aminek VAN kimenő bélyegzése, ÉS az
+ * nem azonos a bejövővel. Ha ilyen akad, az séma-panasz, és a kapu megállítja
+ * az élesítést, hogy ember döntsön — mert azt már nem szabad elhallgatni.
  */
 function migrateAttendance(ctx: Ctx): void {
   const targetTable = 'attendance_punches'
@@ -1194,10 +1326,24 @@ function migrateAttendance(ctx: Ctx): void {
       reason: 'a jelenlét üres adatbázissal indul — a v3 próba-bélyegzés nyitott sávot hozna létre',
     })
   }
-  if (sourceCount > 1) {
+  const valodiak = entries.filter((entry) => {
+    const be = String(entry.in_time ?? '').trim()
+    const ki = String(entry.out_time ?? '').trim()
+    return ki !== '' && ki !== be
+  })
+  if (valodiak.length > 0) {
+    const lista = valodiak
+      .map((e) => `${String(e.date)} ${String(e.in_time)}→${String(e.out_time)}`)
+      .join(', ')
     ctx.reporter.schemaIssue(
-      `attendance_entries: ${sourceCount} sor van a forrásban, de a felmért állapot 1 (Imi lezáratlan próba-bélyegzése). ` +
-        `Valódi jelenlét-adat került a forrásba — döntsd el kézzel, mi legyen vele, mielőtt élesítesz.`,
+      `attendance_entries: ${valodiak.length} sor VALÓDI munkaidőnek látszik (van kimenő bélyegzés, és nem azonos ` +
+        `a bejövővel): ${lista}. A jelenlét egyébként ÜRES adatbázissal indulna — döntsd el kézzel, mi legyen ` +
+        `ezekkel, mielőtt élesítesz.`,
+    )
+  } else if (sourceCount > 0) {
+    ctx.reporter.note(
+      `attendance_entries: ${sourceCount} sor van a forrásban, mind PRÓBA-bélyegzés (lezáratlan vagy nulla hosszú), ` +
+        `ezért egyik sem jön át. A kapu nem áll meg emiatt — valódi munkaidő esetén megállna.`,
     )
   }
 
@@ -1206,7 +1352,7 @@ function migrateAttendance(ctx: Ctx): void {
     source: sourceCount,
     expected: 0,
     target: 0,
-    note: 'SZÁNDÉKOSAN üres: a v3 egyetlen sora egy lezáratlan próba-bélyegzés; a TIR jelenlet.json sem jön át',
+    note: 'SZÁNDÉKOSAN üres: a forrás sorai mind próba-bélyegzések (lezáratlan vagy nulla hosszú); a TIR jelenlet.json sem jön át',
   })
 }
 
