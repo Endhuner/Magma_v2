@@ -180,3 +180,84 @@ describe('template-bindings — a kötés és a sablon fajtája egyezik', () => 
     expect(res.body).toContain('scopeId')
   })
 })
+
+/**
+ * TÖRLÉS-ŐR (a `beforeDelete` horog a crudFactory-ban).
+ *
+ * MIÉRT KELL: a `template_bindings.template_id` idegen kulcs a sablonra, és
+ * NINCS rajta `onDelete`. Őr nélkül egy használatban lévő sablon törlése nyers
+ * SQLite idegenkulcs-hibát adott volna — a tulajdonos pedig pont azt kérdezte,
+ * hol tudja törölni a sablonokat, tehát ez az út most élesben jár.
+ *
+ * A gomb letiltása a felületen csak KÉNYELEM; a védelem a szerveré.
+ */
+describe('document-templates — törlés csak hozzárendelés nélkül', () => {
+  let app: App
+  beforeEach(async () => {
+    app = await buildTestApp()
+  })
+
+  it('kötés NÉLKÜL törölhető, és a LOMTÁRBA kerül (visszaállítható)', async () => {
+    const t = (await createTemplate(app)).json() as { id: string }
+    const res = await app.inject({ method: 'DELETE', url: `/api/v1/document-templates/${t.id}` })
+    expect(res.statusCode).toBe(204)
+
+    // Puha törlés: az eredeti sor eltűnt, de a lomtárban ott van.
+    const maradt = getSqlite()
+      .prepare('select count(*) as db from document_templates where id = ?')
+      .get(t.id) as { db: number }
+    expect(maradt.db).toBe(0)
+    const lomtar = getSqlite()
+      .prepare("select count(*) as db from trash where entity_id = ?")
+      .get(t.id) as { db: number }
+    expect(lomtar.db).toBe(1)
+  })
+
+  it('KÖTÉSBEN lévő sablon NEM törölhető — emberi mondat, és a sablon megmarad', async () => {
+    const t = (await createTemplate(app)).json() as { id: string }
+    const kotes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/template-bindings',
+      payload: { kind: 'delivery', scope: 'default', scopeId: null, templateId: t.id },
+    })
+    expect(kotes.statusCode).toBe(201)
+
+    const res = await app.inject({ method: 'DELETE', url: `/api/v1/document-templates/${t.id}` })
+    expect(res.statusCode).toBe(400)
+    const uzenet = String(res.json().error.message)
+    // A mondat MEGMONDJA, mennyi és milyen hozzárendelés tartja, és mit kell tenni.
+    expect(uzenet).toContain('HASZNÁLATBAN')
+    expect(uzenet).toContain('alapértelmezett: 1')
+    expect(uzenet).toContain('Sablonok képernyőn')
+
+    // És tényleg nem történt semmi — se a sablonnal, se a lomtárral.
+    const maradt = getSqlite()
+      .prepare('select count(*) as db from document_templates where id = ?')
+      .get(t.id) as { db: number }
+    expect(maradt.db).toBe(1)
+    const lomtar = getSqlite()
+      .prepare("select count(*) as db from trash where entity_id = ?")
+      .get(t.id) as { db: number }
+    expect(lomtar.db).toBe(0)
+  })
+
+  it('a kötés bontása UTÁN törölhető', async () => {
+    const t = (await createTemplate(app)).json() as { id: string }
+    const k = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/template-bindings',
+        payload: { kind: 'delivery', scope: 'default', scopeId: null, templateId: t.id },
+      })
+    ).json() as { id: string }
+
+    expect(
+      (await app.inject({ method: 'DELETE', url: `/api/v1/document-templates/${t.id}` })).statusCode,
+    ).toBe(400)
+
+    await app.inject({ method: 'DELETE', url: `/api/v1/template-bindings/${k.id}` })
+    expect(
+      (await app.inject({ method: 'DELETE', url: `/api/v1/document-templates/${t.id}` })).statusCode,
+    ).toBe(204)
+  })
+})

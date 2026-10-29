@@ -74,11 +74,29 @@ function SablonLista(): ReactElement {
   })
   const kotesek = useList<KotesRow>('template-bindings', { limit: 500 })
   const letrehoz = useCreate<SablonRow>('document-templates')
+  const torol = useRemove('document-templates')
 
   /** Az alapértelmezett kötések cél-sablonjai — a lista jelölője. */
   const defaultIds = new Set(
     (kotesek.data?.items ?? []).filter((k) => k.scope === 'default').map((k) => k.templateId),
   )
+
+  /**
+   * Sablon → hány HOZZÁRENDELÉS mutat rá. A törlés-gomb ezen áll: a szerver
+   * őre (`templates.ts` beforeDelete) 400-at ad a használatban lévő sablonra,
+   * de jobb, ha a gomb eleve nem is kattintható — és ha látszik, MIÉRT.
+   */
+  const kotesDb = new Map<string, number>()
+  for (const k of kotesek.data?.items ?? []) {
+    kotesDb.set(k.templateId, (kotesDb.get(k.templateId) ?? 0) + 1)
+  }
+
+  function torles(sor: SablonRow): void {
+    const biztos = window.confirm(
+      `Biztosan törlöd: „${sor.name}"? A sablon a Lomtárba kerül, onnan visszaállítható.`,
+    )
+    if (biztos) torol.mutate(sor.id)
+  }
 
   const items = data?.items ?? []
 
@@ -207,6 +225,28 @@ function SablonLista(): ReactElement {
                     >
                       <Copy size={17} />
                     </button>
+                    {(() => {
+                      const db = kotesDb.get(sor.id) ?? 0
+                      return (
+                        <button
+                          type="button"
+                          title={
+                            db > 0
+                              ? `Nem törölhető: ${db} hozzárendelés használja. Előbb a Hozzárendelések fülön bontsd őket.`
+                              : 'Törlés (a Lomtárba kerül)'
+                          }
+                          aria-label={`„${sor.name}" törlése`}
+                          disabled={db > 0 || torol.isPending}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            torles(sor)
+                          }}
+                          className="ml-[12px] text-fg-2 transition-colors hover:text-bad disabled:opacity-30 disabled:hover:text-fg-2"
+                        >
+                          <Trash size={17} />
+                        </button>
+                      )
+                    })()}
                   </td>
                 </tr>
               ))

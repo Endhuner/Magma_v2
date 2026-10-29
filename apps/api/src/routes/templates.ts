@@ -101,6 +101,41 @@ export async function templatesRoutes(app: FastifyInstance): Promise<void> {
     defaultSort: 'name',
     permissions: ADMIN_ONLY,
     permissionResource: 'templates',
+    /**
+     * TÖRLÉS-ŐR. A `template_bindings.template_id` idegen kulcs a sablonra, és
+     * NINCS rajta `onDelete` — tehát egy kötésben lévő sablon törlését az
+     * SQLite nyers idegenkulcs-hibával utasítaná el, amiből a felhasználó nem
+     * tud mit kezdeni. Itt EMBERI mondatot adunk helyette, és megmondjuk, mit
+     * kell előbb elvégeznie.
+     *
+     * SZÁNDÉKOSAN NEM TÖRLI A KÖTÉSEKET IS. Egy kötés azt jelenti, hogy egy
+     * VEVŐ vagy egy TERMÉK ezt a sablont használja a nyomtatáshoz (vagy ez a
+     * fajta alapértelmezettje). Ha a sablon törlése magával vinné őket, egy
+     * kattintással csendben átállna, melyik papírt nyomtatjuk a vevőnek — ez
+     * pont az a fajta néma adatváltozás, amit ebben a rendszerben kerülünk.
+     * A kötéseket a Sablonok képernyőn külön lehet bontani, ott látszik is,
+     * melyik vevőről van szó.
+     */
+    beforeDelete: (before) => {
+      const sorok = getSqlite()
+        .prepare(
+          `SELECT scope, COUNT(*) AS db FROM template_bindings
+            WHERE template_id = ? GROUP BY scope ORDER BY scope`,
+        )
+        .all(String(before.id)) as Array<{ scope: string; db: number }>
+      if (sorok.length === 0) return
+      const SZAVAK: Record<string, string> = {
+        default: 'alapértelmezett',
+        customer: 'vevőhöz kötve',
+        product: 'termékhez kötve',
+      }
+      const reszek = sorok.map((r) => `${SZAVAK[r.scope] ?? r.scope}: ${r.db}`)
+      const osszes = sorok.reduce((o, r) => o + r.db, 0)
+      throw new ValidationError(
+        `Ez a sablon HASZNÁLATBAN van (${osszes} hozzárendelés — ${reszek.join(', ')}), ezért nem törölhető. ` +
+          `Előbb a Sablonok képernyőn bontsd a hozzárendeléseket, utána törölhető.`,
+      )
+    },
     beforeCreate: (row) => {
       // A row itt már szerializált (a translations string) — a parseTranslations kezeli.
       throwIfInvalid(

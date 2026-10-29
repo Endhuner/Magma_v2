@@ -152,6 +152,22 @@ export interface CrudOptions<TInsert extends ZodTypeAny, TUpdate extends ZodType
    * csak idempotens (értékadó) gazdagítást írj.
    */
   beforeUpdate?: (before: Row, patch: Row, actor: AuditActor) => void
+  /**
+   * A TÖRLÉS előtt fut, a törlendő sorral. Dobása megakadályozza a törlést —
+   * `ValidationError` esetén a kliens 400-at kap a magyar mondattal.
+   *
+   * MIÉRT KELL: a puha törlés (`moveToTrash`) a sort átmásolja a lomtárba és
+   * törli az eredetit. Ha MÁS tábla idegen kulccsal hivatkozik rá, az SQLite
+   * nyers idegenkulcs-hibát ad, amiből a felhasználó nem tud mit kezdeni.
+   * Ez a horog adja a lehetőséget, hogy EMBERI mondatot kapjon helyette —
+   * azzal, hogy MIÉRT nem törölhető és mit kell előbb elvégeznie.
+   *
+   * PEREM: a horog a `moveToTrash` tranzakcióján KÍVÜL fut, tehát a sor
+   * elvileg eltűnhet a kettő között. Ez nem baj: a `moveToTrash` ad 404-et, és
+   * az idegenkulcs-védelem az adatbázisban akkor is ott van — a horog
+   * ÜZENETET javít, nem helyettesíti a végső védelmet.
+   */
+  beforeDelete?: (before: Row, actor: AuditActor) => void
 }
 
 /* ------------------------------------------------------------------ *
@@ -289,6 +305,7 @@ export function registerCrudRoutes<TInsert extends ZodTypeAny, TUpdate extends Z
     redactOutput = (row) => row,
     beforeCreate,
     beforeUpdate,
+    beforeDelete,
   } = opts
 
   const base = `/${resource}`
@@ -541,6 +558,14 @@ export function registerCrudRoutes<TInsert extends ZodTypeAny, TUpdate extends Z
   // ---------- TÖRLÉS ----------
   app.delete(`${base}/:id`, { preHandler: guardFor('delete') }, async (req, reply) => {
     const { id } = idParamsSchema.parse(req.params)
+
+    // Törlés-előtti horog: a sor ismeretében tud EMBERI mondatot adni arra,
+    // amit az adatbázis amúgy nyers idegenkulcs-hibával utasítana el. A hiányzó
+    // sorral nem foglalkozunk: a `moveToTrash` ad rá 404-et.
+    if (beforeDelete) {
+      const elotte = getDb().select().from(table).where(eq(idColumn, id)).all() as Row[]
+      if (elotte[0]) beforeDelete(elotte[0], auditActorFrom(req))
+    }
 
     // Puha törlés: a `moveToTrash` egyetlen tranzakcióban másolja a lomtárba,
     // törli az eredetit és írja az audit-sort — 404-et is ő ad, ha nincs ilyen.
