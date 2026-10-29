@@ -2,7 +2,14 @@ import { describe, expect, it, beforeEach } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { buildTestApp } from '../test/helpers.js'
 import { getSqlite } from '../db/connection.js'
-import { buildLabelSheet, loadTemplateJob, renderTemplateHtml, resolveTemplate } from './templateRender.js'
+import {
+  buildDocumentHtml,
+  buildLabelSheet,
+  loadTemplateJob,
+  pageCss,
+  renderTemplateHtml,
+  resolveTemplate,
+} from './templateRender.js'
 import { issueDeliveryNote } from './deliveryService.js'
 
 /** Minimális adat-erdő: vevő + termék + rendelés + szállítójegy + sablonok. */
@@ -229,6 +236,82 @@ describe('buildLabelSheet', () => {
     // 2 cella / lap → 3 cellából 2 lap (a CSS 'page-break-after' szövege
     // önmagában is előfordul, ezért a LAPOK számát mérjük, nem a CSS-t)
     expect((html.match(/class="label-page"/g) ?? []).length).toBe(2)
+  })
+})
+
+/**
+ * LAPMÉRET ÉS TÁJOLÁS a sablon `layout`-jából.
+ *
+ * MIÉRT VAN EZ A TESZT: a `layout` eddig is TÁROLTA a `pageSize`-t és az
+ * `orientation`-t — a szerkesztő elmentette —, de SENKI nem olvasta el, a
+ * PDF-motor pedig be volt drótozva A4 állóra. Az éles „Raklap v3" sablon
+ * layoutja szó szerint ezt tartalmazta:
+ *   {"pageSize":"A4","orientation":"landscape", ...}
+ * és 290 mm széles címkével, A4 ÁLLÓ lapra nyomtatódott.
+ *
+ * A párja a `pdfEngine` `preferCSSPageSize: true`-ja: e nélkül a Chromiumnak
+ * átadott `format` felülírná az itt kiírt `@page`-et.
+ */
+describe('pageCss — a sablon lapmérete tényleg a papírra kerül', () => {
+  /** Az ÉLES „Raklap v3" layoutja, szó szerint az adatbázisból. */
+  const RAKLAP_V3 = {
+    margins: { top: '10', right: '10', bottom: '10', left: '10' },
+    gridRows: 5,
+    gridCols: 1,
+    cellPaddingH: 0,
+    cellPaddingV: 0,
+    description: '',
+    pageSize: 'A4',
+    orientation: 'landscape',
+    marginTop: 5,
+    marginRight: 5,
+    marginBottom: 5,
+    marginLeft: 1,
+  }
+
+  it('a címkelap megkapja a sablon lapméretét (a valódi Raklap v3 layouttal)', () => {
+    expect(pageCss(RAKLAP_V3)).toBe('@page { size: A4 landscape; }')
+    expect(buildLabelSheet(['<i>1</i>'], RAKLAP_V3, '')).toContain('@page { size: A4 landscape; }')
+  })
+
+  it('layout nélkül A4 ÁLLÓ — a meglévő sablonok viselkedése nem változik', () => {
+    // A szállítólevél, a CMR és a két etikett layoutjában nincs pageSize:
+    // ezeknek pontosan annyit kell kapniuk, amit eddig is kaptak.
+    expect(pageCss({})).toBe('@page { size: A4 portrait; }')
+    expect(pageCss({ gridRows: 10, gridCols: 4 })).toBe('@page { size: A4 portrait; }')
+  })
+
+  it('kis-nagybetűtől független, és az ISMERETLEN érték A4 állóra esik vissza', () => {
+    expect(pageCss({ pageSize: 'a4', orientation: 'LANDSCAPE' })).toBe('@page { size: A4 landscape; }')
+    expect(pageCss({ pageSize: 'letter' })).toBe('@page { size: Letter portrait; }')
+    // Elírás vagy magyar szó: NEM kerül bele a CSS-be, mert abból érvénytelen
+    // `@page` lenne, és a Chromium az egész szabályt eldobná — csendben.
+    expect(pageCss({ pageSize: 'A4 fekvő', orientation: 'fekvő' })).toBe('@page { size: A4 portrait; }')
+    expect(pageCss({ pageSize: null, orientation: 42 })).toBe('@page { size: A4 portrait; }')
+  })
+
+  it('a DOKUMENTUM-sablonok is megkapják (szállítólevél, CMR)', () => {
+    const html = buildDocumentHtml(
+      {
+        template: {
+          id: 't1',
+          kind: 'delivery',
+          name: 'Teszt',
+          body: '<p>szia</p>',
+          styles: 'p { color: red; }',
+          layout: { pageSize: 'A5', orientation: 'landscape' },
+          translations: {},
+          supportsItems: false,
+        },
+        data: { fields: {} },
+        labels: null,
+      } as unknown as Parameters<typeof buildDocumentHtml>[0],
+      'hu',
+    )
+    expect(html).toContain('@page { size: A5 landscape; }')
+    // A sablon saját CSS-e a `@page` UTÁN jön: ha egyszer maga is ír ilyet,
+    // az övé legyen az erősebb.
+    expect(html.indexOf('@page')).toBeLessThan(html.indexOf('p { color: red; }'))
   })
 })
 

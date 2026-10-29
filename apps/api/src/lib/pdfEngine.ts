@@ -49,7 +49,8 @@ export function requirePdfEngine(): string {
 }
 
 /**
- * HTML → A4-es PDF.
+ * HTML → PDF. A lapméret a SABLONBÓL jön (`@page`, ld. `pageCss`); az itt
+ * átadott A4 csak tartalék, ha a sablon nem mond semmit.
  *
  * Nulla margóval renderel: a margókat a sablon saját CSS-e kezeli, különben a
  * nyomtatott ív és a képernyő-előnézet elcsúszna egymáshoz képest.
@@ -80,7 +81,13 @@ export async function renderPdf(html: string, log: FastifyBaseLogger): Promise<B
     await page.emulateMediaType('screen')
     await page.setContent(html, { waitUntil: 'load', timeout: CONTENT_TIMEOUT_MS })
     const bytes = await page.pdf({
+      // A `format` innentől csak TARTALÉK: a `preferCSSPageSize` miatt a
+      // sablonból jövő `@page size` (ld. `templateRender.pageCss`) az erősebb.
+      // E NÉLKÜL a sor alatt az átadott formátum felülírná a CSS-t, és minden
+      // sablon A4 ÁLLÓBAN nyomtatna — akkor is, ha a szerkesztőben fekvőre van
+      // állítva. Pontosan ez volt a „Raklap v3" hibája.
       format: 'A4',
+      preferCSSPageSize: true,
       printBackground: true,
       margin: { top: '0', bottom: '0', left: '0', right: '0' },
     })

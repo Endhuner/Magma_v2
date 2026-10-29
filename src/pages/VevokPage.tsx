@@ -1,5 +1,5 @@
 /**
- * `/rendelesek/vevok` — Vevők (7. terv 2. feladat).
+ * `/beallitasok/vevok` — Vevők (7. terv 2. feladat; a Beállítások alá költözött).
  *
  * Ez az ELSŐ képernyő, ami az oldalsáv-panel mintáját (51. döntés) használja
  * — a Termékek és a Rendelések (3–4. feladat) ugyanezt az `OldalsavPanel`-t

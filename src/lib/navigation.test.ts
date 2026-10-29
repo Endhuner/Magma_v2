@@ -118,8 +118,8 @@ describe('visibleNav — az alapértelmezett látókör NEM változik', () => {
   it('az alapértelmezett operátor NEM lát rendelést, vevőt és terméket', () => {
     const lathato = utak('operator', szintek('operator'))
     expect(lathato).not.toContain('/rendelesek')
-    expect(lathato).not.toContain('/rendelesek/vevok')
-    expect(lathato).not.toContain('/rendelesek/termekek')
+    expect(lathato).not.toContain('/beallitasok/vevok')
+    expect(lathato).not.toContain('/beallitasok/termekek')
   })
 })
 
@@ -144,13 +144,13 @@ describe('visibleNav — a bekapcsolt jog MEGJELENIK a menüben', () => {
     // A megtekintőnek alapból `customers: read` van (a rendelés-űrlap
     // vevőválasztójához) — ettől MÉG NEM kapja meg a Vevők képernyőt.
     expect(utak('viewer', szintek('viewer', { customers: 'read' }))).not.toContain(
-      '/rendelesek/vevok',
+      '/beallitasok/vevok',
     )
     expect(utak('viewer', szintek('viewer', { customers: 'write' }))).toContain(
-      '/rendelesek/vevok',
+      '/beallitasok/vevok',
     )
     expect(utak('viewer', szintek('viewer', { products: 'write' }))).toContain(
-      '/rendelesek/termekek',
+      '/beallitasok/termekek',
     )
   })
 })
@@ -178,7 +178,7 @@ describe('visibleNav — a kódolt alsó korlát megmarad (ÉS-kapcsolat)', () =
     const lathato = utak('admin', fullLevels())
     expect(lathato).toContain('/jelenlet/napi')
     expect(lathato).toContain('/beallitasok/felhasznalok')
-    expect(lathato).toContain('/rendelesek/vevok')
+    expect(lathato).toContain('/beallitasok/vevok')
     // A /dokumentumok/szallitolevel menüpont TÖRÖLVE (10. terv 3. feladat):
     // a v3-ban ugyanannak a listának admin-példánya volt — a v4-ben EGY lista
     // van a /szallitas alatt, a láthatóságról a mátrix dönt.

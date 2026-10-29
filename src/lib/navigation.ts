@@ -133,9 +133,11 @@ export const NAV: NavGroup[] = [
     roles: ALL,
     items: [
       { path: '/rendelesek', label: 'Rendelések', roles: ALL, resource: 'orders' },
-      // Törzsadat-szerkesztő: ÍRÁS kell hozzá (ld. a fejléc `need` szabályát).
-      { path: '/rendelesek/vevok', label: 'Vevők', roles: ALL, resource: 'customers', need: 'write' },
-      { path: '/rendelesek/termekek', label: 'Termékek', roles: ALL, resource: 'products', need: 'write' },
+      // A Vevők és a Termékek a BEÁLLÍTÁSOK alá költözött (a tulajdonos kérése).
+      // A jogosultságuk VÁLTOZATLAN: ugyanaz a `resource` + `need: 'write'`
+      // kíséri őket ott is, tehát pontosan ugyanaz a kör látja, mint eddig.
+      // Az ÚTVONALUK is átköltözött (`/beallitasok/...`), hogy a címsor ne
+      // mondjon mást, mint a menü.
     ],
   },
   {
@@ -218,6 +220,12 @@ export const NAV: NavGroup[] = [
       // pedig a tokenből vett azonosítóval a saját sort és egyetlen oszlopot
       // (`PATCH /auth/me/appearance`) — nincs mit mátrixszal szabályozni.
       { path: '/beallitasok/megjelenes', label: 'Megjelenés', roles: ALL },
+      // TÖRZSADAT-SZERKESZTŐK. Ezek a Rendelések alól kerültek ide, és a
+      // `need: 'write'` a fejléc szabálya szerint KELL: a megtekintő alapból
+      // `customers: read`-et kap a rendelés-űrlap vevőválasztójához, de a
+      // szerkesztő-képernyőt attól még nem szabad megkapnia.
+      { path: '/beallitasok/vevok', label: 'Vevők', roles: ALL, resource: 'customers', need: 'write' },
+      { path: '/beallitasok/termekek', label: 'Termékek', roles: ALL, resource: 'products', need: 'write' },
       { path: '/beallitasok/felhasznalok', label: 'Felhasználók', roles: A, resource: 'users' },
       { path: '/beallitasok/sablonok', label: 'Sablonok', roles: A, resource: 'templates' },
       // Írás-képernyő, a PUT /settings/:key adminjogú (CODED_CAPS.settings).

@@ -1,5 +1,5 @@
 /**
- * `/rendelesek/termekek` — Termékek (7. terv 3. feladat).
+ * `/beallitasok/termekek` — Termékek (7. terv 3. feladat; a Beállítások alá költözött).
  *
  * A `VevokPage`/`OldalsavPanel` mintáját veszi át (51. döntés): lista +
  * keresés (`?q=` — a backend a productName/drawingNumber/articleNumber
