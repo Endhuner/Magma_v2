@@ -80,8 +80,9 @@ services:
       # docs/DOCKER.md „COOKIE_SECURE"):
       #   true  (alapérték) — HTTPS az NginxProxyManagerrel. A böngésző az NPM
       #                       https-címét kéri, az NPM továbbít erre az IP-re.
-      #   false             — sima HTTP, mint a v3. A szerver elindul, de
-      #                       figyelmeztet, és a /ready „degraded" lesz. ÁRA: a
+      #   false             — sima HTTP, mint a v3. A szerver elindul, és
+      #                       induláskor a NAPLÓBA figyelmeztet (a /ready ettől
+      #                       NEM lesz „degraded", ott „ok" marad). ÁRA: a
       #                       munkamenet-süti titkosítatlanul utazik a LAN-on.
       # A `true` mellett sima HTTP-n BELÉPNI SEM LEHET: a böngésző a Secure sütit
       # nem-HTTPS kapcsolaton el sem tárolja. A két beállítás tehát összetartozik:

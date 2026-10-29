@@ -208,9 +208,12 @@ COOKIE_SECURE=false
 - **ÁRA:** a munkamenet-süti és minden adat **titkosítatlanul utazik a helyi
   hálózaton**. Aki a hálózatra (wifire!) fel tud csatlakozni, kiolvashatja a
   sütit, és azzal be tud lépni. Tudatos kompromisszum, nem hiba — a v3 ma így megy.
-- A szerver **elindul**, de figyelmeztet, és a `/api/v1/ready` ettől kezdve
-  `degraded` lesz (`"cookie": "COOKIE_SECURE=false production-ben"`). Működik, de
-  a készenlét többé nem `ok`, tehát egy *valódi* hibát is könnyebb benne elnézni.
+- A szerver **elindul**, és induláskor egy **napló-figyelmeztetést** ír
+  (`COOKIE_SECURE=false production-ben`). A `/api/v1/ready` ettől **nem** lesz
+  `degraded`, ott `ok` marad: a készenlét az adatbázist, a migrációkat, az
+  admint, az adat- és a mentés-könyvtárat és a PDF-motort nézi, a sütit nem.
+  A figyelmeztetés tehát **csak az indulási naplóban** látszik — olvasd el
+  egyszer (`docker compose logs --tail 40 app`).
 
 **(b) HTTPS az NginxProxyManagerrel** — ez a `.env.example` alapértéke:
 
@@ -271,6 +274,10 @@ A teljes, négy próbából álló változat és az eredmények olvasata:
 # [UNRAID]
 cd /mnt/user/appdata/produktivpro-v4/docker
 docker compose up -d --build
+
+# A most telepített verzió megcímkézése: EZ lesz az, amire egy későbbi
+# frissítésről visszaállhatsz (a `latest` címkét minden építés felülírja).
+docker tag produktivpro-v4:latest produktivpro-v4:4.32.1
 ```
 
 **Az első építés 5–15 perc** (FELTEVÉS: nem mértük; `npm ci` kétszer, egy Vite- és
@@ -339,7 +346,7 @@ docker inspect produktivpro-v4 --format '{{range .NetworkSettings.Networks}}{{.I
 | b) | `["seccomp={\"defaultAction\":\"SCMP_ACT_ERRNO\"` — a `\"` jelek a docker írásmódja, **nem** hiba. **Hiba:** `[]`, `null` vagy `unconfined` |
 | c) | `Seccomp: 2` (a `0` azt jelentené: nincs szűrő) |
 | d) | `{"status":"ok", ...}` |
-| e) | `"status": "ok"` — **vagy** `"degraded"` a `cookie` okkal, ha az (a) üzemmódot választottad. **Bármi más degraded ok**: olvasd el a `checks` mezőt, az megmondja, mi |
+| e) | `"status": "ok"` — **mindkét üzemmódban** (a `COOKIE_SECURE=false` nem degradál, csak az indulási naplóban figyelmeztet). Ha `"degraded"`: olvasd el a `checks` mezőt, az megmondja, melyik ellenőrzés bukott |
 | f) | `OK`, és **nincs** „No usable sandbox" |
 | g) | `192.168.1.6` |
 
@@ -391,22 +398,30 @@ git archive --format=tar HEAD | tar -x -C "/Volumes/appdata/produktivpro-v4"
 # [UNRAID]
 cd /mnt/user/appdata/produktivpro-v4/docker
 
-# 1. MENTÉS ELŐBB — a migrációkat nem lehet visszafelé görgetni
+# 1. A MOST FUTÓ verzió száma — ezzel címkézzük meg a leváltandó képfájlt
+docker compose exec app node -e "fetch('http://127.0.0.1:5050/api/v1/health').then(r=>r.json()).then(d=>console.log(d.version))"
+
+# 2. MENTÉS ELŐBB — a migrációkat nem lehet visszafelé görgetni
 docker compose stop app
 tar czf /mnt/user/appdata/v4-adat-$(date +%Y%m%d-%H%M).tar.gz \
   -C /mnt/user/appdata/produktivpro-v4/data .
 
-# 2. a verziócímkés képfájl (hogy legyen mire visszaállni)
-docker compose build
-docker tag produktivpro-v4:latest produktivpro-v4:4.32.0
+# 3. a LEVÁLTANDÓ képfájl megcímkézése — MÉG AZ ÉPÍTÉS ELŐTT.
+#    (A `latest` címkét az építés felülírja: ha utána címkézel, a címke az ÚJ
+#    képfájlra kerül, a leváltott pedig név nélkül marad, és nincs mire
+#    visszaállni.) A VERZIO az 1. pontban kiírt szám.
+docker tag produktivpro-v4:latest produktivpro-v4:VERZIO
+docker images produktivpro-v4
 
-# 3. indítás
+# 4. építés és indítás
+docker compose build
 docker compose up -d
 docker compose logs -f app       # a migrációk induláskor futnak le
 ```
 
-**Várt kimenet:** a naplóban a migrációk sorai, majd a szokásos indulás. Utána a
-6. lépés e) pontja `ok`-ot (vagy a megszokott `degraded`-et) ad.
+**Várt kimenet:** az 1. pont egy verziószámot ír ki (pl. `4.32.1`); a 3. pont után
+a `docker images` listájában ott van a `latest` **és** az a verziószám; a naplóban
+a migrációk sorai, majd a szokásos indulás. Utána a 6. lépés e) pontja `ok`-ot ad.
 
 **Visszaállás az előzőre:**
 
@@ -414,9 +429,14 @@ docker compose logs -f app       # a migrációk induláskor futnak le
 # [UNRAID]
 cd /mnt/user/appdata/produktivpro-v4/docker
 docker images produktivpro-v4            # a meglévő címkék
-nano .env                                # V4_IMAGE_TAG=4.31.4
+nano .env                                # V4_IMAGE_TAG=4.32.1  (a listából!)
 docker compose up -d --no-build
 ```
+
+Csak olyan címkére lehet visszaállni, amit korábban **te magad** adtál az
+5. lépésben vagy a fenti 3. pontban. Ha a `docker images` csak `latest`-et mutat,
+nincs mire visszaállni: a `--no-build` ilyenkor `pull access denied`-del megáll
+(a Dockernek nincs honnan letöltenie, a képfájl csak itt épül).
 
 **Fontos:** a régebbi képfájl a régebbi **kódot** hozza vissza, az adatbázis
 viszont már az újabb **séma** szerint áll. Ha az új verzió migrációt hozott, a
@@ -621,9 +641,10 @@ docker compose exec app node -e "fetch('http://127.0.0.1:5050/api/v1/ready').the
 
 ## 5. NginxProxyManager
 
-A Fastify ebben a projektben nem tud TLS-t, a `COOKIE_SECURE=true` viszont
-production-ben kötelező. Secure cookie-t a böngésző csak HTTPS-en fogad el, ezért
-az NPM áll a konténer elé.
+Ez a szakasz **csak a (b) úthoz** kell; az (a) (sima HTTP, mint a v3) úton hagyd
+ki. A Fastify ebben a projektben nem tud TLS-t, a `COOKIE_SECURE=true` pedig a
+**(b) úton kötelező** (a két üzemmód: [3. lépés](#a-két-üzemmód-a-sima-http-vagy-b-https-az-npm-mel)).
+Secure cookie-t a böngésző csak HTTPS-en fogad el, ezért az NPM áll a konténer elé.
 
 ### 5.1 Proxy Host
 
@@ -633,7 +654,7 @@ Az NPM webfelületén: **Hosts → Proxy Hosts → Add Proxy Host**.
 
 | Mező | Érték |
 |---|---|
-| Domain Names | a v4 neve a helyi hálózaton, pl. `produktivpro-v4.otthon`. A névnek a helyi DNS-ben (router / Pi-hole) **az Unraid IP-jére** kell mutatnia, ahol az NPM hallgat |
+| Domain Names | a v4 neve a helyi hálózaton, pl. `produktivpro.ironicon.local`. A névnek a helyi DNS-ben (router / Pi-hole) **az Unraid IP-jére** kell mutatnia, ahol az NPM hallgat |
 | Scheme | `http` |
 | Forward Hostname / IP | **`192.168.1.6`** — a v4 konténer SAJÁT IP-je a `br0`-n (a `V4_IP`). Nem a gazdagép IP-je, nem `192.168.1.5` (az a v3), és nem a konténernév (az NPM más Docker-hálózaton van) |
 | Forward Port | `5050` — a konténeren belüli port (a `PORT`), nem 80: ld. a [9. szakasz](#9-amit-tudni-kell-a-konténerről) „Port" pontját |
@@ -724,7 +745,7 @@ naplójában ott a sor.
 
 ### 5.4 Próba
 
-1. Nyisd meg a `https://produktivpro-v4.otthon`-t: lakat, nincs tanúsítvány-hiba, a
+1. Nyisd meg a `https://produktivpro.ironicon.local`-t: lakat, nincs tanúsítvány-hiba, a
    belépés működik. Ha a belépés „sikeres", de rögtön kidob, a Secure cookie nem
    ragadt meg, vagyis nem HTTPS-en jöttél, vagy a `CORS_ORIGIN` nem egyezik.
 2. Böngésző DevTools → **Network** → `events` kérés → **EventStream** fül: 25
@@ -795,17 +816,22 @@ visszaállni (7. pont). **Más képfájlokhoz (v3, tir3, …) ne nyúlj** — az
 
 ## 7. Visszaállás az előző verzióra
 
-A képfájlt **verziócímkével** érdemes építeni, mert akkor a visszaállás egy sor:
+A leváltandó képfájlt **verziócímkével** kell ellátni, **még az építés előtt** —
+akkor a visszaállás egy sor. A `latest` címkét minden építés felülírja, ezért a
+címkézés sorrendje nem mindegy:
 
 ```sh
-docker build -t produktivpro-v4:4.31.2 ..
+cd /mnt/user/appdata/produktivpro-v4/docker
+docker tag produktivpro-v4:latest produktivpro-v4:4.32.1   # a MOST futó verzió
+docker compose build                                        # csak EZUTÁN
 ```
 
 Visszaállás:
 
 ```sh
 cd /mnt/user/appdata/produktivpro-v4/docker
-# .env:  V4_IMAGE_TAG=4.31.1
+docker images produktivpro-v4            # mely címkék vannak meg
+# .env:  V4_IMAGE_TAG=4.32.1
 docker compose up -d --no-build
 ```
 
@@ -885,7 +911,7 @@ A képfájl alapja `node:24-bookworm-slim` (a szerveren letölthető, mérve). *
 A pontos javítás-verzió nincs beégetve. Ha rögzíteni akarod:
 
 ```sh
-docker build --build-arg NODE_IMAGE=node:24.10.0-bookworm-slim -t produktivpro-v4:4.31.2 ..
+docker build --build-arg NODE_IMAGE=node:24.10.0-bookworm-slim -t produktivpro-v4:4.32.1 ..
 ```
 
 **Nem-root.** A folyamat a `node` felhasználóként fut (uid 1000). Az adat

@@ -156,12 +156,18 @@ echo
 # a saját IP-s konténert. Unraid: Settings → Docker → Host access to custom
 # networks. Bekapcsolva az Unraid egy shim-illesztőt húz fel a hoszt oldalán.
 echo "--- 8. Eléri-e a GAZDAGÉP a saját IP-s konténereket? ---"
-SHIM=$(ip -o link show 2>/dev/null | grep -o "${BR_HALO}-shim" | head -1)
+# Az illesztő neve verziótól függ: az Unraid „shim-br0"-t húz fel, de a fordított
+# „br0-shim" alak is előfordul — ezért MINDKETTŐRE keresünk. A név egyik alakja
+# sincs itt mérve, ezért a lenti v3-pingelés az ERŐSEBB bizonyíték: ha a v3
+# címe válaszol a gazdagépről, a hoszt-elérés BE van kapcsolva, akármit mond ez.
+SHIM=$(ip -o link show 2>/dev/null | grep -oE "shim-${BR_HALO}|${BR_HALO}-shim" | head -1)
 if [ -n "$SHIM" ]; then
   echo "  a \"$SHIM\" illesztő LÉTEZIK → a beállítás BE van kapcsolva."
   echo "  Következmény: a gazdagépről és a bridge-en lévő NPM-ből elérhető lesz a $V4_IP."
 else
-  echo "  nincs \"${BR_HALO}-shim\" illesztő → a beállítás valószínűleg KI van kapcsolva."
+  echo "  nincs \"shim-${BR_HALO}\" / \"${BR_HALO}-shim\" illesztő → a beállítás valószínűleg KI van kapcsolva."
+  echo "  FIGYELEM: ez csak az illesztő NEVÉRE épül. Ha a lenti v3-pingelés mégis"
+  echo "  válaszol, akkor a hoszt-elérés BE van kapcsolva — a ping az erősebb bizonyíték."
   echo "  KÖVETKEZMÉNY: a gazdagép termináljából curl-lel NEM éred el a $V4_IP-t,"
   echo "  és ha az NginxProxyManager a bridge-en van, ő sem (502 Bad Gateway)."
   echo "  Megoldás: Settings → Docker → \"Host access to custom networks\" = Enabled"
