@@ -2,14 +2,32 @@
  * Műszakrögzítő dialógus — a v3 kényelmi automatikáival (9. terv 2. feladat):
  *
  *  - Kezdő = a kronológiailag előző műszak vég-számlálója (`previousShiftFor`);
- *    ha annak nincs vég-állása, a mező üresen marad (7 ilyen műszak él a
- *    valós adatban).
+ *    ha nincs előző műszak, a mező `0` — és EZ A MÁSODIK BEVITELI MÓD:
+ *
+ *      KÉT BEVITELI MÓD, ahogy a műhely a v3-ban is használta (MÉRVE a valódi
+ *      adaton, 2026-10-29): a 121 műszak közül 107-ben két számlálóállás van
+ *      (különbség-mód), 14-ben pedig a kezdő 0 volt, és a „vég" mezőbe a
+ *      MŰSZAK LÖVÉSSZÁMA került (összeg-mód: 1700, 930, 1100, 1264 — ezek
+ *      nem gépszámláló-állások). A 14 közül 13 a rendelés ELSŐ műszaka volt,
+ *      vagyis az összeg-mód pont az az eset, amikor még nincs mihez képest
+ *      különbséget számolni. Ezért a kezdő előtöltése `0`, és KÖTELEZŐ
+ *      CSAK A VÉG — a v3 gyors-dialógusa is így validált.
+ *
+ *      ÁRA, és ezért van alatta figyelmeztető sor: összeg-módban az
+ *      `end_shots_absolute`-ba a műszak lövésszáma kerül, nem a gép valódi
+ *      állása, tehát a KÖVETKEZŐ műszak kezdő-előtöltése ebből hamis értéket
+ *      kapna. Ott át kell írni — a „vég < kezdő" ellenőrzés hangosan jelzi.
  *  - Vég-javaslat = Kezdő + 1440 — kézi szerkesztés után NEM írjuk felül
  *    (`endEdited` flag).
  *  - Gép előtöltve a termék utolsó gépéről (`lastMachineIdForProduct`);
  *    a gép OPCIONÁLIS (16 gép-nélküli műszak a valóság).
  *  - Műszak a `currentShiftNow` szerint, dátum max ma.
  *  - Élő előnézet: „100 lövés × 2 fészek = 200 db".
+ *
+ *  - A két számláló-mező MÉRETE a v3-at követi: a műhelyben tabletről,
+ *    kartávolságból olvassák, ezért 72 px magas, 32 px-es monospace,
+ *    félkövér, középre igazított szám (a v3-ban 80 px / 2.8rem volt — itt a
+ *    panel 440 px széles, ebben a 32 px hat számjegynél is kényelmesen elfér).
  *
  * A mentés maga a szerver EGYETLEN tranzakciója (POST /shifts) — a dialógus
  * csak beküld; a rollover-toastot és a Kész-felajánlást a szülő kezeli az
@@ -35,6 +53,15 @@ import { apiFetch } from '@/lib/apiFetch'
 import { formatHuSzam } from '@/lib/formatSzam'
 import { keys } from '@/lib/queries'
 import { queryClient } from '@/lib/queryClient'
+
+/**
+ * A két számláló-mező stílusa. A v3-ban 80 px magas, 2.8rem-es félkövér
+ * monospace szám volt — a műhelyben tabletről, kartávolságból olvassák, és a
+ * 13 px-es alap-mező (`FLD`) ehhez kevés. Itt a panel 440 px széles, ebben a
+ * 32 px hat számjegynél is kényelmesen elfér (6 × ~19 px + behúzás).
+ */
+const SZAMLALO =
+  'num h-[72px] w-full rounded-[10px] border border-border-2 bg-surface px-[10px] text-center text-[32px] font-bold text-fg'
 
 export interface MuszakMentesValasz {
   shift: { id: string; producedQuantity: number; shotsCount: number }
@@ -99,11 +126,13 @@ export function MuszakDialog({
   }, [open, elotoltes, ma, rendeles.lastMachineIdForProduct])
 
   // Kezdő-előtöltés: az előző műszak vég-számlálója; javaslat csak akkor,
-  // ha a felhasználó még nem nyúlt a mezőhöz.
+  // ha a felhasználó még nem nyúlt a mezőhöz. Ha NINCS előző műszak (vagy
+  // annak nincs vég-állása), `0` — ez az ÖSSZEG-MÓD: a Vég mezőbe ilyenkor a
+  // műszak lövésszáma kerül. Ld. a fájl fejlécében a mérést.
   useEffect(() => {
     if (!open || kezdoEdited) return
     const elozo = previousShiftFor(muszakok, { date: datum, shift: muszak })
-    setKezdo(elozo?.endShotsAbsolute != null ? String(elozo.endShotsAbsolute) : '')
+    setKezdo(elozo?.endShotsAbsolute != null ? String(elozo.endShotsAbsolute) : '0')
   }, [open, datum, muszak, muszakok, kezdoEdited])
 
   // Vég-javaslat: Kezdő + 1440 — kézi szerkesztés után nem írjuk felül.
@@ -114,6 +143,17 @@ export function MuszakDialog({
   }, [open, kezdo, endEdited])
 
   const loves = Math.max(0, Number(veg || 0) - Number(kezdo || 0))
+  /** Összeg-mód: nincs kezdő-állás, tehát a Vég maga a műszak lövésszáma. */
+  const osszegMod = kezdo === '' || Number(kezdo) === 0
+  /**
+   * Összeg-módban a legvalószínűbb elírás, hogy a gépkezelő a gép ABSZOLÚT
+   * állását írja a Vég mezőbe 0-s kezdő mellett — ilyenkor a műszak lövésszáma
+   * a gép teljes életútja lesz. A v3-ban ez ellen nem volt semmi (a 14 mért
+   * összeg-módú sor mindegyike hihető műszak-érték, de ez szerencse, nem
+   * védelem). Három műszaknyi lövés a határ: felette szólunk, de NEM tiltunk —
+   * hosszú, több napot átfogó műszak elvileg lehet ennyi.
+   */
+  const gyanusanSok = osszegMod && loves > SUGGESTED_SHIFT_SHOTS * 3
   const feszek = rendeles.nestCount != null && rendeles.nestCount > 0 ? rendeles.nestCount : 1
   const darab = producedFrom(loves, rendeles.nestCount)
 
@@ -133,19 +173,25 @@ export function MuszakDialog({
 
   const bekuldes = (e: FormEvent): void => {
     e.preventDefault()
-    if (kezdo === '' || veg === '') {
-      toast.error('A kezdő és a vég számlálóállás is kötelező.')
+    // CSAK A VÉG kötelező (a v3 gyors-dialógusa is így validált): üres vagy 0
+    // kezdővel a Vég mező MAGA a műszak lövésszáma — ez az összeg-mód.
+    if (veg === '') {
+      toast.error('A vég számlálóállás kötelező.')
       return
     }
-    if (Number(veg) < Number(kezdo)) {
-      toast.error('A vég-állás nem lehet kisebb a kezdőnél.')
+    if (Number(veg) < Number(kezdo || 0)) {
+      toast.error('A vég-állás nem lehet kisebb a kezdőnél. Ha a műszak lövésszámát írod be, a kezdő legyen 0.')
+      return
+    }
+    if (loves <= 0) {
+      toast.error('A műszak lövésszáma nem lehet nulla.')
       return
     }
     mentes.mutate({
       orderId: rendeles.id,
       date: datum,
       shift: muszak,
-      startShots: Number(kezdo),
+      startShots: Number(kezdo || 0),
       endShots: Number(veg),
       machineId: gepId === '' ? null : gepId,
       notes: megjegyzes,
@@ -175,8 +221,9 @@ export function MuszakDialog({
           </label>
         </div>
 
-        <div className="flex gap-[10px]">
-          <label className="flex flex-1 flex-col gap-[5px]">
+        {/* A két számláló — v3-méretben: tabletről, kartávolságból olvassák. */}
+        <div className="flex items-end gap-[8px]">
+          <label className="flex min-w-0 flex-1 flex-col gap-[5px]">
             <span className="text-[12px] font-medium text-fg-2">Kezdő számláló</span>
             <input
               inputMode="numeric"
@@ -185,11 +232,14 @@ export function MuszakDialog({
                 setKezdoEdited(true)
                 setKezdo(e.target.value.replace(/\D/g, ''))
               }}
-              className={`${FLD} num`}
-              placeholder="—"
+              className={SZAMLALO}
+              placeholder="0"
             />
           </label>
-          <label className="flex flex-1 flex-col gap-[5px]">
+          <span aria-hidden="true" className="pb-[22px] text-[18px] text-fg-2">
+            &rarr;
+          </span>
+          <label className="flex min-w-0 flex-1 flex-col gap-[5px]">
             <span className="text-[12px] font-medium text-fg-2">Vég számláló</span>
             <input
               inputMode="numeric"
@@ -199,11 +249,34 @@ export function MuszakDialog({
                 setVeg(e.target.value.replace(/\D/g, ''))
               }}
               onFocus={() => mentesGomb.current?.scrollIntoView({ block: 'nearest' })}
-              className={`${FLD} num`}
-              placeholder={`Kezdő + ${SUGGESTED_SHIFT_SHOTS}`}
+              className={SZAMLALO}
+              placeholder={String(SUGGESTED_SHIFT_SHOTS)}
             />
           </label>
         </div>
+
+        {/* ÖSSZEG-MÓD: 0 kezdővel a Vég mező maga a műszak lövésszáma. A műhely
+            a v3-ban a rendelés első műszakját így rögzítette (mérve: 13 eset). */}
+        {osszegMod ? (
+          <p
+            data-teszt="osszeg-mod"
+            className={`rounded-[10px] border px-[14px] py-[9px] text-[12px] ${
+              gyanusanSok ? 'border-danger text-danger' : 'border-border-2 text-fg-2'
+            }`}
+          >
+            A kezdő <span className="num font-semibold">0</span>, tehát a <strong>Vég</strong> mezőbe a MŰSZAK
+            lövésszámát írod — nem a gép abszolút állását. A következő műszaknál a kezdőt kézzel kell megadni.
+            {gyanusanSok ? (
+              <>
+                {' '}
+                <strong>
+                  Ez {formatHuSzam(loves)} lövés egy műszakra, ami gyanúsan sok: ha a gép ABSZOLÚT állását írtad
+                  be, akkor a kezdőbe is a leolvasott állás kell, nem 0.
+                </strong>
+              </>
+            ) : null}
+          </p>
+        ) : null}
 
         <label className="flex flex-col gap-[5px]">
           <span className="text-[12px] font-medium text-fg-2">Gép (nem kötelező)</span>
