@@ -4,14 +4,21 @@
  * Ami ebből KIKERÜLT a v3.5.1-hez képest:
  *   - `styles/theme.css` és a 30 Radix-színcsalád (`@radix-ui/colors` import),
  *   - a `#spark-app` scope (GitHub Spark-örökség),
- *   - a négy skin (`skins.css`, `SkinSelect`, `users.skin`),
+ *   - a v3 NÉGY skinje (`skins.css`, `SkinSelect`) — ebből KETTŐ tért vissza,
+ *     ld. lent a „Megjelenés: v3" blokkot,
  *   - a halott `darkMode: [data-appearance="dark"]` beállítás.
  *
  * Egy fogalom = egy token = egy hely. Ha egy színnek itt nincs neve,
  * akkor a kódban sincs joga megjelenni beégetett hexként.
  *
- * A sötét téma KÜLÖN HANGOLT, nem invertálás. A kapcsoló a `.dark` osztály
- * a <html>-en (next-themes, `attribute="class"`).
+ * KÉT TENGELY van, és egymásra merőlegesek:
+ *   1. VILÁGOS / SÖTÉT — a `.dark` osztály a <html>-en (next-themes,
+ *      `attribute="class"`), ESZKÖZÖNKÉNT, localStorage-ban. A sötét KÜLÖN
+ *      HANGOLT, nem invertálás.
+ *   2. MEGJELENÉS: v4 (alapértelmezett) / v3 — a `data-appearance` attribútum
+ *      a <html>-en, FELHASZNÁLÓNKÉNT, a `users.appearance` oszlopból (0013).
+ * A négy kombinációhoz mind a négy blokk kell; a sorrend és a specifikusság a
+ * v3-blokkoknál ki van írva, mert ott el lehet rontani.
  */
 
 :root {
@@ -118,6 +125,110 @@
   --shadow-lg: 0 18px 48px rgb(0 0 0 / 45%);
 
   --destructive-foreground: #1f1710;
+}
+
+/* -------------------------------------------------------------------------
+ * MEGJELENÉS: v3 — a v3.5.1 ALAP témája (`users.appearance = 'v3'`, 0013).
+ *
+ * A tulajdonos kérése: „legyen az alap a v3-ból és a másik az alapértelmezett
+ * ami a v4-ben van". A v3-ban az alap NEM a négy skin egyike volt, hanem az
+ * ÜRES érték — a skinek alternatívák voltak hozzá (`types.ts`: „'' = alap").
+ * Tehát ez a v3 `src/index.css`-ének `:root` blokkja, a v4 token-NEVEIRE
+ * képezve.
+ *
+ * ÚJ TOKEN NINCS: a fájl elve (egy fogalom = egy token = egy hely) itt is áll.
+ * Csak a meglévő nevek ÉRTÉKE más.
+ *
+ * AZ ÉRTÉKEK SZÁMOLVA, NEM SZEMRE: a v3 oklch-ban írta őket, a mérő teszt
+ * (`tokens.test.ts`) viszont hexet olvas, ezért oklch → oklab → lineáris sRGB
+ * → sRGB átszámítás történt. Ahol a v4-nek olyan tokene van, amire a v3-ban
+ * nem volt párja (`panel-2`, `border-2`, `*-soft`), ott a v3 SKÁLÁJÁBÓL
+ * származtatott érték áll — a komment megmutatja, miből.
+ *
+ * AMI NEM JÖTT ÁT: a v3-nak KÉT kiemelő színe volt, egy sötétkék `primary` és
+ * egy narancs `accent` (#ef6c22). A v4-nek EGY `accent`-je van, ami a gombokat
+ * és az aktív menüpontot is adja — ide a SÖTÉTKÉK került, mert a v3-ban a
+ * gombok is azok voltak. A narancs így kimarad; ez tudatos, nem feledés.
+ *
+ * SORREND ÉS SPECIFIKUSSÁG — itt el lehet rontani. A v3-világos
+ * (`[data-appearance='v3']`, 0,1,0) és a `.dark` (0,1,0) EGYENLŐ erősségű,
+ * tehát a forrás-sorrend dönt: ezért áll ez a blokk a `.dark` UTÁN. A v3-sötét
+ * `[data-appearance='v3'].dark` (0,2,0), tehát mind a kettőt veri — enélkül
+ * egy sötét módban lévő v3-as felhasználó VILÁGOS színeket kapna.
+ * ------------------------------------------------------------------------- */
+:root[data-appearance='v3'] {
+  /* Felületek — a v3 hűvös kék-szürkéje a v4 krémje helyett */
+  --bg: #fafcfe;        /* v3 --background  oklch(0.99 0.003 250) */
+  --surface: #ffffff;   /* v3 --card        oklch(1 0 0) */
+  --panel: #eff2f6;     /* v3 --row-stripe  oklch(0.96 0.006 250) */
+  --panel-2: #e2e5e8;   /* v3 --muted       oklch(0.92 0.005 250) */
+
+  --fg: #1a222b;        /* v3 --foreground       oklch(0.25 0.02 250) */
+  --fg-2: #5b646f;      /* v3 --muted-foreground oklch(0.50 0.02 250) */
+
+  --border: #d5d8db;    /* v3 --border oklch(0.88 0.005 250) */
+  --border-2: #bfc5ca;  /* származtatott: oklch(0.82 0.01 250) */
+
+  /* Kiemelés — a v3 SÖTÉTKÉK primary-ja (nem a narancs accent, ld. fent) */
+  --accent: #143c62;      /* v3 --primary            oklch(0.35 0.08 250) */
+  --accent-ink: #143c62;
+  --accent-soft: #e5f0fc; /* származtatott: oklch(0.95 0.02 250) */
+  --accent-fg: #f8f8f8;   /* v3 --primary-foreground oklch(0.98 0 0) */
+
+  --ok: #4aa651;        /* v3 --success     oklch(0.65 0.15 145) */
+  --ok-soft: #e3f4e2;   /* származtatott: oklch(0.95 0.03 145) */
+  --warn: #e49e22;      /* v3 --warning     oklch(0.75 0.15 75) */
+  --warn-soft: #ffefd5; /* származtatott: oklch(0.96 0.04 75) */
+  --bad: #e62b34;       /* v3 --destructive oklch(0.60 0.22 25) */
+  --bad-soft: #ffe6e3;  /* származtatott: oklch(0.95 0.035 25) */
+
+  /* Forma — a v3 `--radius` 0.5rem = 8px (a v4-é 10px) */
+  --radius-sm: 6px;
+  --radius: 8px;
+  --radius-lg: 10px;
+}
+
+:root[data-appearance='v3'].dark {
+  /* A FELÜLET-LÉTRA egységesen 0.03 L-lel SÖTÉTEBB a v3 eredetijénél, és ez
+     MÉRÉS eredménye, nem szépítés. A hat állapot-tintája a v4 felületeihez van
+     hangolva (`tokens.test.ts`), és a v3 világosabb sötét-kártyáján a
+     „Számlázva" jelvény szövege 4.50:1-re esett — hajszállal a WCAG AA alá.
+     A teljes létra eltolásával a v3 BELSŐ ARÁNYAI változatlanok (bg → surface
+     → panel → panel-2 ugyanannyi lépés), a legszűkebb jelvény-kontraszt pedig
+     4.82:1 — tartalékkal. A másik út állapotonkénti tinta-kivétel lett volna,
+     az viszont megtörné a „a sor és a jelvény EGY tintát visel" elvet.
+     Mért értékek L=0.25-nél: 4.50 (bukik), L=0.22-nél: 4.82 (OK). */
+  --bg: #091018;        /* v3 sötét --background  oklch(0.17 0.02 250) ← 0.20 */
+  --surface: #141b24;   /* v3 sötét --card        oklch(0.22 0.02 250) ← 0.25 */
+  --panel: #181e24;     /* v3 sötét --row-stripe  oklch(0.23 0.015 250) ← 0.26 */
+  --panel-2: #242c35;   /* v3 sötét --row-hover   oklch(0.29 0.02 250) ← 0.32 */
+
+  --fg: #eaeff5;        /* v3 sötét --foreground       oklch(0.95 0.01 250) */
+  --fg-2: #9ba6b1;      /* v3 sötét --muted-foreground oklch(0.72 0.02 250) */
+
+  --border: #393e42;    /* v3 sötét --border oklch(0.36 0.01 250) */
+  --border-2: #4c535b;  /* származtatott: oklch(0.44 0.015 250) */
+
+  /* Sötéten a v3 is VILÁGOSÍTOTTA a kiemelést — ugyanaz az elv, mint a v4-ben */
+  --accent: #6da3da;      /* v3 sötét --primary            oklch(0.70 0.10 250) */
+  --accent-ink: #6da3da;
+  --accent-soft: #1e2f41; /* származtatott: oklch(0.30 0.04 250) */
+  --accent-fg: #070e16;   /* v3 sötét --primary-foreground oklch(0.16 0.02 250) */
+
+  --ok: #479c4d;        /* v3 sötét --success     oklch(0.62 0.14 145) */
+  --ok-soft: #1c2e1c;   /* származtatott: oklch(0.28 0.04 145) */
+  --warn: #d79628;      /* v3 sötét --warning     oklch(0.72 0.14 75) */
+  --warn-soft: #3c2a0e; /* származtatott: oklch(0.30 0.05 75) */
+  --bad: #e64343;       /* v3 sötét --destructive oklch(0.62 0.20 25) */
+  --bad-soft: #451e1c;  /* származtatott: oklch(0.29 0.06 25) */
+
+  /* A v3 sötét destructive-ja (#e64343) FEHÉR szöveget visel: a v4 sötét
+     blokkja ott #1f1710-et ad, ami ezen a vörösön nem olvasható. */
+  --destructive-foreground: #ffffff;
+
+  --radius-sm: 6px;
+  --radius: 8px;
+  --radius-lg: 10px;
 }
 
 /* -------------------------------------------------------------------------

@@ -1,0 +1,27 @@
+-- ---------------------------------------------------------------------------
+-- 0013 — FELHASZNÁLÓNKÉNTI MEGJELENÉS
+--
+-- A tulajdonos kérése: „Meg lehet csinálni hogy be lehessen állítani
+-- beállításoknál a régi v3-as kinézetet külön felhasználóknál, hogy mindenki
+-- azt használhassa ami jobban tetszik neki" — majd a szűkítés: „nem kell az
+-- összes. legyen az alap a v3-ból és a másik az alapértelmezett ami a v4-ben
+-- van". Tehát KÉT kinézet, nem a v3 négy skinje.
+--
+-- ELŐZMÉNY: a v3-ban ez a `users.skin` oszlop volt (`ipari`, `minimal`,
+-- `prime`, `uzemi`), és ott az ÜRES érték jelentette az alapot — a négy skin
+-- alternatíva volt hozzá. Az ETL ezt az oszlopot szándékosan elhagyta, mert a
+-- v4-ben egyetlen token-készlet volt. Most kettő van.
+--
+-- MIÉRT NEVEZZÜK KI AZ ALAPOT: a v3 hibája az volt, hogy az alapértelmezést az
+-- üres sztring jelölte, így a kódból nem derült ki, MELYIK az alap. Itt mind a
+-- kettőnek neve van: 'v4' a mostani kinézet, 'v3' a v3 alap-témája.
+--
+-- A meglévő sorok is 'v4'-et kapnak: aki nem választ, azt nem lepjük meg egy
+-- hirtelen más kinézettel.
+--
+-- Nincs CHECK-megkötés: a séma többi felsorolása (pl. `users.role`) sem
+-- DB-szinten kényszerít, hanem a drizzle-enum + a végpont zod-sémája. Egy itteni
+-- CHECK a séma és a kód közé egy harmadik igazságot tenne.
+-- ---------------------------------------------------------------------------
+
+ALTER TABLE users ADD COLUMN appearance TEXT NOT NULL DEFAULT 'v4';

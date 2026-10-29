@@ -53,6 +53,7 @@ const { runMigrations } = await import('../db/migrate.js')
 const { seedDevBypassUser } = await import('../db/bootstrap.js')
 const { registerErrorHandler, apiNotFoundHandler } = await import('../lib/errorHandler.js')
 const { genReqId, registerRequestContext } = await import('../lib/requestContext.js')
+const { authRoutes } = await import('../routes/auth.js')
 const { customersRoutes } = await import('../routes/customers.js')
 const { productsRoutes } = await import('../routes/products.js')
 const { ordersRoutes } = await import('../routes/orders.js')
@@ -118,6 +119,9 @@ export async function buildTestApp(opts: { auth?: boolean } = {}): Promise<Fasti
 
   await app.register(
     async (api) => {
+      // Az auth-útvonalak is kellenek: a `/auth/me` és a `/auth/me/appearance`
+      // (0013) végpontja nélkül azok a tesztek 404-et kapnának.
+      await api.register(authRoutes)
       await api.register(customersRoutes)
       await api.register(productsRoutes)
       await api.register(ordersRoutes)

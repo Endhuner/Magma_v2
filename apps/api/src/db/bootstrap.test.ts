@@ -53,6 +53,8 @@ async function openTestDb(): Promise<void> {
       'active INTEGER NOT NULL DEFAULT 1, ' +
       'last_login_at TEXT, ' +
       'session_epoch TEXT, ' +
+      // 0013 — a drizzle insertje beleírja; e nélkül „no column named appearance".
+      "appearance TEXT NOT NULL DEFAULT 'v4', " +
       "created_at TEXT NOT NULL DEFAULT '', " +
       "updated_at TEXT NOT NULL DEFAULT '')"
   )
@@ -201,6 +203,7 @@ describe('bootstrap() — integráció (valódi mappa, valódi SQLite)', () => {
       '0010_arlista_duplikatumok',
       '0011_muszak_feszek_es_munkamenet',
       '0012_rendeles_cimke_pillanatkep',
+      '0013_megjelenes',
     ])
     expect(result.degraded).toEqual([])
 
@@ -368,6 +371,7 @@ describe('bootstrap() — integráció (valódi mappa, valódi SQLite)', () => {
       '0010_arlista_duplikatumok',
       '0011_muszak_feszek_es_munkamenet',
       '0012_rendeles_cimke_pillanatkep',
+      '0013_megjelenes',
       '0001_teszt_oszlop',
     ])
 

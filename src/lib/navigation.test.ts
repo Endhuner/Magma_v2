@@ -47,10 +47,17 @@ function szintek(
 }
 
 describe('visibleNav — az alapértelmezett látókör NEM változik', () => {
-  it('az operátor 12 menüpontot lát — a Szállítás a 10. terv 3. feladatával került mátrix mögé', () => {
+  it('az operátor 13 menüpontot lát — +1 a Megjelenés (0013), a Szállítás mátrix mögött', () => {
     // A /szallitas eddig resource nélkül mindenkinek látszott; a
     // `delivery-notes` sor felvételével az operátor alapból (none) nem látja —
     // a jegy kereskedelmi papír. A mátrixban megnyitható (ld. lenti teszt).
+    //
+    // A /beallitasok/megjelenes 0013-ban KERÜLT IDE, és ez a lista SZÁNDÉKOSAN
+    // nőtt eggyel. A Beállítások CSOPORT `roles`-a `A`-ról `ALL`-ra változott,
+    // különben a nem-admin a menüt sem látná, tehát a saját kinézetét sem
+    // tudná állítani. A csoport többi NYOLC eleme változatlanul `roles: A`,
+    // ezért az operátor pontosan EZT az egyet látja belőle — ezt a lenti
+    // „csak a Megjelenés" teszt külön is méri.
     expect(utak('operator', szintek('operator'))).toEqual([
       '/gyartas',
       '/gyartas/tervezes',
@@ -64,14 +71,25 @@ describe('visibleNav — az alapértelmezett látókör NEM változik', () => {
       '/keszlet/anyaglista',
       '/keszlet/eszkozlista',
       '/dokumentumok/etikett',
+      '/beallitasok/megjelenes',
     ])
+  })
+
+  it('a Beállítások csoportból a nem-admin CSAK a Megjelenést látja', () => {
+    // Ez a megnyitás ára és egyben a bizonyítéka: a csoport mindenkinek
+    // látszik, de a nyolc admin-elem egyike SEM szivárog ki. Ha valaki egy új
+    // Beállítások-elemet `roles: ALL`-lal vesz fel, ez a teszt bukik.
+    for (const szerep of ['operator', 'viewer'] as const) {
+      const beallitasok = utak(szerep, szintek(szerep)).filter((u) => u.startsWith('/beallitasok/'))
+      expect(beallitasok).toEqual(['/beallitasok/megjelenes'])
+    }
   })
 
   it("a Szállítás az operátornak a mátrixból nyitható: `delivery-notes: read` előhozza", () => {
     expect(utak('operator', szintek('operator', { 'delivery-notes': 'read' }))).toContain('/szallitas')
   })
 
-  it('a megtekintő 7 menüpontot lát — az Előzmények a 9. terv SZÁNDÉKOS bővítése', () => {
+  it('a megtekintő 8 menüpontot lát — +1 a Megjelenés (0013), az Előzmények a 9. terv bővítése', () => {
     // A v3-as AO-szűkítés a mátrixba költözött (58. döntés): a megtekintő
     // alapból `production: read`-et kap, ezért az Előzmények (csak-olvasó
     // műszaktábla) megjelenik neki — a Gépek/Karbantartás viszont nem
@@ -85,6 +103,7 @@ describe('visibleNav — az alapértelmezett látókör NEM változik', () => {
       '/rendelesek',
       '/keszlet',
       '/szallitas',
+      '/beallitasok/megjelenes',
     ])
   })
 

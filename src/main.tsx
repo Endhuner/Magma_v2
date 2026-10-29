@@ -20,10 +20,12 @@ import { AppRoot } from './AppRoot'
 import { AppShell } from './components/layout/AppShell'
 import { RequireRole } from './components/layout/RequireRole'
 import { applyStoredDensity } from './lib/density'
+import { applyCachedMegjelenes } from '@/lib/megjelenes'
 import { installErrorReporting } from './lib/errorReporting'
 import { installSessionWatch } from './lib/sessionWatch'
 import { ALL, flatNav } from './lib/navigation'
 import { KioszkPage } from './pages/jelenlet/KioszkPage'
+import { MegjelenesPage } from './pages/beallitasok/MegjelenesPage'
 import { SablonSzerkesztoPage } from './pages/beallitasok/SablonSzerkesztoPage'
 import './main.css'
 
@@ -157,13 +159,17 @@ const OLDAL_PATH: Partial<Record<string, ComponentType>> = {
   '/aktualis-arak': ArakPage,
   '/jelenlet': KioszkPage,
   '/jelenlet/napi': NapiListaPage,
+  '/beallitasok/megjelenes': MegjelenesPage,
   '/jelenlet/havi-iv': HaviIvPage,
   '/jelenlet/szabadsagok': SzabadsagokPage,
 }
 
-// A mentett sűrűség még az ELSŐ RENDER ELŐTT felkerül a <html>-re, hogy ne
-// legyen méret-villanás az üzemi tableten.
+// A mentett sűrűség és a gyorsítótárazott megjelenés még az ELSŐ RENDER ELŐTT
+// felkerül a <html>-re, hogy ne legyen méret- és szín-villanás az üzemi
+// tableten. A sűrűség igazsága a localStorage (eszközönként); a megjelenésé a
+// SZERVER — ott a localStorage csak gyorsítótár, és az `/auth/me` felülírja.
 applyStoredDensity()
+applyCachedMegjelenes()
 
 // A két globális figyelő a React felcsatolása ELŐTT áll fel, hogy a betöltés
 // közbeni hiba és a legelső API-hívás 401-e se maradjon ki.

@@ -16,7 +16,8 @@ import { AuthGate } from '@/components/AuthGate'
 import { ConnectionBanner } from '@/components/ConnectionBanner'
 import { DevBypassBanner } from '@/components/DevBypassBanner'
 import { UtkozesDialog } from '@/components/UtkozesDialog'
-import { AuthProvider } from '@/lib/auth'
+import { AuthProvider, useAuth } from '@/lib/auth'
+import { applyMegjelenes, cacheMegjelenes, clearCachedMegjelenes } from '@/lib/megjelenes'
 import { queryClient } from '@/lib/queryClient'
 
 /**
@@ -78,6 +79,39 @@ function RendszerSavok(): ReactElement {
   )
 }
 
+/**
+ * A FELHASZNÁLÓ MEGJELENÉSE a <html>-en (0013). Nem renderel semmit.
+ *
+ * MIÉRT KÜLÖN KOMPONENS: az `AuthProvider` ALATT kell lennie (`useAuth`), a
+ * DOM-ot pedig effektben írjuk, nem renderelés közben.
+ *
+ * A KÉT TENGELY FÜGGETLEN, és ezért nincs egy providerbe gyúrva:
+ *   - világos/sötét → `next-themes`, `class` attribútum, ESZKÖZÖNKÉNT
+ *     (localStorage), tehát ugyanaz a felhasználó más tableten mást láthat;
+ *   - megjelenés (v3/v4) → `data-appearance`, a FELHASZNÁLÓ sorából
+ *     (`users.appearance`), tehát bárhol bejelentkezve ugyanazt kapja.
+ *
+ * A 'v4' esetén az attribútumot TÖRÖLJÜK, nem kiírjuk: a v4 a `:root`
+ * alapértelmezése, és egy `data-appearance="v4"`-hez nincs is CSS-blokk — egy
+ * kiírt, de semmit nem jelentő attribútum csak félrevezetne.
+ *
+ * KILÉPÉSKOR is törlődik (a `user` null lesz): a belépőképernyő ne a távozó
+ * kolléga kinézetét viselje, és a következő belépő se lássa egy pillanatra.
+ */
+function MegjelenesAlkalmazo(): null {
+  const { user } = useAuth()
+  const megjelenes = user?.appearance ?? null
+  useEffect(() => {
+    applyMegjelenes(megjelenes)
+    // A gyorsítótár CSAK a következő betöltés villanás-mentességét szolgálja —
+    // az igazság a szerveren van. Kilépéskor törlődik, hogy a következő belépő
+    // ne a távozó kolléga kinézetével kezdjen.
+    if (megjelenes === null) clearCachedMegjelenes()
+    else cacheMegjelenes(megjelenes)
+  }, [megjelenes])
+  return null
+}
+
 export function AppRoot({ children }: { children: ReactNode }): ReactElement {
   return (
     <ErrorBoundary FallbackComponent={ErrorFallback}>
@@ -85,6 +119,7 @@ export function AppRoot({ children }: { children: ReactNode }): ReactElement {
         <QueryClientProvider client={queryClient}>
           <BrowserRouter>
             <AuthProvider>
+              <MegjelenesAlkalmazo />
               <AuthGate>{children}</AuthGate>
             </AuthProvider>
           </BrowserRouter>

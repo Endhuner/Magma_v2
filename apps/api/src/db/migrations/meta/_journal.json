@@ -92,6 +92,13 @@
       "when": 1756425612000,
       "tag": "0012_rendeles_cimke_pillanatkep",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1756425613000,
+      "tag": "0013_megjelenes",
+      "breakpoints": true
     }
   ]
 }

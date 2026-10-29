@@ -199,8 +199,25 @@ export const NAV: NavGroup[] = [
     key: 'beallitasok',
     label: 'Beállítások',
     icon: Gear,
-    roles: A,
+    // A CSOPORT mindenkinek látszik — de CSAK a Megjelenés miatt (0013).
+    //
+    // A `visibleNav` ELŐSZÖR a csoport `roles`-át nézi, és csak utána az
+    // elemekét: `A`-val a nem-admin a Beállítások menüt egyáltalán nem látná,
+    // tehát a saját kinézetét sem tudná állítani. `ALL`-lal a csoport
+    // megjelenik, az elemszűrő viszont változatlan — a lenti nyolc elem MIND
+    // `roles: A`, tehát a nem-admin pontosan EGY elemet lát benne: a
+    // Megjelenést. (És ha az is eltűnne, az üresre szűkült csoport magától
+    // kiesik — a `visibleNav` utolsó `.filter`-e.)
+    //
+    // A valódi védelem nem itt van, hanem a `RequireRole`-ban (main.tsx) és a
+    // szerveren; ez a sor a MENÜ láthatóságáról szól.
+    roles: ALL,
     items: [
+      // A Beállítások EGYETLEN nem-admin lapja. Nincs `resource`: a lap a
+      // bejelentkezett felhasználó SAJÁT kinézetét írja, a szerver végpontja
+      // pedig a tokenből vett azonosítóval a saját sort és egyetlen oszlopot
+      // (`PATCH /auth/me/appearance`) — nincs mit mátrixszal szabályozni.
+      { path: '/beallitasok/megjelenes', label: 'Megjelenés', roles: ALL },
       { path: '/beallitasok/felhasznalok', label: 'Felhasználók', roles: A, resource: 'users' },
       { path: '/beallitasok/sablonok', label: 'Sablonok', roles: A, resource: 'templates' },
       // Írás-képernyő, a PUT /settings/:key adminjogú (CODED_CAPS.settings).

@@ -39,11 +39,20 @@ import { onSessionExpired } from '@/lib/sessionWatch'
 
 export type UserRole = (typeof userSelectSchema.shape.role.options)[number]
 
+/**
+ * A választott MEGJELENÉS (0013): 'v4' a mostani kinézet, 'v3' a v3 alap-témája.
+ * A séma-generátorból jön, mint a szerepkör — így egy új érték felvétele a
+ * `schema.ts`-ben AZONNAL fordítási hibát ad itt, ha a felület nem kezeli.
+ */
+export type Appearance = (typeof userSelectSchema.shape.appearance.options)[number]
+
 /** Amit a kliens a felhasználóról tud. PIN és e-mail SOHA nem jön ki a szerverről. */
 export interface AuthUser {
   id: string
   name: string
   role: UserRole
+  /** A választott megjelenés (0013). NEM jogosultság — csak a kinézet. */
+  appearance: Appearance
 }
 
 export type AuthStatus =
@@ -62,10 +71,25 @@ export interface AuthContextValue {
   /** Hibás belépésnél `ApiError`-t DOB (a belépőképernyő ebből számol vissza). */
   login: (userId: string, pin: string) => Promise<void>
   logout: () => Promise<void>
+  /**
+   * A SAJÁT megjelenés átállítása (0013). A szerver csak a hívó saját sorát és
+   * csak ezt az egy mezőt írja (`PATCH /auth/me/appearance`).
+   *
+   * A helyi állapotot a szerver VÁLASZÁBÓL frissítjük, nem a kért értékből:
+   * így ha a szerver mást fogadott el, a felület azt mutatja, és nem egy
+   * optimista hazugságot. A gyorsítótárat nem kell ürítenünk — a megjelenés
+   * nem befolyásolja, ki mit lát az adatból.
+   */
+  setAppearance: (appearance: Appearance) => Promise<void>
 }
 
 /** A bypass-mód ál-felhasználója. A szerveroldali bypass ugyanilyen admint ad. */
-const BYPASS_USER: AuthUser = { id: 'dev-bypass', name: 'Fejlesztői admin', role: 'admin' }
+const BYPASS_USER: AuthUser = {
+  id: 'dev-bypass',
+  name: 'Fejlesztői admin',
+  role: 'admin',
+  appearance: 'v4',
+}
 
 const AuthContext = createContext<AuthContextValue | null>(null)
 
@@ -186,9 +210,17 @@ export function AuthProvider({ children }: { children: ReactNode }): ReactElemen
     setStatus(DEV_AUTH_BYPASS ? 'bypass' : 'anon')
   }, [])
 
+  const setAppearance = useCallback(async (appearance: Appearance): Promise<void> => {
+    const valasz = await apiFetch<{ appearance: Appearance }>('/auth/me/appearance', {
+      method: 'PATCH',
+      body: { appearance },
+    })
+    setUser((elozo) => (elozo === null ? elozo : { ...elozo, appearance: valasz.appearance }))
+  }, [])
+
   const value = useMemo<AuthContextValue>(
-    () => ({ status, user, login, logout }),
-    [status, user, login, logout],
+    () => ({ status, user, login, logout, setAppearance }),
+    [status, user, login, logout, setAppearance],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

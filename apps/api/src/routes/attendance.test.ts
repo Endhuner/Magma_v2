@@ -102,6 +102,8 @@ CREATE TABLE users (
   role TEXT NOT NULL DEFAULT 'operator', notes TEXT NOT NULL DEFAULT '',
   pin_hash TEXT, active INTEGER NOT NULL DEFAULT 1, last_login_at TEXT,
   session_epoch TEXT,
+  -- 0013: a drizzle insertje beleírja az oszlopot, tehát itt is kell.
+  appearance TEXT NOT NULL DEFAULT 'v4',
   created_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE app_settings (

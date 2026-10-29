@@ -36,6 +36,23 @@ const nowDefault = sql`(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`
 export const USER_ROLES = ['admin', 'operator', 'viewer'] as const
 
 /**
+ * Felhasználónkénti MEGJELENÉS (0013).
+ *
+ *   'v4' — a mostani kinézet (ALAPÉRTELMEZETT),
+ *   'v3' — a v3 alap-témája.
+ *
+ * A v3-ban ez a `skin` oszlop volt négy értékkel, és ott az ÜRES sztring
+ * jelentette az alapot — a kódból nem derült ki, melyik az. Itt mind a kettőnek
+ * NEVE van, hogy ne kelljen kitalálni.
+ *
+ * Ez KIZÁRÓLAG megjelenés: nem jogosultság, nem hatókör, és nem befolyásolja,
+ * ki mit lát az adatból. Ezért állíthatja mindenki a SAJÁTJÁT (ld. a
+ * `PATCH /auth/me/appearance` végpontot), miközben a `/beallitasok/*` többi
+ * képernyője admin-jogú marad.
+ */
+export const APPEARANCES = ['v4', 'v3'] as const
+
+/**
  * Az audit- és lomtár-bejegyzések entitás-készlete.
  *
  * SZABÁLY: EGYETLEN halmaz (a v3-ban a DB-hint, a TS-union és a shared-készlet
@@ -177,6 +194,11 @@ export const users = sqliteTable(
     /** Tiltás törlés helyett — így az audit-napló neve rekonstruálható marad. */
     active: integer('active', { mode: 'boolean' }).notNull().default(true),
     lastLoginAt: text('last_login_at'),
+    /**
+     * A választott megjelenés (0013). Ld. `APPEARANCES`. Nem jogosultság —
+     * a saját sorában mindenki írhatja, más sorában senki.
+     */
+    appearance: text('appearance', { enum: APPEARANCES }).notNull().default('v4'),
     /**
      * A munkamenet-érvényesség alsó határa (ISO). A kilépés ide írja a mostot,
      * és az ENNÉL régebbi kiadású (`iat`) token elévül — enélkül a kilépés csak

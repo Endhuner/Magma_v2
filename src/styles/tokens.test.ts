@@ -97,6 +97,10 @@ function sorSzabaly(allapot: string, sotet: boolean): { ink?: string; mix?: numb
   return { ink, mix: mix === undefined ? undefined : Number(mix) }
 }
 
+/** A két MEGJELENÉS (0013) — a `users.appearance` értékkészlete. */
+const MEGJELENESEK = ['v4', 'v3'] as const
+type Megjelenes = (typeof MEGJELENESEK)[number]
+
 interface Tema {
   nev: string
   sotet: boolean
@@ -106,17 +110,47 @@ interface Tema {
   sorFg2: Rgb
 }
 
-function temat(sotet: boolean): Tema {
-  const alap = blokk(sotet ? /^\.dark\s*\{([^}]*)\}/m : /^:root\s*\{([^}]*)\}/m)
+/**
+ * Egy token TÉNYLEGES értéke a négy kombináció bármelyikében.
+ *
+ * MIÉRT LÁNC: a `tokens.css` négy blokkja egymásra épül, és a v3-blokkok csak
+ * a SZÍNEKET írják felül — amit nem, azt a gyengébb blokkból kapja. Ugyanazt a
+ * sorrendet kell itt leképezni, amit a böngésző kaszkádja ad, különben a
+ * mérés nem azt méri, amit a felhasználó lát:
+ *
+ *   :root  <  .dark  <  [data-appearance='v3']  <  [data-appearance='v3'].dark
+ *
+ * (A v3-világos és a `.dark` specifikussága EGYENLŐ — a forrás-sorrend dönt, és
+ * a v3-blokk van később a fájlban. A v3-sötét két osztályú, tehát mindkettőt
+ * veri. A `tokens.css` kommentje ugyanezt írja le.)
+ */
+function tokenLanc(nev: string, sotet: boolean, megjelenes: Megjelenes): string {
+  const lanc: string[] = []
+  if (megjelenes === 'v3' && sotet) {
+    lanc.push(blokk(/^:root\[data-appearance='v3'\]\.dark\s*\{([^}]*)\}/m))
+  }
+  if (megjelenes === 'v3') {
+    lanc.push(blokk(/^:root\[data-appearance='v3'\]\s*\{([^}]*)\}/m))
+  }
+  if (sotet) lanc.push(blokk(/^\.dark\s*\{([^}]*)\}/m))
+  lanc.push(blokk(/^:root\s*\{([^}]*)\}/m))
+  for (const b of lanc) {
+    const ertek = tokenBlokkbol(b, nev)
+    if (ertek !== undefined) return ertek
+  }
+  throw new Error(`Hiányzó token a láncban: --${nev} (${megjelenes}, ${sotet ? 'sötét' : 'világos'})`)
+}
+
+function temat(sotet: boolean, megjelenes: Megjelenes): Tema {
   const sorMinta = sotet ? /^\.dark \.pp-row\s*\{([^}]*)\}/m : /^\.pp-row\s*\{([^}]*)\}/m
   // A sor felülírhatja a másodlagos szövegszínt; ha nem teszi, a témáé érvényes.
   const sor = sorMinta.exec(CSS)?.[1] ?? ''
   return {
-    nev: sotet ? 'sötét' : 'világos',
+    nev: `${megjelenes} / ${sotet ? 'sötét' : 'világos'}`,
     sotet,
-    felulet: hex(kotelezoToken(alap, 'surface')),
-    fg: hex(kotelezoToken(alap, 'fg')),
-    sorFg2: hex(tokenBlokkbol(sor, 'fg-2') ?? kotelezoToken(alap, 'fg-2')),
+    felulet: hex(tokenLanc('surface', sotet, megjelenes)),
+    fg: hex(tokenLanc('fg', sotet, megjelenes)),
+    sorFg2: hex(tokenBlokkbol(sor, 'fg-2') ?? tokenLanc('fg-2', sotet, megjelenes)),
   }
 }
 
@@ -170,8 +204,13 @@ function jelvenyHatter(allapot: string, tema: Tema): Rgb {
 
 /* -------------------------------- mérés -------------------------------- */
 
+// MIND A NÉGY KOMBINÁCIÓ mérése. A v3-megjelenés más FELÜLETET ad, és az
+// állapot-tinták ugyanazok maradnak — tehát a keverés eredménye, és vele a ΔE
+// meg a kontraszt is más. Enélkül a v3-as felhasználóknál az akadálymentesség
+// ellenőrizetlen maradna, és csendben romolhatna.
+for (const megjelenes of MEGJELENESEK)
 for (const sotet of [false, true]) {
-  const tema = temat(sotet)
+  const tema = temat(sotet, megjelenes)
   const hatterek = new Map(ALLAPOTOK.map((a) => [a, sorHatter(a, tema)]))
 
   describe(`állapot-sorok — ${tema.nev} téma`, () => {

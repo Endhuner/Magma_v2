@@ -13,12 +13,25 @@ import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { eq } from 'drizzle-orm'
 import { getDb } from '../db/connection.js'
-import { users } from '../db/schema.js'
+import { APPEARANCES, users } from '../db/schema.js'
 import { verifyPin } from '../lib/passwords.js'
 import { COOKIE_NAME, sessionCookieOptions } from '../lib/authPlugin.js'
 import { requireAuth, tryAuth } from '../lib/authGuards.js'
 import { checkLockout, clearFailures, recordFailure } from '../lib/lockout.js'
 import { sendError, withBusyRetry, zodIssuesToFields } from '../lib/errors.js'
+
+/**
+ * A MEGJELENÉS beállítása — SZÁNDÉKOSAN ez az EGYETLEN mező a sémában.
+ *
+ * Ez a végpont a hívó SAJÁT sorát írja, és kizárólag ezt az egy oszlopot. Nem
+ * `.passthrough()`, nem a generált `userInsertSchema` egy szűkítése: egy
+ * kézzel kiírt, egymezős séma. Így egy jövőbeli séma-bővítés sem tud
+ * véletlenül utat nyitni ide — a hiba, amit a bizonylat-végponton egyszer már
+ * elkövettünk (a generált insert-séma MINDEN oszlopot engedett).
+ */
+const appearanceBodySchema = z
+  .object({ appearance: z.enum(APPEARANCES) })
+  .strict()
 
 const loginBodySchema = z.object({
   userId: z.string().min(1, 'Válassz felhasználót'),
@@ -137,7 +150,54 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       req.log.warn({ userId: req.user.id }, 'auth: a munkamenet felhasználója már nem aktív')
       return sendError(reply, 'AUTH', 'A felhasználó már nem aktív, jelentkezz be újra')
     }
-    return { id: row.id, name: row.name, role: row.role }
+    return { id: row.id, name: row.name, role: row.role, appearance: row.appearance }
+  })
+
+  // ------------------------------------------------------------- MEGJELENÉS
+  /**
+   * A SAJÁT megjelenés beállítása. Ez az EGYETLEN nem-admin írás a felhasználói
+   * soron, és három dolog teszi biztonságossá:
+   *
+   *  1. A `where` a TOKENBŐL vett `req.user.id` — más sorát nem lehet írni,
+   *     mert a kérés nem is tartalmaz azonosítót (nincs `userId` a sémában).
+   *  2. A `set` EGYETLEN oszlopot ír, és a séma `.strict()` — minden más mező
+   *     a kérésben ELUTASÍTÁST okoz, nem néma átengedést.
+   *  3. A megjelenés nem jogosultság és nem hatókör: nem befolyásolja, ki mit
+   *     lát az adatból. A jogosultsági mátrix sértetlen marad.
+   *
+   * NINCS `x-if-unmodified-since` kapu: a felhasználó a saját megjelenését
+   * írja, ütköző szerkesztő nincs, és egy 428 itt csak útban lenne. (A kapu a
+   * `concurrency.ts`-ben kézzel hívott segítő, nem globális hook — tehát ez
+   * kihagyás, nem feledés.)
+   *
+   * NINCS audit-bejegyzés sem: ez nem üzleti adat, és soronként naponta akár
+   * többször változhatna — a napló használhatóságát rontaná. Az `updated_at`
+   * viszont frissül, tehát a változás nyoma megmarad.
+   */
+  app.patch('/auth/me/appearance', { preHandler: requireAuth }, async (req, reply) => {
+    const parsed = appearanceBodySchema.safeParse(req.body)
+    if (!parsed.success) {
+      return sendError(reply, 'VALIDATION', 'Érvénytelen megjelenés', {
+        fields: zodIssuesToFields(parsed.error.issues),
+      })
+    }
+    const db = getDb()
+    const now = new Date().toISOString()
+    const valtozott = withBusyRetry(() =>
+      db
+        .update(users)
+        .set({ appearance: parsed.data.appearance, updatedAt: now })
+        .where(eq(users.id, req.user.id))
+        .run(),
+    )
+    // A munkamenet felhasználója eltűnhetett (inaktiválás, törlés) a token
+    // kiadása után: ilyenkor 0 sor változik, és ezt NEM hallgatjuk el.
+    if (valtozott.changes === 0) {
+      req.log.warn({ userId: req.user.id }, 'megjelenés: a munkamenet felhasználója nincs meg')
+      return sendError(reply, 'AUTH', 'A felhasználó már nem létezik, jelentkezz be újra')
+    }
+    req.log.info({ userId: req.user.id, appearance: parsed.data.appearance }, 'megjelenés beállítva')
+    return { appearance: parsed.data.appearance }
   })
 
   // ------------------------------------------------ PUBLIKUS FELHASZNÁLÓLISTA
