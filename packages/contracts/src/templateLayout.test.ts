@@ -132,6 +132,32 @@ describe('címke-ív — kitölti a lapot, és nem lóg át', () => {
     expect(css).toContain('grid-template-rows: repeat(1, 1fr)')
   })
 
+  it('BÁRMILYEN rács kitölti a lapot — a tulajdonos kimondott követelménye', () => {
+    // „ha 4x10 van oda irva akkor annyiba ha 2x2 ben akkor annyiban. ez
+    // változhat. a többi méretet is onnan kell vennie de minig ki kell
+    // tölteni az egész oldalt."
+    //
+    // A kitöltés MECHANIZMUSA a `repeat(n, 1fr)` + a lap magassága: n egyenlő
+    // sáv pontosan annyi, amennyi a lap. Ezért azt mérjük, hogy MINDEN
+    // rács-párosra a CSS ezt a hármat mondja — nem egy kiszámolt mm-értéket
+    // hasonlítunk, mert az csak ugyanazt a formulát írná le kétszer.
+    const ESETEK: Array<[number, number, Record<string, unknown>, number]> = [
+      [4, 10, {}, 296.8],
+      [2, 2, {}, 296.8],
+      [1, 1, {}, 296.8],
+      [3, 7, {}, 296.8],
+      [2, 4, { orientation: 'landscape' }, 209.8],
+      [2, 5, { marginTop: 10, marginBottom: 10 }, 276.8],
+      [1, 1, { pageSize: 'A5' }, 209.8],
+    ]
+    for (const [cols, rows, extra, ivMagas] of ESETEK) {
+      const css = labelSheetCss({ gridCols: cols, gridRows: rows, ...extra })
+      expect(css).toContain(`grid-template-columns: repeat(${cols}, 1fr)`)
+      expect(css).toContain(`grid-template-rows: repeat(${rows}, 1fr)`)
+      expect(css).toContain(`height: ${ivMagas}mm`)
+    }
+  })
+
   it('a rács-méret alapértékei és a hibás értékek kezelése', () => {
     expect(racsMeret({})).toEqual({ cols: 2, rows: 5, padH: 0, padV: 0 })
     // Nulla vagy negatív oszlop/sor értelmetlen — legalább egy.
