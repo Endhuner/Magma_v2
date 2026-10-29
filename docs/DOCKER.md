@@ -1,8 +1,12 @@
 # ProduktívPro v4 a Dockerben
 
-Ez a leírás a v4-et **az Unraid szerveren, a v3 mellé** teszi ki: külön konténer,
-külön port, külön adatkötet. A HTTPS-t a szerveren már futó **NginxProxyManager**
-adja. A v3-hoz (`magma_folyamat`) egyetlen parancs sem nyúl.
+Ez a leírás a v4-et **az Unraid szerveren, a v3 mellé** teszi ki, **a v3
+mintájára**: saját IP a `br0` hálózaton (`192.168.1.6`, a v3 a `192.168.1.5`),
+gazdagép-port leképezés nélkül, külön konténer, külön adatkönyvtár. A v3-hoz
+(`magma_folyamat`) egyetlen parancs sem nyúl.
+
+**A bemásolható parancsok sorrendje: [Létrehozás nulláról](#létrehozás-nulláról--a-teljes-parancssor).**
+Az azt követő számozott szakaszok ugyanazt részletezik, az indoklásokkal.
 
 ---
 
@@ -30,7 +34,15 @@ terminálján mérte** (`docker/elozetes-ellenorzes.sh` és kézi próbák).
 
 - **a saját seccomp-profil** — a lenti [Seccomp-próba](#2-seccomp-próba-építés-előtt)
   egy lépésben eldönti;
-- a képfájl lefordul-e a szerveren (`docker compose build`);
+- **a `br0`-s saját IP** — hogy a Docker a `192.168.1.6`-ot tényleg odaadja a
+  konténernek, és hogy a cím szabad. A v3 ugyanezen a hálózaton ül saját IP-vel,
+  tehát a **módszer** bizonyított; az, hogy a mi compose-fájlunk így kéri, nem.
+  A [0. lépés](#0-előzetes-ellenőrzés) 7. pontja méri le előre;
+- **a hoszt-elérés** (Unraid: „Host access to custom networks") — ez dönti el,
+  hogy az NginxProxyManager és a gazdagép eléri-e a saját IP-s konténert.
+  A [0. lépés](#0-előzetes-ellenőrzés) 8. pontja megmutatja, mi az állapota;
+- a képfájl lefordul-e a szerveren (`docker compose build`), és meddig tart
+  (a becsült 5–15 perc **feltevés**, nem mérés);
 - a Chromium a konténerben tényleg sandboxszal indul-e (a [4. lépés](#4-építés-és-indítás) ellenőrzése);
 - a PDF betűtípusai (a képfájl `fonts-dejavu-core` + `fonts-liberation` csomagjai);
 - az NPM-beállítás, főleg az SSE (a [5. lépés](#5-nginxproxymanager) végi próba).
@@ -43,12 +55,402 @@ terminálján mérte** (`docker/elozetes-ellenorzes.sh` és kézi próbák).
 |---|---|
 | `Dockerfile` | négylépcsős képfájl: függőségek → build → futtatási függőségek → futtatás |
 | `.dockerignore` | a build-kontextus szűrője (476 MB → 2,6 MB) |
-| `docker/docker-compose.yml` | a v4 szolgáltatás (a gazdagép `5480`-as portján, az NPM mögött) |
+| `docker/docker-compose.yml` | a v4 szolgáltatás: saját IP a `br0`-n (`192.168.1.6:5050`), gazdagép-port nélkül |
 | `docker/chromium-seccomp.json` | **célzott seccomp-profil**: a Docker alapprofilja + 2 szabály a Chromium sandboxához |
 | `docker/chromium-seccomp.alap.json` | a letöltött, változatlan Docker-alapprofil — ehhez képest `diff`-elhető |
 | `docker/chromium-seccomp.md` | a profil pontos különbsége, eredete és indoklása |
 | `docker/elozetes-ellenorzes.sh` | csak-olvasó előzetes ellenőrzés a szerveren |
 | `docker/.env.example` | a kötelező környezeti változók mintája — **titok nélkül** |
+
+---
+
+## Létrehozás nulláról — a teljes parancssor
+
+Ez a szakasz a **bemásolható parancsok** sorrendje, a Mac-oldali átvitelről a futó
+konténerig. Minden lépésnél ott van, **mi a VÁRT KIMENET** — ha más jön, ne menj
+tovább. A *miért*-eket az ezt követő számozott szakaszok tartalmazzák.
+
+A v4 a **v3 mintájára** megy: saját IP a `br0`-n (`192.168.1.6`), gazdagép-port
+leképezés nélkül. A v3 (`192.168.1.5`, `magma_folyamat`) **érintetlen** — alább
+egyetlen parancs sem nyúl hozzá.
+
+> **Jelölés:** `[MAC]` = a fejlesztői gépen, a repó gyökerében. `[UNRAID]` = az
+> Unraid webes termináljában (Terminal ikon a jobb felső sarokban), rootként.
+
+---
+
+### 0. Előzetes ellenőrzés
+
+```sh
+# [UNRAID]
+cd /mnt/user/appdata/produktivpro-v4/docker
+sh elozetes-ellenorzes.sh 192.168.1.6 br0
+```
+
+Ha ez az első telepítés, és a mappa még nincs meg, **először az 1. lépés**, aztán
+vissza ide. (A szkript csak olvas és próbál; `--rm`-es próba-konténereken kívül
+semmit nem hagy maga után.)
+
+**Várt kimenet — a lényeges sorok:**
+
+| Pont | Várt |
+|---|---|
+| 1. Docker és Compose | `compose: ... [plugin — EZ KELL]` |
+| 2. Alap-képfájl | `OK — letölthető`, `arch: amd64/linux` |
+| 3. Chromium-csomag | `Candidate: 152.0...` (nem `(none)`) |
+| 4. Névterek | `SIKER — a Chromium sandboxa működni fog` **vagy** `ELHASALT` (ez utóbbi normális az alapprofillal: a 4. lépés saját profilja ezt oldja meg) |
+| 5. Hely | legalább **3 GB** szabad (az építés átmenetileg többet eszik, mint a kész képfájl) |
+| 7. `br0` | `driver: macvlan` vagy `ipvlan`, az alhálózat tartalmazza a `192.168.1.6`-ot, és: `a 192.168.1.6 ezen a hálózaton nincs konténerhez kötve`, `nem válaszol`, nincs ARP-bejegyzés |
+| 8. Hoszt-elérés | **jegyezd fel, mit ír** — ez dönti el a 3. lépésben, hogy (a) vagy (b) üzemmód megy |
+
+**Ne menj tovább, ha:** a 7. pont szerint a `.6` foglalt (válassz másik címet, és
+mindenhol azt használd), vagy nincs `br0` nevű hálózat (akkor a neve más, pl.
+`br0.3` — azt kell a `.env`-be és a compose-ba írni).
+
+---
+
+### 1. A kód átvitele
+
+Git-távoli nincs; a forrás az SMB-megosztáson megy át, és **magán az Unraidon**
+épül (natív amd64). A Finderben: Ugrás → Kapcsolódás szerverhez →
+`smb://<unraid-név-vagy-IP>/appdata`.
+
+```bash
+# [MAC] a repó gyökerében
+git log -1 --oneline                       # jegyezd fel, melyik verzió megy át
+mkdir -p "/Volumes/appdata/produktivpro-v4"
+git archive --format=tar HEAD | tar -x -C "/Volumes/appdata/produktivpro-v4"
+```
+
+**Várt kimenet:** a `git archive` **semmit nem ír ki** — ez a siker. Ellenőrzés:
+
+```bash
+# [MAC]
+ls "/Volumes/appdata/produktivpro-v4/docker"
+# várt: .env.example  chromium-seccomp.json  docker-compose.yml  elozetes-ellenorzes.sh  (és a többi)
+```
+
+A `git archive` csak a **commitolt** fájlokat viszi: a `node_modules`, a `dist`, a
+`./data` és a `docker/.env` **nem** megy át — az utóbbi tehát a szerveren
+megmarad, nem írjuk felül a titkokat. Amit nem csinál: a gitből törölt fájlokat
+nem törli a megosztásról.
+
+---
+
+### 2. Az adatkönyvtár és a tulajdonjoga
+
+**Ez a leggyakoribb ok, amiért egy konténer nem indul el Unraidon.** A konténer
+`uid 1000` (`node`) felhasználóval fut, az új appdata-mappa viszont a gazdagépen
+`99:100` (nobody:users) tulajdonban születik.
+
+```sh
+# [UNRAID]
+mkdir -p /mnt/user/appdata/produktivpro-v4/data
+chown -R 1000:1000 /mnt/user/appdata/produktivpro-v4/data
+ls -ld /mnt/user/appdata/produktivpro-v4/data
+```
+
+**Várt kimenet** (a dátum és a pontos mód eltérhet, a `1000 1000` a lényeg):
+
+```
+drwxr-xr-x 2 1000 1000 6 Oct 29 10:00 /mnt/user/appdata/produktivpro-v4/data
+```
+
+**Hiba, ha** `99 100` vagy `nobody users` áll ott — akkor a `chown` nem futott le.
+
+---
+
+### 3. A `.env` és a JWT-titok
+
+```sh
+# [UNRAID]
+cd /mnt/user/appdata/produktivpro-v4/docker
+cp .env.example .env
+openssl rand -hex 48
+```
+
+**Várt kimenet:** egy 96 karakteres hexa sor, pl.
+`3f9a...` — ez megy a `.env` `JWT_SECRET` sorába. (Ha ezt később lecseréled,
+mindenki kijelentkezik, de az adat sértetlen.)
+
+```sh
+# [UNRAID]
+nano .env      # szerkesztés; mentés: Ctrl+O, Enter, kilépés: Ctrl+X
+```
+
+**Amit ki kell tölteni:**
+
+| Sor | Érték |
+|---|---|
+| `JWT_SECRET` | a fenti generált hexa sor |
+| `V4_IP` | `192.168.1.6` (vagy amit a 0. lépésben szabadnak találtál) |
+| `V4_DATA_DIR` | `/mnt/user/appdata/produktivpro-v4/data` |
+| `SEED_ADMIN_NAME` / `SEED_ADMIN_PIN` | **vedd le a kommentjelet**, és adj egy 4–8 jegyű PIN-t. Üresen hagyni TILOS: az üres érték érvénytelen, és a szerver MINDEN induláskor elhasal rajta |
+| `CORS_ORIGIN` + `COOKIE_SECURE` | **a két üzemmód közül válassz** — lásd mindjárt |
+
+#### A két üzemmód: (a) sima HTTP vagy (b) HTTPS az NPM-mel
+
+A v4 a saját IP-jén **sima HTTP-t** szolgál a `http://192.168.1.6:5050` címen
+(a `:5050` okát a [9. szakasz](#9-amit-tudni-kell-a-konténerről) „Port" pontja
+mondja ki). Innen két út van, és **a `.env` két sora együtt dönt**:
+
+**(a) sima HTTP, pontosan mint a v3** — a `.env`-ben:
+
+```sh
+#CORS_ORIGIN=https://produktivpro.ironicon.local
+#COOKIE_SECURE=true
+CORS_ORIGIN=http://192.168.1.6:5050
+COOKIE_SECURE=false
+```
+
+- A böngésző közvetlenül a `http://192.168.1.6:5050`-et nyitja. Nincs
+  tanúsítvány, nincs NPM, nincs macvlan-elérési kérdés.
+- **ÁRA:** a munkamenet-süti és minden adat **titkosítatlanul utazik a helyi
+  hálózaton**. Aki a hálózatra (wifire!) fel tud csatlakozni, kiolvashatja a
+  sütit, és azzal be tud lépni. Tudatos kompromisszum, nem hiba — a v3 ma így megy.
+- A szerver **elindul**, de figyelmeztet, és a `/api/v1/ready` ettől kezdve
+  `degraded` lesz (`"cookie": "COOKIE_SECURE=false production-ben"`). Működik, de
+  a készenlét többé nem `ok`, tehát egy *valódi* hibát is könnyebb benne elnézni.
+
+**(b) HTTPS az NginxProxyManagerrel** — ez a `.env.example` alapértéke:
+
+```sh
+CORS_ORIGIN=https://produktivpro.ironicon.local
+COOKIE_SECURE=true
+```
+
+- Az NPM egy **névre** állít ki tanúsítványt, és a `http://192.168.1.6:5050`-re
+  továbbít (NPM *Forward Hostname/IP* = `192.168.1.6`, *Forward Port* = `5050`).
+  A beállítás részletei: [5. szakasz](#5-nginxproxymanager).
+- A `CORS_ORIGIN` **az NPM https-címe**, pontosan úgy, ahogy a böngészőbe írod.
+- **FELTÉTEL:** az NPM-nek el kell érnie a saját IP-s konténert. Ha az NPM a
+  gazdagép `bridge` hálózatán van, ehhez az Unraidon be kell kapcsolni:
+  *Settings → Docker → „Host access to custom networks" = Enabled* (a Docker
+  leállítását kéri, ami **a v3-at is újraindítja** — ne műhelyidőben). E nélkül
+  **502 Bad Gateway**. A 0. lépés 8. pontja megmutatta, hogy ez most be van-e.
+
+**`COOKIE_SECURE=true` + sima HTTP = BELÉPNI SEM LEHET.** A böngésző a `Secure`
+sütit nem-HTTPS kapcsolaton **el sem tárolja**: a bejelentkezés „sikerül", aztán a
+következő kérésnél azonnal kidob. Ezért tartozik a két sor párban össze.
+
+---
+
+### 4. Seccomp-próba a MI profilunkkal
+
+A Chromium sandboxa jogosulatlan user-névteret nyit, amit a Docker alapprofilja
+tilt (ez a szerveren **mérve** van). A megoldás a célzott
+`docker/chromium-seccomp.json`. Ez a blokk egy lépésben bizonyít kettőt: a
+feltétel teljesül, és a szűrő **nincs** kikapcsolva.
+
+```sh
+# [UNRAID]
+cd /mnt/user/appdata/produktivpro-v4/docker
+P="$PWD/chromium-seccomp.json"; K=node:24-bookworm-slim
+docker run --rm --user 1000:1000 --security-opt seccomp="$P" $K sh -c 'unshare -U true' \
+  && echo "1. SIKER" || echo "1. HIBA"
+docker run --rm --user 1000:1000 --security-opt seccomp="$P" $K sh -c 'unshare -U -m true' \
+  && echo "2. HIBA (túl laza)" || echo "2. TILTVA"
+```
+
+**Várt kimenet — pontosan ez a két sor:**
+
+```
+1. SIKER
+2. TILTVA
+```
+
+A teljes, négy próbából álló változat és az eredmények olvasata:
+[2. szakasz](#2-seccomp-próba-építés-előtt). **Ne építs, ha az 1. HIBA** vagy a
+2. átment — küldd vissza a kimenetet.
+
+---
+
+### 5. Építés és indítás
+
+```sh
+# [UNRAID]
+cd /mnt/user/appdata/produktivpro-v4/docker
+docker compose up -d --build
+```
+
+**Az első építés 5–15 perc** (FELTEVÉS: nem mértük; `npm ci` kétszer, egy Vite- és
+egy tsc-build, plusz a Chromium-csomag apt-ből — kb. 400 MB letöltés). Nem fagyott
+le: a kimenet lépcsőnként halad. A későbbi építések a gyorsítótárból pár percesek.
+
+**Várt kimenet a végén:**
+
+```
+ ✔ Container produktivpro-v4  Started
+```
+
+Majd:
+
+```sh
+# [UNRAID]
+docker compose ps
+```
+
+**Várt:** egy sor, `produktivpro-v4`, státusz `Up ... (health: starting)`, és
+40–60 másodperc múlva `Up ... (healthy)`. A `PORTS` oszlop **üres** — ez így
+helyes: saját IP-n nincs gazdagép-port.
+
+**Ha `Restarting` vagy `Exited`:** `docker compose logs app` — és a
+[9. lépés](#9-hibaelhárítás-az-első-indításnál) táblája.
+
+---
+
+### 6. Ellenőrzés
+
+Mind a négy parancs a konténeren **BELÜLRŐL** hív (`127.0.0.1`). Ez szándékos: a
+gazdagép a saját IP-s konténert alapból nem éri el, tehát a gazdagépről `curl`-lel
+akkor sem jönne válasz, ha minden rendben van.
+
+```sh
+# [UNRAID]
+cd /mnt/user/appdata/produktivpro-v4/docker
+
+# a) napló — az utolsó 40 sor
+docker compose logs --tail 40 app
+
+# b) a seccomp-profil tényleg rajta van (NEM unconfined, NEM üres)
+docker inspect produktivpro-v4 --format '{{json .HostConfig.SecurityOpt}}' | cut -c1-60
+
+# c) a szűrő él a folyamaton
+docker compose exec app grep '^Seccomp:' /proc/1/status
+
+# d) élet-jel
+docker compose exec app node -e "fetch('http://127.0.0.1:5050/api/v1/health').then(r=>r.text()).then(console.log)"
+
+# e) készenlét — ez a részletes
+docker compose exec app node -e "fetch('http://127.0.0.1:5050/api/v1/ready').then(r=>r.json()).then(d=>console.log(JSON.stringify(d,null,1)))"
+
+# f) a Chromium sandboxszal elindul-e (a PDF-nyomtatás ezen áll)
+docker compose exec app sh -c 'chromium --headless --disable-gpu --dump-dom about:blank >/dev/null 2>/tmp/cr.log && echo OK || { echo HIBA; grep -i sandbox /tmp/cr.log; }'
+
+# g) a konténer tényleg a tervezett IP-t kapta
+docker inspect produktivpro-v4 --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}'
+```
+
+**Várt kimenet:**
+
+| | Várt |
+|---|---|
+| a) | a végén `szerver figyel`-szerű sor; `[auth] JWT-titok` figyelmeztetés rendben van. **Hiba:** bármilyen `errors` + azonnali leállás |
+| b) | `["seccomp={\"defaultAction\":\"SCMP_ACT_ERRNO\"` — a `\"` jelek a docker írásmódja, **nem** hiba. **Hiba:** `[]`, `null` vagy `unconfined` |
+| c) | `Seccomp: 2` (a `0` azt jelentené: nincs szűrő) |
+| d) | `{"status":"ok", ...}` |
+| e) | `"status": "ok"` — **vagy** `"degraded"` a `cookie` okkal, ha az (a) üzemmódot választottad. **Bármi más degraded ok**: olvasd el a `checks` mezőt, az megmondja, mi |
+| f) | `OK`, és **nincs** „No usable sandbox" |
+| g) | `192.168.1.6` |
+
+Ha a hoszt-elérés be van kapcsolva (0. lépés, 8. pont), **ráadásként** a
+gazdagépről is próbálható: `curl -sS http://192.168.1.6:5050/api/v1/health`.
+Ha ez időtúllépéssel elhal, de a d) pont `ok`-ot ad, akkor **nem az alkalmazás a
+hibás**, hanem a macvlan-elérés.
+
+---
+
+### 7. Az első belépés
+
+A cím attól függ, melyik üzemmódot választottad a 3. lépésben:
+
+- **(a)** `http://192.168.1.6:5050`
+- **(b)** az NPM https-címe (pl. `https://produktivpro.ironicon.local`)
+
+Belépés: a `.env`-ben megadott `SEED_ADMIN_NAME` + `SEED_ADMIN_PIN`. A bootstrap
+**csak üres felhasználótáblánál** fut le, tehát ez egyszeri alkalom.
+
+**Amit RÖGTÖN a belépés után:**
+
+1. **Cseréld le az admin PIN-t a felületen.** A `.env`-ben lévő PIN
+   titkosítatlan szövegként a lemezen van.
+2. Utána **vedd ki a `.env`-ből** a `SEED_ADMIN_NAME` és `SEED_ADMIN_PIN` sorokat
+   (kommentezd ki), és `docker compose up -d`. Innentől a két sor csak kockázat:
+   ha az adatbázis valaha kiürülne, visszahozná a régi PIN-t.
+3. Ellenőrizd a **PDF-nyomtatást** egy valódi szállítólevéllel. A 6. f) pont csak
+   azt bizonyítja, hogy a Chromium elindul — azt nem, hogy a nyomtatott oldalon jó
+   a magyar ékezet (`ő`, `ű`). Ha négyzetek jönnek, a betűtípus hiányzik, nem a
+   sandbox a baj.
+4. Ellenőrizd az **élő frissítést**: két böngészőablak ugyanazzal a listával, az
+   egyikben módosíts. (b) üzemmódban ehhez az NPM-ben kell az SSE-pufferelés
+   kikapcsolása — [5.3 szakasz](#53-advanced-fül-az-sse-pufferelésének-kikapcsolása).
+5. Nézd meg, hogy a **mentés** elkészült-e (alapból napi kétszer):
+   `ls -l /mnt/user/appdata/produktivpro-v4/data/backups`.
+
+---
+
+### 8. Frissítés új verzióra, és visszaállás
+
+```bash
+# [MAC] az új commit átvitele — ugyanaz, mint az 1. lépés
+git log -1 --oneline
+git archive --format=tar HEAD | tar -x -C "/Volumes/appdata/produktivpro-v4"
+```
+
+```sh
+# [UNRAID]
+cd /mnt/user/appdata/produktivpro-v4/docker
+
+# 1. MENTÉS ELŐBB — a migrációkat nem lehet visszafelé görgetni
+docker compose stop app
+tar czf /mnt/user/appdata/v4-adat-$(date +%Y%m%d-%H%M).tar.gz \
+  -C /mnt/user/appdata/produktivpro-v4/data .
+
+# 2. a verziócímkés képfájl (hogy legyen mire visszaállni)
+docker compose build
+docker tag produktivpro-v4:latest produktivpro-v4:4.32.0
+
+# 3. indítás
+docker compose up -d
+docker compose logs -f app       # a migrációk induláskor futnak le
+```
+
+**Várt kimenet:** a naplóban a migrációk sorai, majd a szokásos indulás. Utána a
+6. lépés e) pontja `ok`-ot (vagy a megszokott `degraded`-et) ad.
+
+**Visszaállás az előzőre:**
+
+```sh
+# [UNRAID]
+cd /mnt/user/appdata/produktivpro-v4/docker
+docker images produktivpro-v4            # a meglévő címkék
+nano .env                                # V4_IMAGE_TAG=4.31.4
+docker compose up -d --no-build
+```
+
+**Fontos:** a régebbi képfájl a régebbi **kódot** hozza vissza, az adatbázis
+viszont már az újabb **séma** szerint áll. Ha az új verzió migrációt hozott, a
+visszaállás önmagában nem elég — a mentést is vissza kell tölteni:
+
+```sh
+# [UNRAID]  VISSZATÖLTÉS — a meglévő adatot FELÜLÍRJA
+cd /mnt/user/appdata/produktivpro-v4/docker
+docker compose stop app
+cd /mnt/user/appdata/produktivpro-v4/data
+rm -rf ./* ./.[!.]*
+tar xzf /mnt/user/appdata/v4-adat-ÉÉÉÉHHNN-ÓÓPP.tar.gz -C .
+chown -R 1000:1000 /mnt/user/appdata/produktivpro-v4/data
+cd /mnt/user/appdata/produktivpro-v4/docker && docker compose start app
+```
+
+A `.jwt_secret` is visszakerül, tehát a belépések érvényben maradnak.
+A `.tar.gz` menjen le a szerverről is — egy elromlott lemez a szerveren lévő
+mentést is elviszi.
+
+---
+
+### 9. Hibaelhárítás az első indításnál
+
+| Amit látsz | Mi az oka | A javítás |
+|---|---|---|
+| `docker compose ps` → `Restarting`, a naplóban **„a DATA_DIR nem írható"** vagy `EACCES /data` | a 2. lépés `chown`-ja kimaradt, vagy a mappa `99:100` tulajdonban van | `chown -R 1000:1000 /mnt/user/appdata/produktivpro-v4/data`, majd `docker compose up -d` |
+| a konténer el sem indul, a naplóban **„SEED_ADMIN_PIN érvénytelen"** | a `.env`-ben ott a `SEED_ADMIN_PIN=` sor, **üres értékkel**. Az üres érték nem „nincs megadva", hanem érvénytelen (mérve) | írj be egy 4–8 jegyű számot, **vagy** kommentezd ki a sort teljesen |
+| `docker compose up` → **„network br0 declared as external, but could not be found"** | a hálózat neve nem `br0` (VLAN esetén `br0.3`), vagy nincs létrehozva | `docker network ls` → a tényleges nevet írd a `docker-compose.yml` `networks:` blokkjába (két helyen: a szolgáltatásnál és a fájl végén) |
+| `up -d` → **„Address already in use"** vagy a `.6`-on más gép válaszol | a `V4_IP` foglalt | a 0. lépés 7. pontja megmutatja, mi ül rajta; válassz másik szabad címet, és írd át a `.env` `V4_IP`-jét **és** a `CORS_ORIGIN`-t |
+| a belépés „sikerül", aztán **azonnal kidob** | `COOKIE_SECURE=true`, de sima HTTP-n jöttél (vagy a `CORS_ORIGIN` nem **pontosan** az a cím, amit a böngészőbe írtál — a port is számít) | vagy a (b) utat vidd végig (NPM + https), vagy állj át az (a)-ra: `COOKIE_SECURE=false` + `CORS_ORIGIN=http://192.168.1.6:5050` |
+| az NPM-es cím **502 Bad Gateway** | az NPM nem éri el a saját IP-s konténert (macvlan) | *Settings → Docker → „Host access to custom networks" = Enabled* (a Docker leállítását kéri, a v3-at is újraindítja), **vagy** tedd az NPM-et is a `br0`-ra saját IP-vel, **vagy** válaszd az (a) utat |
+| a PDF-nyomtatás 503, a naplóban **„No usable sandbox"** | a seccomp-profil nem jutott érvényre | 6. b)–c) pont. **Ne** nyúlj a `--no-sandbox`-hoz, az `unconfined`-hoz, a `SYS_ADMIN`-hoz — küldd vissza a kimenetet |
+| az építés **„no space left on device"**-szal áll meg | a Docker-lemez megtelt (7,6 GB volt szabad) | `docker system df`, majd `docker builder prune`. A **más** képfájlokhoz (v3, tir3) ne nyúlj: az `image prune -a` azokat is elvinné |
 
 ---
 
@@ -163,16 +565,22 @@ cp .env.example .env
 # A JWT-titok — enélkül production-ben el sem indul:
 openssl rand -hex 48
 
-# Írd be a .env-be: JWT_SECRET, CORS_ORIGIN, SEED_ADMIN_PIN, (V4_HTTP_PORT)
+# Írd be a .env-be: JWT_SECRET, V4_IP, V4_DATA_DIR, SEED_ADMIN_PIN,
+#                   CORS_ORIGIN + COOKIE_SECURE (a kettő PÁRBAN — ld. lent)
 nano .env
 ```
 
-- `CORS_ORIGIN` = **az NPM-es https-cím**, pontosan úgy, ahogy a böngészőbe írod
-  (pl. `https://produktivpro-v4.otthon`). Nem az `5480`-as port.
-- `V4_HTTP_PORT` alapból `5480`. **Nem ütközik a v3-mal**: a `magma_folyamat` a
-  `br0` macvlanon **saját IP-n** (`192.168.1.5`) a 80-as porton szolgál, és
-  gazdagép-port leképezése nincs. Az előzetes ellenőrző szkript 5. pontja
-  (`sh elozetes-ellenorzes.sh 5480`) megmutatja, szabad-e a port.
+- `CORS_ORIGIN` **és** `COOKIE_SECURE` együtt dönti el az üzemmódot. A két út
+  pontos leírása, az árukkal együtt: [a 3. lépés](#a-két-üzemmód-a-sima-http-vagy-b-https-az-npm-mel).
+  Röviden: **(b)** `https://<npm-név>` + `COOKIE_SECURE=true`, vagy **(a)**
+  `http://192.168.1.6:5050` + `COOKIE_SECURE=false`. A `true` és a sima HTTP
+  együtt azt jelenti, hogy **belépni sem lehet**.
+- `V4_IP` alapból `192.168.1.6`. **Nem ütközik a v3-mal**: a `magma_folyamat` a
+  `br0` macvlanon a `192.168.1.5`-ön ül, és gazdagép-portot egyik sem foglal. Az
+  előzetes ellenőrző szkript 7. pontja (`sh elozetes-ellenorzes.sh 192.168.1.6`)
+  megmutatja, szabad-e a cím.
+- `V4_DATA_DIR` = `/mnt/user/appdata/produktivpro-v4/data` — e nélkül a compose
+  szándékosan hibával megáll.
 
 Az első belépés a `SEED_ADMIN_NAME` + `SEED_ADMIN_PIN` párossal megy. **Utána
 cseréld le a PIN-t a felületen, és vedd ki a két sort a `.env`-ből** — a bootstrap
@@ -227,8 +635,8 @@ Az NPM webfelületén: **Hosts → Proxy Hosts → Add Proxy Host**.
 |---|---|
 | Domain Names | a v4 neve a helyi hálózaton, pl. `produktivpro-v4.otthon`. A névnek a helyi DNS-ben (router / Pi-hole) **az Unraid IP-jére** kell mutatnia, ahol az NPM hallgat |
 | Scheme | `http` |
-| Forward Hostname / IP | **az Unraid gazdagép LAN-IP-je** — nem `192.168.1.5` (az a v3), és nem a konténernév (az NPM más Docker-hálózaton van) |
-| Forward Port | `5480` (vagy a `V4_HTTP_PORT` értéke) |
+| Forward Hostname / IP | **`192.168.1.6`** — a v4 konténer SAJÁT IP-je a `br0`-n (a `V4_IP`). Nem a gazdagép IP-je, nem `192.168.1.5` (az a v3), és nem a konténernév (az NPM más Docker-hálózaton van) |
+| Forward Port | `5050` — a konténeren belüli port (a `PORT`), nem 80: ld. a [9. szakasz](#9-amit-tudni-kell-a-konténerről) „Port" pontját |
 | Cache Assets | ki |
 | Block Common Exploits | be |
 | Websockets Support | ki — az SSE nem websocket, ez nem segít rajta |
@@ -325,10 +733,19 @@ naplójában ott a sor.
 3. Két böngészőablak ugyanazzal a listával: az egyikben módosítasz, a másik 1–2
    mp-en belül frissül.
 
-**502 Bad Gateway:** az NPM nem éri el a `<unraid-IP>:5480`-at. Ellenőrizd, hogy a
-konténer fut (`docker compose ps`), és hogy az NPM konténere nem a `br0`
-macvlanon van-e. Macvlanról a gazdagép saját IP-je alapból nem érhető el (Unraid:
-*Settings → Docker → Host access to custom networks*).
+**502 Bad Gateway:** az NPM nem éri el a `192.168.1.6:5050`-et. Ez a saját IP-s
+(macvlan) felállás **legvalószínűbb első hibája**. Ellenőrizd:
+
+1. fut-e a konténer (`docker compose ps` → `healthy`), és belülről válaszol-e
+   (a [6. lépés](#6-ellenőrzés) d) pontja). Ha igen, nem az alkalmazás a hibás;
+2. **melyik hálózaton van az NPM** —
+   `docker inspect <npm-konténer> --format '{{json .NetworkSettings.Networks}}'`.
+   Ha `bridge`-en van, akkor a macvlanos `192.168.1.6`-ot alapból **nem látja**;
+3. a megoldás ekkor: *Settings → Docker → „Host access to custom networks" =
+   Enabled* (a Docker leállítását kéri, ami **a v3-at is újraindítja** — ne
+   műhelyidőben), **vagy** tedd az NPM-et is a `br0`-ra saját IP-vel, **vagy**
+   hagyd el a proxyt, és menj sima HTTP-vel, ahogy a v3
+   ([(a) üzemmód](#a-két-üzemmód-a-sima-http-vagy-b-https-az-npm-mel)).
 
 ---
 
@@ -402,45 +819,50 @@ A meglévő címkék listája: `docker images produktivpro-v4`.
 
 ---
 
-## 8. Az adatkötet mentése és visszatöltése
+## 8. Az adat mentése és visszatöltése
 
-Minden perzisztens állomány egyetlen kötetben van (`produktivpro-v4_adat`,
-a konténerben `/data`): a SQLite, a mentések, a `.jwt_secret` és a PDF-archívum.
-A képfájlban **nincs adat** — újraépítés nem törli.
+Minden perzisztens állomány **egyetlen gazdagép-mappában** van
+(`/mnt/user/appdata/produktivpro-v4/data`, a konténerben `/data`): a SQLite, a
+mentések, a `.jwt_secret` és a PDF-archívum. A képfájlban **nincs adat** —
+újraépítés nem törli. Mivel ez az Unraid appdata-mappája, a beépített
+appdata-mentés is látja.
 
 Az alkalmazás magától is ment (`BACKUP_ENABLED=true`, alapból napi kétszer),
-a `/data/backups` mappába. Az alábbi a kötet **teljes** mentése, a mentések
-mentését is beleértve.
+a `/data/backups` mappába. Az alábbi a **teljes** mentés, a mentések mentését is
+beleértve. Csatolt könyvtár, tehát nem kell hozzá segéd-konténer: sima `tar`.
 
 ### Mentés (a konténer álljon meg a konzisztens másolathoz)
 
 ```sh
 cd /mnt/user/appdata/produktivpro-v4/docker
 docker compose stop app
-docker run --rm \
-  -v produktivpro-v4_adat:/data:ro \
-  -v "$PWD":/mentes \
-  alpine tar czf /mentes/v4-adat-$(date +%Y%m%d-%H%M).tar.gz -C /data .
+tar czf /mnt/user/appdata/v4-adat-$(date +%Y%m%d-%H%M).tar.gz \
+  -C /mnt/user/appdata/produktivpro-v4/data .
 docker compose start app
+ls -lh /mnt/user/appdata/v4-adat-*.tar.gz      # várt: nem nulla méretű fájl
 ```
 
-A `.tar.gz` menjen le a szerverről is — egy elromlott lemez a szerveren lévő
-mentést is elviszi.
+A `.tar.gz` **a produktivpro-v4 mappán KÍVÜL** készül, különben a következő
+mentés a sajátjába csomagolná bele magát. És menjen le a szerverről is — egy
+elromlott lemez a szerveren lévő mentést is elviszi.
 
 ### Visszatöltés
 
 ```sh
 cd /mnt/user/appdata/produktivpro-v4/docker
 docker compose stop app
-docker run --rm \
-  -v produktivpro-v4_adat:/data \
-  -v "$PWD":/mentes \
-  alpine sh -c "rm -rf /data/* /data/.[!.]* ; tar xzf /mentes/v4-adat-ÉÉÉÉHHNN-ÓÓPP.tar.gz -C /data"
-docker compose start app
+cd /mnt/user/appdata/produktivpro-v4/data
+rm -rf ./* ./.[!.]*                            # a meglévő adat ELVESZIK
+tar xzf /mnt/user/appdata/v4-adat-ÉÉÉÉHHNN-ÓÓPP.tar.gz -C .
+chown -R 1000:1000 /mnt/user/appdata/produktivpro-v4/data
+cd /mnt/user/appdata/produktivpro-v4/docker && docker compose start app
 docker compose logs -f app
 ```
 
-A `.jwt_secret` is visszakerül, tehát a belépések is érvényben maradnak.
+A `chown` azért van benne, mert a `tar` a gazdagépen rootként futott: a
+visszatöltött fájlok tulajdonosa különben `root` lenne, és a konténer (uid 1000)
+nem tudna írni. A `.jwt_secret` is visszakerül, tehát a belépések érvényben
+maradnak.
 
 ---
 
@@ -466,11 +888,13 @@ A pontos javítás-verzió nincs beégetve. Ha rögzíteni akarod:
 docker build --build-arg NODE_IMAGE=node:24.10.0-bookworm-slim -t produktivpro-v4:4.31.2 ..
 ```
 
-**Nem-root.** A folyamat a `node` felhasználóként fut. A `/data` a képfájlban
-`node:node` tulajdonban van, ezért egy **üres, névvel ellátott kötet** a jó
-jogosultságokat örökli. Ha valaha bind-mountra váltanál (`/mnt/user/appdata/...`),
-a mappát a gazdagépen kell a megfelelő UID-re állítani, különben a szerver
-„nem írható a DATA_DIR" hibával áll meg.
+**Nem-root.** A folyamat a `node` felhasználóként fut (uid 1000). Az adat
+**csatolt könyvtárban** (bind mount) van, nem Docker-kötetben, ezért a
+jogosultságot a képfájl NEM tudja megadni: a gazdagép-mappát kell `1000:1000`-re
+állítani ([2. lépés](#2-az-adatkönyvtár-és-a-tulajdonjoga)), különben a szerver
+„nem írható a DATA_DIR" hibával áll meg. (Egy üres, névvel ellátott kötet örökölte
+volna a képfájl `node:node` tulajdonát — de akkor az Unraid appdata-mentése nem
+látná az adatot, ezért nem azt választottuk.)
 
 **A Chromium sandboxa bekapcsolva marad.** A nyomtatott HTML a kliens törzséből
 jön, tehát nem megbízható tartalom (ezt a `pdfEngine.ts` ki is mondja). A
@@ -496,9 +920,33 @@ magyar ékezetet (`ő`, `ű` is). Ha a nyomtatott szállítólevélen mégis né
 jelennének meg, az a jel, hogy egy sablon olyan betűtípust kér, ami nincs a
 képfájlban — vagy tedd be, vagy írd át a sablon `styles` mezőjét.
 
-**Az `5480`-as port sima HTTP**, és a LAN-ról közvetlenül is elérhető. Belépni
-rajta nem lehet (a Secure cookie-t a böngésző HTTP-n eldobja), de a böngészőben
-mindig az NPM-es https-címet használd.
+**Hálózat: saját IP a `br0`-n, mint a v3.** A konténer a `192.168.1.6`-ot kapja
+(`V4_IP`), gazdagép-port leképezés **nincs**. Két következménye van:
+
+- a LAN-ról közvetlenül elérhető (`http://192.168.1.6:5050`), semmilyen Unraid-
+  porttal nem ütközik;
+- a **gazdagép** viszont alapból **nem** éri el (macvlan — Unraid: *Settings →
+  Docker → „Host access to custom networks"*). Ezért hív minden ellenőrzésünk
+  `docker compose exec`-kel, a konténeren belülről, és ezért lehet 502 az NPM-es
+  út, ha az NPM a `bridge`-en van.
+
+**Port: miért `5050`, és nem `80`, mint a v3-ban.** A folyamat nem-root
+felhasználóként fut (`USER node`, uid 1000), és **1024 alatti portot csak root
+vagy `CAP_NET_BIND_SERVICE` nyithat**. A képfájlban egyik sincs, és a compose sem
+ad képességet (ellenőrizve: a `Dockerfile`-ban nincs `setcap`, a compose-ban nincs
+`cap_add` és nincs `sysctl`). A 80-as port tehát háromféleképpen volna elérhető —
+`user: root`, `cap_add: NET_BIND_SERVICE`, vagy
+`sysctl: net.ipv4.ip_unprivileged_port_start=0` —, és **mindhárom ára valódi**
+(root-ként futó alkalmazás, extra képesség, illetve a konténer port-védelmének
+kikapcsolása), a haszna pedig csak egy szebb URL. Ezért marad az `5050`, és a
+címben ott a port. A tabletek kedvencek közé mentett linkjében egyszer szerepel,
+utána senki nem írja be kézzel.
+
+**A `5050` sima HTTP.** `COOKIE_SECURE=true` mellett közvetlenül rajta **belépni
+sem lehet** (a böngésző a Secure sütit HTTP-n el sem tárolja) — akkor a böngésző
+mindig az NPM https-címét kapja. Ha a sima HTTP-s **(a) üzemmód** megy
+(`COOKIE_SECURE=false`), akkor ez az egyetlen cím, és a süti titkosítatlanul
+utazik: a két út összevetése [a 3. lépésnél](#a-két-üzemmód-a-sima-http-vagy-b-https-az-npm-mel).
 
 **Napló.** Konténerenként legfeljebb 3 × 10 MB (`json-file` korlát), tehát a
 napló nem tudja megenni a lemezt.
@@ -518,7 +966,12 @@ látszik. Ez az **élet**-jel; az üzemi **készenlét** a `/api/v1/ready` (4. p
 
 - A v3 konténeréhez (`magma_folyamat`), portjához, köteteihez semmilyen parancs.
 - A `docker/.env` fájlhoz gitben: titkot tartalmaz, a `.gitignore` kizárja.
-- A `COOKIE_SECURE=true`-hoz: ha ezt kikapcsolod „mert így egyszerűbb", a
-  session-cookie titkosítatlan kapcsolaton is elmegy.
+- A `COOKIE_SECURE`-hoz **félvállról**. Két jogos üzemmód van, és mindkettőnek
+  megvan az ára (ld. [a 3. lépés](#a-két-üzemmód-a-sima-http-vagy-b-https-az-npm-mel)):
+  `true` + NPM-es HTTPS, vagy `false` + sima HTTP, ahol a munkamenet-süti
+  **titkosítatlanul utazik a LAN-on**. Amit nem szabad: `true`-t hagyni sima
+  HTTP-s címmel (akkor belépni sem lehet), vagy `false`-ra állítani azért, hogy
+  egy *más* okból nem működő bejelentkezés „elinduljon".
+- A `V4_IP`-hez a v3 címével (`192.168.1.5`): az a `magma_folyamat`.
 - A `security_opt` sorhoz: az `unconfined` vagy a sor törlése nem „javítás". Az
   első a teljes szűrőt kikapcsolja, a második a Chromium sandboxát töri el.

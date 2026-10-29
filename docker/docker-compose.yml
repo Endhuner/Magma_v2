@@ -1,14 +1,20 @@
-# ProduktívPro v4 — Unraid, a v3 MELLETT.
+# ProduktívPro v4 — Unraid, a v3 MELLETT, a v3 MINTÁJÁRA.
 #
 # A v3 (`magma_folyamat`) ÉRINTETLEN: külön projektnév, külön konténernév, külön
-# kötet, külön gazdagép-port. Ez a fájl a v3-hoz semmilyen módon nem nyúl.
+# adatkönyvtár, külön IP. Ez a fájl a v3-hoz semmilyen módon nem nyúl.
+#
+# A v3 mintája: a konténer a `br0` hálózaton SAJÁT IP-t kap (a v3: 192.168.1.5,
+# a v4: 192.168.1.6), és gazdagép-port leképezés NINCS. Innen a két következmény,
+# amit a `networks:` blokknál lent részletesen kiírtunk:
+#   - nincs port-ütközés senkivel (nem a gazdagép portjait osztjuk),
+#   - a GAZDAGÉP alapból NEM éri el ezt az IP-t (macvlan — Unraid: „Host access
+#     to custom networks"), tehát a gazdagépről `curl`-lel sem.
 #
 # Használat (ebből a mappából):
 #   cp .env.example .env     # majd töltsd ki — a titkokat is
 #   docker compose up -d --build
 #
-# A HTTPS-t a szerveren MÁR futó NginxProxyManager adja — ld. docs/DOCKER.md
-# „NginxProxyManager". Saját proxy ebben a fájlban szándékosan nincs.
+# Lépésenkénti parancssor a nulláról: docs/DOCKER.md „Létrehozás nulláról".
 #
 # A `name` a compose-projekt neve: ettől nem keveredik semmi a v3 projektjével.
 # Docker-KÖTET nincs: az adat csatolt könyvtárban él (`V4_DATA_DIR`), hogy az
@@ -51,15 +57,36 @@ services:
     # azért is szerepelnek, hogy egy helyen lehessen látni, mi az elvárt üzemmód.
     environment:
       NODE_ENV: production
-      # 0.0.0.0 — a konténeren belül muszáj, különben a közzétett port nem éri el.
+      # 0.0.0.0 — a konténeren belül muszáj, különben a saját IP-n sem hallgat.
       HOST: 0.0.0.0
-      # Konténeren BELÜLI port. A gazdagépen a lenti `ports` teszi elérhetővé.
+      # A PORT a konténer SAJÁT IP-jén lévő port: a cím http://<V4_IP>:5050.
+      #
+      # MIÉRT NEM 80, ahogy a v3-ban? A konténer nem-root felhasználóval fut
+      # (Dockerfile `USER node`, uid 1000), és 1024 alatti portot csak root vagy
+      # CAP_NET_BIND_SERVICE nyithat. A képfájlban egyik SINCS, és a compose sem
+      # ad képességet. A 80-as port tehát HÁROM dolog egyikét kérné:
+      #   - `user: root`                → az egész alkalmazás rootként futna,
+      #   - `cap_add: NET_BIND_SERVICE` → extra képesség a konténerben,
+      #   - `sysctl: net.ipv4.ip_unprivileged_port_start=0` → a konténer teljes
+      #     port-védelmét kikapcsolja (és nem is mérte itt senki, hogy az Unraid
+      #     Dockere engedi-e ezt a sysctlt macvlanon).
+      # Ezek ÁRA valódi, a HASZNA pedig csak egy szebb URL. Ezért marad az 5050,
+      # és a címben ott a port. A ":5050" a tabletek kedvencek közé mentett
+      # linkjében egyszer szerepel, utána soha senki nem írja be kézzel.
       PORT: 5050
       DATA_DIR: /data
       STATIC_DIR: /app/dist
-      # KÖTELEZŐ igazra a fordított proxy mögött: enélkül a config.ts production-ben
-      # figyelmeztet, és a /ready degraded lesz. A böngésző felől az NPM HTTPS-e jön.
-      COOKIE_SECURE: "true"
+      # KÉT ÜZEMMÓD van, és ez dönt köztük (a részletek: .env.example és
+      # docs/DOCKER.md „COOKIE_SECURE"):
+      #   true  (alapérték) — HTTPS az NginxProxyManagerrel. A böngésző az NPM
+      #                       https-címét kéri, az NPM továbbít erre az IP-re.
+      #   false             — sima HTTP, mint a v3. A szerver elindul, de
+      #                       figyelmeztet, és a /ready „degraded" lesz. ÁRA: a
+      #                       munkamenet-süti titkosítatlanul utazik a LAN-on.
+      # A `true` mellett sima HTTP-n BELÉPNI SEM LEHET: a böngésző a Secure sütit
+      # nem-HTTPS kapcsolaton el sem tárolja. A két beállítás tehát összetartozik:
+      # COOKIE_SECURE + CORS_ORIGIN mindig ugyanazt az üzemmódot írja le.
+      COOKIE_SECURE: "${COOKIE_SECURE:-true}"
       PDF_ENGINE: chromium
       TZ: ${TZ:-Europe/Budapest}
       LOG_FORMAT: json
@@ -86,13 +113,39 @@ services:
       # ráadásul némán, csak az első nyomtatásnál.
       - ${V4_DATA_DIR:?a .env-ben kötelező megadni (pl. /mnt/user/appdata/produktivpro-v4/data)}:/data
 
-    # A gazdagép portja — ide mutat az NginxProxyManager Proxy Hostja.
-    # NEM ütközik a v3-mal: a `magma_folyamat` a br0 macvlanon SAJÁT IP-n
-    # (192.168.1.5) a 80-as porton szolgál, gazdagép-port leképezése nincs.
-    # Ez a port sima HTTP; a böngésző ne ezen jöjjön (a Secure cookie miatt itt
-    # belépni sem lehet), hanem az NPM https-címén.
-    ports:
-      - "${V4_HTTP_PORT:-5480}:5050"
+    # SAJÁT IP A br0-N — a v3 mintája.
+    #
+    # `ports:` blokk SZÁNDÉKOSAN NINCS. A saját IP-s konténer a LAN-on közvetlenül
+    # elérhető, a gazdagép portjaira nincs szükség — és egy ott megadott port a
+    # saját IP mellett csak ütközést tudna okozni.
+    #
+    # A hálózatot az UNRAID hozza létre (`br0`), ezért lent `external: true`:
+    # a compose csak hivatkozik rá, se nem gyártja, se nem bántja. Ugyanaz a
+    # hálózat, amin a v3 (192.168.1.5) ül — a két konténer két külön címen.
+    #
+    # ╔══════════════════════════════════════════════════════════════════════════╗
+    # ║ FIGYELMEZTETÉS — a macvlan/ipvlan saját IP-t a GAZDAGÉP nem éri el       ║
+    # ╚══════════════════════════════════════════════════════════════════════════╝
+    # A macvlan a fizikai NIC-en keresztül beszél, és a gazdagép a saját NIC-jén
+    # át NEM lát vissza erre a címre, amíg az Unraidon be nem kapcsolod:
+    #   Settings → Docker → „Host access to custom networks" = Enabled
+    # (a Docker szolgáltatás leállítását kéri — ez a v3-at is újraindítja, tehát
+    # ne műhelyidőben). KÖVETKEZMÉNYEI, ha ez KI van kapcsolva:
+    #   1. a gazdagép termináljából `curl http://192.168.1.6:5050/...` NEM megy.
+    #      Ezért MINDEN ellenőrzésünk `docker compose exec`-kel, a konténeren
+    #      BELÜLRŐL hív (127.0.0.1) — ez a macvlantól független.
+    #   2. a képfájl HEALTHCHECK-je szintén belülről hív (127.0.0.1), tehát a
+    #      `docker compose ps` „healthy" oszlopa EKKOR IS helyes — nem a
+    #      gazdagép méri. (FELTEVÉS: itt nem futtattuk, de a HEALTHCHECK a
+    #      konténerben fut, nem a gazdagépen.)
+    #   3. ha az NginxProxyManager a gazdagép `bridge` hálózatán van, akkor ő sem
+    #      éri el ezt a címet → 502 Bad Gateway. Az NPM-es HTTPS-út (b) tehát
+    #      ezen a beállításon, vagy azon áll, hogy az NPM is a br0-ra kerüljön
+    #      saját IP-vel. NEM MÉRTÜK, melyiken van ma — ellenőrizd:
+    #        docker inspect <npm-konténer> --format '{{json .NetworkSettings.Networks}}'
+    networks:
+      br0:
+        ipv4_address: ${V4_IP:?a .env-ben kötelező megadni (pl. 192.168.1.6)}
 
     # A napló ne egye meg a lemezt.
     logging:
@@ -100,4 +153,13 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+# A br0-t az Unraid gyártja (Settings → Docker → a felületen a fizikai NIC-hez
+# kötött egyéni hálózat). `external: true` = a compose NEM hozza létre, NEM
+# módosítja és `down`-nál NEM törli — ami fontos, mert ugyanezen a hálózaton ül a
+# v3 és minden más saját IP-s konténer. Ha a név más (pl. `br0.3` VLAN esetén),
+# itt kell átírni; a `docker network ls` megmutatja.
+networks:
+  br0:
+    external: true
 

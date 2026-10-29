@@ -17,8 +17,11 @@
 # ---------------------------------------------------------------------------
 
 ALAP_KEP="node:24-bookworm-slim"
-# A v4 gazdagép-portja (sima HTTP, az NPM mögött) — a compose V4_HTTP_PORT-ja.
-HOST_PORT="${1:-5480}"
+# A v4 TERVEZETT SAJÁT IP-je a br0-n — a compose V4_IP-je. 1. argumentumként
+# felülírható:  sh elozetes-ellenorzes.sh 192.168.1.7
+V4_IP="${1:-192.168.1.6}"
+# A br0 hálózat neve (VLAN esetén pl. br0.3). 2. argumentumként felülírható.
+BR_HALO="${2:-br0}"
 
 echo "==========================================================="
 echo " ProduktívPro v4 — előzetes ellenőrzés"
@@ -90,32 +93,92 @@ else
 fi
 echo
 
-# --- 5. Hely és portok ----------------------------------------------------
-echo "--- 5. Hely és portok ---"
+# --- 5. Hely --------------------------------------------------------------
+# GAZDAGÉP-PORTOT nem ellenőrzünk: a v4 a v3 mintájára SAJÁT IP-t kap a br0-n,
+# `ports:` leképezés nélkül — nincs mivel ütköznie. A port helyett az IP a
+# szűk erőforrás, azt a 7. pont vizsgálja.
+echo "--- 5. Hely ---"
 echo "  szabad hely a Docker tárolójának:"
 df -h "$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || echo /var/lib/docker)" 2>/dev/null | tail -1 | sed 's/^/    /'
-echo "  a tervezett gazdagép-port ($HOST_PORT) foglaltsága:"
-# A `grep | sed` csővezeték kimeneti kódja a SED-é volna (mindig 0), ezért a
-# találatot előbb változóba gyűjtjük, és azt vizsgáljuk.
-if command -v ss >/dev/null 2>&1; then
-  PORT_SOR=$(ss -lnt 2>/dev/null | grep -w ":$HOST_PORT")
-elif command -v netstat >/dev/null 2>&1; then
-  PORT_SOR=$(netstat -lnt 2>/dev/null | grep -w ":$HOST_PORT")
-else
-  PORT_SOR=""
-  echo "    (nincs ss/netstat — kézzel ellenőrizendő)"
-fi
-if [ -n "$PORT_SOR" ]; then
-  echo "$PORT_SOR" | sed 's/^/    FOGLALT: /'
-else
-  echo "    szabad"
-fi
 echo
 
 # --- 6. A v3 érintetlensége ----------------------------------------------
 # Csak KIÍRJUK, mi fut — hogy lássuk, mivel kell együtt élnie. Nem nyúlunk hozzá.
 echo "--- 6. Ami MOST fut (tájékoztatásul — nem nyúlunk hozzá) ---"
 docker ps --format '  {{.Names}} | {{.Image}} | {{.Status}} | {{.Ports}}' 2>/dev/null | head -20
+echo
+
+# --- 7. A br0 hálózat és a tervezett IP ----------------------------------
+# A v4 a v3 mintájára SAJÁT IP-t kap a br0-n. Három dolog kell hozzá: legyen
+# br0 hálózat, legyen ismert az alhálózata/átjárója, és legyen SZABAD a cím.
+echo "--- 7. A $BR_HALO hálózat és a tervezett IP ($V4_IP) ---"
+if docker network inspect "$BR_HALO" >/dev/null 2>&1; then
+  echo "  a hálózat létezik. Illesztőprogram, alhálózat, átjáró:"
+  docker network inspect "$BR_HALO" --format \
+    '    driver: {{.Driver}} | szülő-NIC: {{index .Options "parent"}}
+    alhálózat: {{range .IPAM.Config}}{{.Subnet}} | átjáró: {{.Gateway}} | IP-tartomány: {{if .IPRange}}{{.IPRange}}{{else}}(nincs szűkítve){{end}}{{end}}' 2>&1
+  echo "  VÁRT: driver = macvlan vagy ipvlan; az alhálózat tartalmazza a $V4_IP-t."
+  echo
+  echo "  a br0-n MOST kiosztott címek (konténer → IP):"
+  # A hálózaton lévő konténerek és címeik — ebben kell szabadnak lennie a .6-nak.
+  docker network inspect "$BR_HALO" --format \
+    '{{range .Containers}}    {{.Name}} → {{.IPv4Address}}
+{{end}}' 2>/dev/null | grep -v '^[[:space:]]*$' || echo "    (egy konténer sincs rajta)"
+  # Pontosan a mi címünk szerepel-e már valakinél.
+  if docker network inspect "$BR_HALO" --format '{{range .Containers}}{{.IPv4Address}} {{end}}' 2>/dev/null \
+       | tr ' ' '\n' | cut -d/ -f1 | grep -qx "$V4_IP"; then
+    echo "    HIBA: a $V4_IP-t MÁR HASZNÁLJA egy konténer (ld. a listát) — válassz másikat."
+  else
+    echo "    a $V4_IP ezen a hálózaton nincs konténerhez kötve — jó jel."
+  fi
+else
+  echo "  HIBA: nincs \"$BR_HALO\" nevű Docker-hálózat. A meglévők:"
+  docker network ls --format '    {{.Name}} | {{.Driver}} | {{.Scope}}' 2>/dev/null
+  echo "  (az Unraid a felületen gyártja: Settings → Docker; VLAN esetén a neve br0.<id>)"
+fi
+echo
+echo "  ÉL-E MÁS A $V4_IP-N A HÁLÓZATON? (nem csak Dockerben — bármilyen gép)"
+# A ping egy ellenpróba: ha VÁLASZ jön, a cím FOGLALT. Ha nem jön, az NEM
+# bizonyítja, hogy szabad (egy alvó gép vagy egy tűzfal is hallgat) — ezért
+# nézzük az ARP-táblát is, és ezért kell a routerben fenntartani a címet.
+if ping -c 2 -W 2 "$V4_IP" >/dev/null 2>&1; then
+  echo "    VÁLASZOL — a cím FOGLALT, NE ezt használd."
+else
+  echo "    nem válaszol — valószínűleg szabad (de egy alvó gép is hallgat)."
+fi
+echo "  ARP-bejegyzés ugyanerre a címre (ha van, valaki nemrég használta):"
+{ ip neigh show "$V4_IP" 2>/dev/null || arp -n "$V4_IP" 2>/dev/null; } | sed 's/^/    /' \
+  || echo "    (nincs ip/arp eszköz)"
+echo
+
+# --- 8. „Host access to custom networks" ---------------------------------
+# Ez dönti el, hogy a GAZDAGÉP (és a bridge-en lévő NginxProxyManager) eléri-e
+# a saját IP-s konténert. Unraid: Settings → Docker → Host access to custom
+# networks. Bekapcsolva az Unraid egy shim-illesztőt húz fel a hoszt oldalán.
+echo "--- 8. Eléri-e a GAZDAGÉP a saját IP-s konténereket? ---"
+SHIM=$(ip -o link show 2>/dev/null | grep -o "${BR_HALO}-shim" | head -1)
+if [ -n "$SHIM" ]; then
+  echo "  a \"$SHIM\" illesztő LÉTEZIK → a beállítás BE van kapcsolva."
+  echo "  Következmény: a gazdagépről és a bridge-en lévő NPM-ből elérhető lesz a $V4_IP."
+else
+  echo "  nincs \"${BR_HALO}-shim\" illesztő → a beállítás valószínűleg KI van kapcsolva."
+  echo "  KÖVETKEZMÉNY: a gazdagép termináljából curl-lel NEM éred el a $V4_IP-t,"
+  echo "  és ha az NginxProxyManager a bridge-en van, ő sem (502 Bad Gateway)."
+  echo "  Megoldás: Settings → Docker → \"Host access to custom networks\" = Enabled"
+  echo "  (a Docker leállítását kéri — ez a v3-at IS újraindítja, ne műhelyidőben!),"
+  echo "  VAGY sima HTTP-s üzemmód NPM nélkül (.env: a COOKIE_SECURE=false blokk)."
+fi
+echo "  ELLENPRÓBA — a v3 elérése a gazdagépről (a v3 a br0-n, 192.168.1.5:80):"
+if ping -c 1 -W 2 192.168.1.5 >/dev/null 2>&1; then
+  echo "    a 192.168.1.5 válaszol a gazdagépről → a hoszt-elérés megy."
+else
+  echo "    a 192.168.1.5 NEM válaszol a gazdagépről → a hoszt-elérés nem megy."
+  echo "    (a v3 a LAN-ról ettől függetlenül működik — ez csak a gazdagép látása)"
+fi
+echo "  Az NginxProxyManager hálózata (ettől függ, eléri-e majd a v4-et):"
+docker ps --format '{{.Names}}' 2>/dev/null | grep -i 'nginx.*proxy\|proxy.*manager\|npm' | while read -r N; do
+  docker inspect "$N" --format "    $N → {{range \$k,\$v := .NetworkSettings.Networks}}{{\$k}} {{end}}" 2>/dev/null
+done
 echo
 
 echo "==========================================================="
