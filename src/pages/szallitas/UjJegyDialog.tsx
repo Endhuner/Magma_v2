@@ -24,7 +24,7 @@ import { apiFetch } from '@/lib/apiFetch'
 import { keys, useList, type Versioned } from '@/lib/queries'
 import { queryClient } from '@/lib/queryClient'
 import { AKTIV_ALLAPOTOK, hatralek } from '../rendelesSeged'
-import { csomagolasElotoltes, tuligenyles } from './szallitasSeged'
+import { csomagolasElotoltes, keszElore, tuligenyles } from './szallitasSeged'
 
 // ---------------------------------------------------------------------------
 // Szerver-alakok
@@ -135,12 +135,17 @@ export function UjJegyDialog({ open, onClose, onSiker }: UjJegyDialogProps): Rea
   const sorok = rendelesek.data?.items ?? []
   const szurt = useMemo(() => {
     const tu = kereses.trim().toLowerCase()
-    if (tu === '') return sorok
-    return sorok.filter((r) =>
-      [r.orderNumber, r.ownOrderNumber, r.productName, r.customerNameSnapshot].some((mezo) =>
-        mezo.toLowerCase().includes(tu),
-      ),
-    )
+    const talalatok =
+      tu === ''
+        ? [...sorok]
+        : sorok.filter((r) =>
+            [r.orderNumber, r.ownOrderNumber, r.productName, r.customerNameSnapshot].some((mezo) =>
+              mezo.toLowerCase().includes(tu),
+            ),
+          )
+    // A KÉSZ (zöld) rendelések előre — az indoklás és a próba a segédben
+    // (`szallitasSeged.keszElore`).
+    return keszElore(talalatok)
   }, [sorok, kereses])
 
   const kijeloltSorok = sorok.filter((r) => r.id in kijelolt)
@@ -239,6 +244,12 @@ export function UjJegyDialog({ open, onClose, onSiker }: UjJegyDialogProps): Rea
     <OldalsavPanel
       open={open}
       onClose={onClose}
+      // KÖZÉPEN, TELJES SZÉLESSÉGBEN (a tulajdonos kérése). A 440 px-es
+      // oldalsávban a státusz, a rendelésszám, a termék, a vevő és a hátralék
+      // nem fért el egy sorban, és a szem nem tudta összevetni a sorokat —
+      // márpedig itt pont az a munka, hogy a sok rendelés közül kiválaszd a
+      // jót.
+      meret="kozep"
       title="Új szállítólevél / CMR"
       footer={
         <div className="flex items-center gap-[10px]">
@@ -303,30 +314,61 @@ export function UjJegyDialog({ open, onClose, onSiker }: UjJegyDialogProps): Rea
           ) : rendelesek.isError ? (
             <p className="text-[13px] text-bad">A rendelés-lista nem tölthető be.</p>
           ) : (
-            <div className="max-h-[220px] overflow-y-auto rounded-[9px] border border-border">
+            <div className="max-h-[42vh] overflow-y-auto rounded-[9px] border border-border">
               {szurt.length === 0 ? (
                 <p className="px-3 py-2 text-[13px] text-fg-2">Nincs aktív rendelés a keresésre.</p>
               ) : (
-                szurt.map((r) => (
-                  <label
-                    key={r.id}
-                    className="flex cursor-pointer items-center gap-[10px] border-t border-border px-3 py-[7px] text-[13px] first:border-t-0 hover:bg-panel"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={r.id in kijelolt}
-                      onChange={() => valt(r)}
-                    />
-                    <span className="num font-medium">{r.orderNumber || '—'}</span>
-                    <span className="min-w-0 flex-1 truncate">
-                      {r.productName}
-                      <span className="text-fg-2"> · {r.customerNameSnapshot}</span>
-                    </span>
-                    <span className="num text-fg-2">
-                      hátralék: {osszesito.isPending ? '…' : rendelesHatralek(r)} db
-                    </span>
-                  </label>
-                ))
+                <table className="w-full border-collapse text-[13px]">
+                  <thead className="sticky top-0 z-10 bg-panel">
+                    <tr>
+                      <th className={`${TH} w-[36px]`} aria-label="Kijelölés" />
+                      <th className={TH}>Állapot</th>
+                      <th className={TH}>Rendelés</th>
+                      <th className={TH}>Saját rend. szám</th>
+                      <th className={TH}>Termék</th>
+                      <th className={TH}>Vevő</th>
+                      <th className={`${TH} text-right`}>Hátralék (db)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {szurt.map((r) => (
+                      // `pp-row` + `data-status`: UGYANAZ a színrendszer, mint a
+                      // Rendelések táblán — az egész sor viseli az állapot
+                      // színét, tehát a zöld (Kész) sorok ránézésre kiugranak.
+                      <tr
+                        key={r.id}
+                        className="pp-row cursor-pointer"
+                        data-status={r.status}
+                        // A kattintás a soron is kijelöl, de NEM duplán: ha a
+                        // jelölőnégyzetről jött, azt a saját onChange-e kezeli.
+                        onClick={(e) => {
+                          if ((e.target as HTMLElement).closest('input') === null) valt(r)
+                        }}
+                      >
+                        <td className={TD}>
+                          <input
+                            type="checkbox"
+                            checked={r.id in kijelolt}
+                            onChange={() => valt(r)}
+                            aria-label={`${r.orderNumber || r.productName} kijelölése`}
+                          />
+                        </td>
+                        <td className={TD}>
+                          <span className="pp-status" data-status={r.status}>
+                            {r.status}
+                          </span>
+                        </td>
+                        <td className={`${TD} num font-medium`}>{r.orderNumber || '—'}</td>
+                        <td className={`${TD} num text-fg-2`}>{r.ownOrderNumber || '—'}</td>
+                        <td className={TD}>{r.productName}</td>
+                        <td className={`${TD} text-fg-2`}>{r.customerNameSnapshot}</td>
+                        <td className={`${TD} num text-right`}>
+                          {osszesito.isPending ? '…' : rendelesHatralek(r)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               )}
             </div>
           )}

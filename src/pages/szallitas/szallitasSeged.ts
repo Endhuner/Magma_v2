@@ -245,3 +245,28 @@ export function csomagolasElotoltes(
     suly: rendeles.grossWeightKg === null ? '' : String(csomag.grossWeightKg),
   }
 }
+
+/* ------------------------------------------------------------------ *
+ * Rendelés-kijelölés sorrendje (Új szállítólevél / CMR)
+ * ------------------------------------------------------------------ */
+
+/**
+ * A KÉSZ rendelések előre, a többi a kapott sorrendben.
+ *
+ * A tulajdonos kérése: „a zöldek legyenek elől hogy azokat ki lehessen
+ * könnyen választani". A „zöld" a `Kész` állapot (`tokens.css`: #37703f), és
+ * ez üzletileg is a helyes sorrend: a Kész az, amit TÉNYLEGESEN ki lehet
+ * szállítani — a Gyártásban / Felvéve / Szünetel csak kivételként kerül jegyre.
+ *
+ * STABIL, EGYKULCSOS rendezés. A szerver `orderNumber` szerint adja a listát,
+ * a JS `sort` pedig stabil — tehát a Kész-csoporton BELÜL és a maradékon belül
+ * is megmarad a rendelésszám szerinti sorrend. A maradék három állapot közt
+ * SZÁNDÉKOSAN nem gyártunk rangsort: a kérés a zöldekről szólt, és egy
+ * kitalált hierarchia csak félrevezetne.
+ *
+ * Nem helyben rendez: a hívó `useMemo`-ja a szerver-gyorsítótár tömbjét kapja,
+ * amit mutálni nem szabad.
+ */
+export function keszElore<T extends { status: string }>(sorok: readonly T[]): T[] {
+  return [...sorok].sort((a, b) => Number(b.status === 'Kész') - Number(a.status === 'Kész'))
+}

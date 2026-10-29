@@ -3,6 +3,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
+  keszElore,
   csomagolasElotoltes,
   NINCS_SORSZAM,
   gyorsTartomany,
@@ -138,5 +139,41 @@ describe('csomagolasElotoltes — a részszállítás nem a teljes rendelés cso
         200,
       ),
     ).toEqual({ boxes: '', pallets: '', suly: '' })
+  })
+})
+
+describe('keszElore — a zöldek elöl', () => {
+  /** A szerver `orderNumber` szerint adja a listát; ezt utánozzuk. */
+  const LISTA = [
+    { id: '1', status: 'Felvéve', orderNumber: 'M-001' },
+    { id: '2', status: 'Kész', orderNumber: 'M-002' },
+    { id: '3', status: 'Gyártásban', orderNumber: 'M-003' },
+    { id: '4', status: 'Kész', orderNumber: 'M-004' },
+    { id: '5', status: 'Szünetel', orderNumber: 'M-005' },
+  ]
+
+  it('a KÉSZ sorok előre kerülnek', () => {
+    expect(keszElore(LISTA).map((r) => r.id)).toEqual(['2', '4', '1', '3', '5'])
+  })
+
+  it('a csoportokon BELÜL megmarad a rendelésszám szerinti sorrend (stabil)', () => {
+    const sorrend = keszElore(LISTA).map((r) => r.orderNumber)
+    expect(sorrend.slice(0, 2)).toEqual(['M-002', 'M-004'])
+    expect(sorrend.slice(2)).toEqual(['M-001', 'M-003', 'M-005'])
+  })
+
+  it('NEM mutálja a bemenetet — a szerver-gyorsítótár tömbjét kapja', () => {
+    const eredeti = LISTA.map((r) => r.id)
+    keszElore(LISTA)
+    expect(LISTA.map((r) => r.id)).toEqual(eredeti)
+  })
+
+  it('üres listán és csupa-Kész listán sem borul', () => {
+    expect(keszElore([])).toEqual([])
+    const csakKesz = [
+      { status: 'Kész', id: 'a' },
+      { status: 'Kész', id: 'b' },
+    ]
+    expect(keszElore(csakKesz).map((r) => r.id)).toEqual(['a', 'b'])
   })
 })

@@ -12,6 +12,21 @@
  * elszállna. A backdrop-kattintás, az Escape és a fókuszcsapda ehelyett
  * kézzel, natív DOM-eseményekkel megy — pár sor, könyvtár nélkül, és
  * `react-dom/client` + `act`-tel tesztelhető (ld. `OldalsavPanel.test.tsx`).
+ *
+ * KÉT ELHELYEZÉS (`meret`):
+ *   - 'oldalsav' (alapértelmezett) — jobbról becsúszó, 440 px. Szerkesztő
+ *     űrlapokhoz: a lista mögötte marad, a felhasználó látja, mit szerkeszt.
+ *   - 'kozep' — középen, teljes szélességben (max. 1100 px). Olyan
+ *     munkafolyamathoz, ami maga is TÁBLÁZATOT mutat: ott a 440 px-be a
+ *     státusz, a vevő, a termék és a hátralék nem fér el egy sorban, és a
+ *     szem nem tudja összevetni a sorokat. Az első hívó az „Új szállítólevél /
+ *     CMR" (a tulajdonos kérése).
+ *
+ * A KOMPONENS NEVE MARADT. „OldalsavPanel" egy középre nyíló változattal
+ * pontatlan, de az átnevezés hat hívóhelyet írna át egy kozmetikai okból —
+ * ezt a cserét tudatosan nem kérjük. A gépezet (fókuszcsapda, Escape,
+ * háttér-kattintás, fókusz-visszaállítás) mind a kettőnél UGYANAZ, és pont
+ * ezért nem készült belőle második komponens.
  */
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { X } from '@phosphor-icons/react'
@@ -23,6 +38,8 @@ export interface OldalsavPanelProps {
   children: ReactNode
   /** Gombsor a panel alján (pl. Törlés / Mégse / Mentés). */
   footer?: ReactNode
+  /** Elhelyezés: jobbról becsúszó oldalsáv (alap) vagy középen, széles. */
+  meret?: 'oldalsav' | 'kozep'
 }
 
 const FOKUSZALHATO =
@@ -34,6 +51,7 @@ export function OldalsavPanel({
   title,
   children,
   footer,
+  meret = 'oldalsav',
 }: OldalsavPanelProps): ReactElement | null {
   const panelRef = useRef<HTMLDivElement>(null)
   // A becsúszó animáció: a panel elemeként rendereljük, majd egy kereten
@@ -96,9 +114,20 @@ export function OldalsavPanel({
         aria-modal="true"
         aria-label={title}
         tabIndex={-1}
-        className={`fixed inset-y-0 right-0 z-50 flex w-full max-w-[440px] flex-col border-l border-border bg-surface shadow-[var(--shadow-lg)] transition-transform duration-200 ease-out ${
-          belepett ? 'translate-x-0' : 'translate-x-full'
-        }`}
+        data-meret={meret}
+        className={
+          meret === 'kozep'
+            ? // KÖZÉPEN: a magassága a tartalomtól függ, de a képernyő 90%-ánál
+              // nem nyúlik tovább — a belső lista a saját görgetőjét kapja.
+              // Az animáció itt halkabb (áttűnés + apró emelkedés), mert egy
+              // középre nyíló doboz becsúsztatása hamis mozgást adna.
+              `fixed left-1/2 top-1/2 z-50 flex max-h-[90vh] w-[calc(100%-32px)] max-w-[1100px] -translate-x-1/2 flex-col rounded-[var(--radius-lg)] border border-border bg-surface shadow-[var(--shadow-lg)] transition-all duration-200 ease-out ${
+                belepett ? '-translate-y-1/2 opacity-100' : '-translate-y-[46%] opacity-0'
+              }`
+            : `fixed inset-y-0 right-0 z-50 flex w-full max-w-[440px] flex-col border-l border-border bg-surface shadow-[var(--shadow-lg)] transition-transform duration-200 ease-out ${
+                belepett ? 'translate-x-0' : 'translate-x-full'
+              }`
+        }
       >
         <div className="flex items-center justify-between border-b border-border px-[18px] py-[14px]">
           <h2 className="font-serif text-[18px] font-semibold">{title}</h2>
