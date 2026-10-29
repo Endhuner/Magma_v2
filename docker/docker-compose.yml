@@ -4,7 +4,7 @@
 # adatkönyvtár, külön IP. Ez a fájl a v3-hoz semmilyen módon nem nyúl.
 #
 # A v3 mintája: a konténer a `br0` hálózaton SAJÁT IP-t kap (a v3: 192.168.1.5,
-# a v4: 192.168.1.7), és gazdagép-port leképezés NINCS. Innen a két következmény,
+# a v4: 192.168.1.7:80), és gazdagép-port leképezés NINCS. Innen a két következmény,
 # amit a `networks:` blokknál lent részletesen kiírtunk:
 #   - nincs port-ütközés senkivel (nem a gazdagép portjait osztjuk),
 #   - a GAZDAGÉP alapból NEM éri el ezt az IP-t (macvlan — Unraid: „Host access
@@ -49,6 +49,12 @@ services:
     security_opt:
       - seccomp=./chromium-seccomp.json
 
+    # A 80-as port nem-root folyamatnak. NÉVTÉRRE szóló sysctl: csak ebben a
+    # konténerben hat, a gazdagépre és a v3-ra nincs hatása. Az indoklás és a
+    # tartalék a `PORT` bejegyzésnél lent.
+    sysctls:
+      - net.ipv4.ip_unprivileged_port_start=0
+
     # A titkok és a telepítésfüggő értékek innen jönnek (ez a fájl a gitben NINCS).
     env_file:
       - .env
@@ -67,21 +73,27 @@ services:
       NODE_ENV: production
       # 0.0.0.0 — a konténeren belül muszáj, különben a saját IP-n sem hallgat.
       HOST: 0.0.0.0
-      # A PORT a konténer SAJÁT IP-jén lévő port: a cím http://192.168.1.7:5050.
+      # A PORT a konténer SAJÁT IP-jén lévő port. 80 — tehát a cím
+      # http://192.168.1.7, PORT NÉLKÜL (a tulajdonos döntése).
       #
-      # MIÉRT NEM 80, ahogy a v3-ban? A konténer nem-root felhasználóval fut
-      # (Dockerfile `USER node`, uid 1000), és 1024 alatti portot csak root vagy
-      # CAP_NET_BIND_SERVICE nyithat. A képfájlban egyik SINCS, és a compose sem
-      # ad képességet. A 80-as port tehát HÁROM dolog egyikét kérné:
-      #   - `user: root`                → az egész alkalmazás rootként futna,
-      #   - `cap_add: NET_BIND_SERVICE` → extra képesség a konténerben,
-      #   - `sysctl: net.ipv4.ip_unprivileged_port_start=0` → a konténer teljes
-      #     port-védelmét kikapcsolja (és nem is mérte itt senki, hogy az Unraid
-      #     Dockere engedi-e ezt a sysctlt macvlanon).
-      # Ezek ÁRA valódi, a HASZNA pedig csak egy szebb URL. Ezért marad az 5050,
-      # és a címben ott a port. A ":5050" a tabletek kedvencek közé mentett
-      # linkjében egyszer szerepel, utána soha senki nem írja be kézzel.
-      PORT: 5050
+      # HOGYAN LEHET 80, ha a konténer nem-rootként fut? A folyamat uid 1000
+      # (Dockerfile `USER node`), és 1024 alatti portot alapból csak root vagy
+      # CAP_NET_BIND_SERVICE nyithat. Három út volt:
+      #   - `user: root`                → az EGÉSZ alkalmazás rootként futna,
+      #   - setcap a node binárison      → a képfájlba kellene libcap2-bin, és a
+      #     képesség MINDEN felhasználónak megadná a kis portokat,
+      #   - `sysctls: net.ipv4.ip_unprivileged_port_start=0` → EZT VÁLASZTOTTUK.
+      #
+      # MIÉRT EZ: ez a sysctl a HÁLÓZATI NÉVTÉRRE szól, tehát KIZÁRÓLAG ebben a
+      # konténerben hat — se a gazdagépre, se a v3-ra, se más konténerre nincs
+      # hatása. Nem ad új képességet, és nem futtat semmit rootként: csak azt
+      # mondja, hogy EBBEN a névtérben a kis portok nem kiváltságosak. Egyetlen
+      # sor, és visszavétele is egy sor.
+      #
+      # NINCS MÉRVE, hogy az Unraid Dockere engedi-e ezt a sysctlt macvlanon.
+      # Ha az indítás „invalid argument … sysctl" alakú hibával áll meg, a
+      # tartalék a setcap: ld. docs/DOCKER.md hibaelhárítás.
+      PORT: 80
       DATA_DIR: /data
       STATIC_DIR: /app/dist
       # KÉT ÜZEMMÓD van, és ez dönt köztük (a részletek: .env.example és
@@ -140,7 +152,7 @@ services:
     #   Settings → Docker → „Host access to custom networks" = Enabled
     # (a Docker szolgáltatás leállítását kéri — ez a v3-at is újraindítja, tehát
     # ne műhelyidőben). KÖVETKEZMÉNYEI, ha ez KI van kapcsolva:
-    #   1. a gazdagép termináljából `curl http://192.168.1.7:5050/...` NEM megy.
+    #   1. a gazdagép termináljából `curl http://192.168.1.7/...` NEM megy.
     #      Ezért MINDEN ellenőrzésünk `docker compose exec`-kel, a konténeren
     #      BELÜLRŐL hív (127.0.0.1) — ez a macvlantól független.
     #   2. a képfájl HEALTHCHECK-je szintén belülről hív (127.0.0.1), tehát a

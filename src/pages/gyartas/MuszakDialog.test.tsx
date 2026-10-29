@@ -57,6 +57,12 @@ describe('műszakrögzítő — számlálóállás és összeg-mód', () => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true
     queryClient.clear()
     kuldott = null
+    // A jsdom nem implementálja a scrollIntoView-t, a dialógus pedig a vég-mező
+    // fókuszára meghívja (hogy a mentés-gomb a látótérbe kerüljön). Böngészőben
+    // működik; itt pótoljuk, különben a fókusz-teszt kezeletlen hibát dob.
+    if (typeof Element.prototype.scrollIntoView !== 'function') {
+      Element.prototype.scrollIntoView = () => {}
+    }
     vi.stubGlobal(
       'fetch',
       vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
@@ -131,6 +137,22 @@ describe('műszakrögzítő — számlálóállás és összeg-mód', () => {
 
     // A szerver a `max(0, endShots - startShots)`-ból számol: 1700 - 0 = 1700.
     expect(kuldott).toMatchObject({ orderId: 'o1', startShots: 0, endShots: 1700 })
+  })
+
+  it('nyitáskor a VÉG mezőben van a fókusz, KIJELÖLT javaslattal (mint a v3-ban)', async () => {
+    await renderel([{ date: '2026-07-15', shift: 'du' as ShiftPeriod, endShotsAbsolute: 12125 }])
+    // A fókuszt egy 60 ms-os időzítő adja: előbb a vég-javaslatnak be kell
+    // kerülnie, különben egy üres mezőt jelölnénk ki.
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 90))
+    })
+    const [, veg] = szamlalok(container)
+    expect(document.activeElement).toBe(veg)
+    // A javaslat ki van JELÖLVE: elég ráírni a leolvasott számot. Kijelölés
+    // nélkül a számjegyek a javaslat végére kerülnének — néma nagyságrendi hiba.
+    expect(veg?.value).toBe(String(12125 + 1440))
+    expect(veg?.selectionStart).toBe(0)
+    expect(veg?.selectionEnd).toBe(veg?.value.length)
   })
 
   it('0-s kezdő mellett a gyanúsan nagy vég-érték FIGYELMEZTET (a v3-ban nem volt ilyen)', async () => {

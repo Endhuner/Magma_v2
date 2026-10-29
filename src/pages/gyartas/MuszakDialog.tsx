@@ -24,6 +24,8 @@
  *  - Műszak a `currentShiftNow` szerint, dátum max ma.
  *  - Élő előnézet: „100 lövés × 2 fészek = 200 db".
  *
+ *  - Nyitáskor a fókusz a VÉG mezőben van, KIJELÖLT javaslattal (a v3 is így
+ *    tette): ez az egyetlen szám, amit a gépről leolvasnak, elég ráírni.
  *  - A két számláló-mező MÉRETE a v3-at követi: a műhelyben tabletről,
  *    kartávolságból olvassák, ezért 72 px magas, 32 px-es monospace,
  *    félkövér, középre igazított szám (a v3-ban 80 px / 2.8rem volt — itt a
@@ -107,6 +109,7 @@ export function MuszakDialog({
   const [muszak, setMuszak] = useState<ShiftPeriod>(currentShiftNow())
   const [kezdo, setKezdo] = useState('')
   const [veg, setVeg] = useState('')
+  const vegMezo = useRef<HTMLInputElement>(null)
   const [gepId, setGepId] = useState('')
   const [megjegyzes, setMegjegyzes] = useState('')
   const [kezdoEdited, setKezdoEdited] = useState(false)
@@ -141,6 +144,29 @@ export function MuszakDialog({
     const k = Number(kezdo)
     setVeg(kezdo !== '' && Number.isFinite(k) ? String(k + SUGGESTED_SHIFT_SHOTS) : '')
   }, [open, kezdo, endEdited])
+
+  /**
+   * NYITÁSKOR A VÉG MEZŐ a fókusz, KIJELÖLT értékkel — a v3 is így tette
+   * (`endShotsRef.current?.select()`), mert ez az egyetlen szám, amit a
+   * gépkezelő a gépről leolvas: a javaslat (kezdő + 1440) ki van jelölve,
+   * tehát elég ráírni. Kijelölés nélkül a beírt számjegyek a javaslat VÉGÉRE
+   * kerülnének, és abból néma, nagyságrendi hiba lenne.
+   *
+   * A késleltetés nem kozmetika: a vég-javaslatot egy másik effekt írja be, és
+   * ha előbb jelölünk ki, egy üres mezőt jelölünk ki. A v3-ban is 60 ms volt.
+   *
+   * A v3 ÉRINTŐS eszközön szándékosan NEM fókuszált, mert volt saját
+   * szám-tömbje, és a fókusz a rendszer-billentyűzetet hozta fel. A v4-ben
+   * nincs szám-tömb, tehát tableten is ez a helyes: a billentyűzet kell.
+   */
+  useEffect(() => {
+    if (!open) return
+    const t = setTimeout(() => {
+      vegMezo.current?.focus()
+      vegMezo.current?.select()
+    }, 60)
+    return () => clearTimeout(t)
+  }, [open])
 
   const loves = Math.max(0, Number(veg || 0) - Number(kezdo || 0))
   /** Összeg-mód: nincs kezdő-állás, tehát a Vég maga a műszak lövésszáma. */
@@ -242,6 +268,7 @@ export function MuszakDialog({
           <label className="flex min-w-0 flex-1 flex-col gap-[5px]">
             <span className="text-[12px] font-medium text-fg-2">Vég számláló</span>
             <input
+              ref={vegMezo}
               inputMode="numeric"
               value={veg}
               onChange={(e) => {

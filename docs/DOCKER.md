@@ -57,7 +57,7 @@ terminálján mérte** (`docker/elozetes-ellenorzes.sh` és kézi próbák).
 |---|---|
 | `Dockerfile` | négylépcsős képfájl: függőségek → build → futtatási függőségek → futtatás |
 | `.dockerignore` | a build-kontextus szűrője (476 MB → 2,6 MB) |
-| `docker/docker-compose.yml` | a v4 szolgáltatás: saját IP a `br0`-n (`192.168.1.7:5050`), gazdagép-port nélkül |
+| `docker/docker-compose.yml` | a v4 szolgáltatás: saját IP a `br0`-n (`192.168.1.7`, 80-as port), gazdagép-port nélkül |
 | `docker/chromium-seccomp.json` | **célzott seccomp-profil**: a Docker alapprofilja + 2 szabály a Chromium sandboxához |
 | `docker/chromium-seccomp.alap.json` | a letöltött, változatlan Docker-alapprofil — ehhez képest `diff`-elhető |
 | `docker/chromium-seccomp.md` | a profil pontos különbsége, eredete és indoklása |
@@ -252,8 +252,8 @@ nano .env      # szerkesztés; mentés: Ctrl+O, Enter, kilépés: Ctrl+X
 
 #### A két üzemmód: (a) sima HTTP vagy (b) HTTPS az NPM-mel
 
-A v4 a saját IP-jén **sima HTTP-t** szolgál a `http://192.168.1.7:5050` címen
-(a `:5050` okát a [9. szakasz](#9-amit-tudni-kell-a-konténerről) „Port" pontja
+A v4 a saját IP-jén **sima HTTP-t** szolgál a `http://192.168.1.7` címen
+(a 80-as port megoldását a [9. szakasz](#9-amit-tudni-kell-a-konténerről) „Port" pontja
 mondja ki). Innen két út van, és **a `.env` két sora együtt dönt**:
 
 **(a) sima HTTP, pontosan mint a v3** — a `.env`-ben:
@@ -261,11 +261,11 @@ mondja ki). Innen két út van, és **a `.env` két sora együtt dönt**:
 ```sh
 #CORS_ORIGIN=https://produktivpro.ironicon.local
 #COOKIE_SECURE=true
-CORS_ORIGIN=http://192.168.1.7:5050
+CORS_ORIGIN=http://192.168.1.7
 COOKIE_SECURE=false
 ```
 
-- A böngésző közvetlenül a `http://192.168.1.7:5050`-et nyitja. Nincs
+- A böngésző közvetlenül a `http://192.168.1.7`-et nyitja. Nincs
   tanúsítvány, nincs NPM, nincs macvlan-elérési kérdés.
 - **ÁRA:** a munkamenet-süti és minden adat **titkosítatlanul utazik a helyi
   hálózaton**. Aki a hálózatra (wifire!) fel tud csatlakozni, kiolvashatja a
@@ -284,8 +284,8 @@ CORS_ORIGIN=https://produktivpro.ironicon.local
 COOKIE_SECURE=true
 ```
 
-- Az NPM egy **névre** állít ki tanúsítványt, és a `http://192.168.1.7:5050`-re
-  továbbít (NPM *Forward Hostname/IP* = `192.168.1.7`, *Forward Port* = `5050`).
+- Az NPM egy **névre** állít ki tanúsítványt, és a `http://192.168.1.7`-re
+  továbbít (NPM *Forward Hostname/IP* = `192.168.1.7`, *Forward Port* = `80`).
   A beállítás részletei: [5. szakasz](#5-nginxproxymanager).
 - A `CORS_ORIGIN` **az NPM https-címe**, pontosan úgy, ahogy a böngészőbe írod.
 - **FELTÉTEL:** az NPM-nek el kell érnie a saját IP-s konténert. Ha az NPM a
@@ -392,10 +392,10 @@ docker inspect produktivpro-v4 --format '{{json .HostConfig.SecurityOpt}}' | cut
 docker compose exec app grep '^Seccomp:' /proc/1/status
 
 # d) élet-jel
-docker compose exec app node -e "fetch('http://127.0.0.1:5050/api/v1/health').then(r=>r.text()).then(console.log)"
+docker compose exec app node -e "fetch('http://127.0.0.1/api/v1/health').then(r=>r.text()).then(console.log)"
 
 # e) készenlét — ez a részletes
-docker compose exec app node -e "fetch('http://127.0.0.1:5050/api/v1/ready').then(r=>r.json()).then(d=>console.log(JSON.stringify(d,null,1)))"
+docker compose exec app node -e "fetch('http://127.0.0.1/api/v1/ready').then(r=>r.json()).then(d=>console.log(JSON.stringify(d,null,1)))"
 
 # f) a Chromium sandboxszal elindul-e (a PDF-nyomtatás ezen áll)
 docker compose exec app sh -c 'chromium --headless --disable-gpu --dump-dom about:blank >/dev/null 2>/tmp/cr.log && echo OK || { echo HIBA; grep -i sandbox /tmp/cr.log; }'
@@ -417,7 +417,7 @@ docker inspect produktivpro-v4 --format '{{range .NetworkSettings.Networks}}{{.I
 | g) | `192.168.1.7` |
 
 Ha a hoszt-elérés be van kapcsolva (0. lépés, 8. pont), **ráadásként** a
-gazdagépről is próbálható: `curl -sS http://192.168.1.7:5050/api/v1/health`.
+gazdagépről is próbálható: `curl -sS http://192.168.1.7/api/v1/health`.
 Ha ez időtúllépéssel elhal, de a d) pont `ok`-ot ad, akkor **nem az alkalmazás a
 hibás**, hanem a macvlan-elérés.
 
@@ -427,7 +427,7 @@ hibás**, hanem a macvlan-elérés.
 
 A cím attól függ, melyik üzemmódot választottad a 3. lépésben:
 
-- **(a)** `http://192.168.1.7:5050`
+- **(a)** `http://192.168.1.7`
 - **(b)** az NPM https-címe (pl. `https://produktivpro.ironicon.local`)
 
 Belépés: a `.env`-ben megadott `SEED_ADMIN_NAME` + `SEED_ADMIN_PIN`. A bootstrap
@@ -465,7 +465,7 @@ git archive --format=tar HEAD | tar -x -C "/Volumes/appdata/produktivpro-v4"
 cd /mnt/user/appdata/produktivpro-v4/docker
 
 # 1. A MOST FUTÓ verzió száma — ezzel címkézzük meg a leváltandó képfájlt
-docker compose exec app node -e "fetch('http://127.0.0.1:5050/api/v1/health').then(r=>r.json()).then(d=>console.log(d.version))"
+docker compose exec app node -e "fetch('http://127.0.0.1/api/v1/health').then(r=>r.json()).then(d=>console.log(d.version))"
 
 # 2. MENTÉS ELŐBB — a migrációkat nem lehet visszafelé görgetni
 docker compose stop app
@@ -534,8 +534,9 @@ szerverről is — egy elromlott lemez a szerveren lévő mentést is elviszi.
 | a konténer el sem indul, a naplóban **„SEED_ADMIN_PIN érvénytelen"** | a `.env`-ben ott a `SEED_ADMIN_PIN=` sor, **üres értékkel**. Az üres érték nem „nincs megadva", hanem érvénytelen (mérve) | írj be egy 4–8 jegyű számot, **vagy** kommentezd ki a sort teljesen |
 | `docker compose up` → **„network br0 declared as external, but could not be found"** | a hálózat neve nem `br0` (VLAN esetén `br0.3`), vagy nincs létrehozva | `docker network ls` → a tényleges nevet írd a `docker-compose.yml` `networks:` blokkjába (két helyen: a szolgáltatásnál és a fájl végén) |
 | `up -d` → **„Address already in use"** vagy a `V4_IP`-n (`192.168.1.7`) más gép válaszol | a `V4_IP` foglalt | a 0. lépés 7. pontja megmutatja, mi ül rajta; válassz másik szabad címet, és írd át a `.env` `V4_IP`-jét **és** a `CORS_ORIGIN`-t |
-| a belépés „sikerül", aztán **azonnal kidob** | `COOKIE_SECURE=true`, de sima HTTP-n jöttél (vagy a `CORS_ORIGIN` nem **pontosan** az a cím, amit a böngészőbe írtál — a port is számít) | vagy a (b) utat vidd végig (NPM + https), vagy állj át az (a)-ra: `COOKIE_SECURE=false` + `CORS_ORIGIN=http://192.168.1.7:5050` |
+| a belépés „sikerül", aztán **azonnal kidob** | `COOKIE_SECURE=true`, de sima HTTP-n jöttél (vagy a `CORS_ORIGIN` nem **pontosan** az a cím, amit a böngészőbe írtál — a port is számít) | vagy a (b) utat vidd végig (NPM + https), vagy állj át az (a)-ra: `COOKIE_SECURE=false` + `CORS_ORIGIN=http://192.168.1.7` |
 | az NPM-es cím **502 Bad Gateway** | az NPM nem éri el a saját IP-s konténert (macvlan) | *Settings → Docker → „Host access to custom networks" = Enabled* (a Docker leállítását kéri, a v3-at is újraindítja), **vagy** tedd az NPM-et is a `br0`-ra saját IP-vel, **vagy** válaszd az (a) utat |
+| `up -d` → **„invalid argument"** / a sysctl nevét tartalmazó hiba | az Unraid Dockere nem engedi a `net.ipv4.ip_unprivileged_port_start` sysctlt ezen a hálózaton (NEM MÉRTÜK, hogy engedi-e) | TARTALÉK: vedd ki a `sysctls:` blokkot, a `PORT`-ot állítsd vissza `5050`-re, és a cím újra `http://192.168.1.7:5050`. Ha a port nélküli cím kell, a másik út a `setcap`: a Dockerfile futtatási lépcsőjébe `libcap2-bin`, majd `setcap cap_net_bind_service=+ep /usr/local/bin/node` — ez a `node` binárisnak adja meg a kis portokat, minden felhasználó számára |
 | a PDF-nyomtatás 503, a naplóban **„No usable sandbox"** | a seccomp-profil nem jutott érvényre | 6. b)–c) pont. **Ne** nyúlj a `--no-sandbox`-hoz, az `unconfined`-hoz, a `SYS_ADMIN`-hoz — küldd vissza a kimenetet |
 | az építés **„no space left on device"**-szal áll meg | a Docker-lemez megtelt (7,6 GB volt szabad) | `docker system df`, majd `docker builder prune`. A **más** képfájlokhoz (v3, tir3) ne nyúlj: az `image prune -a` azokat is elvinné |
 
@@ -660,7 +661,7 @@ nano .env
 - `CORS_ORIGIN` **és** `COOKIE_SECURE` együtt dönti el az üzemmódot. A két út
   pontos leírása, az árukkal együtt: [a 3. lépés](#a-két-üzemmód-a-sima-http-vagy-b-https-az-npm-mel).
   Röviden: **(b)** `https://<npm-név>` + `COOKIE_SECURE=true`, vagy **(a)**
-  `http://192.168.1.7:5050` + `COOKIE_SECURE=false`. A `true` és a sima HTTP
+  `http://192.168.1.7` + `COOKIE_SECURE=false`. A `true` és a sima HTTP
   együtt azt jelenti, hogy **belépni sem lehet**.
 - `V4_IP` alapból `192.168.1.7`. **Nem ütközik a v3-mal**: a `magma_folyamat` a
   `br0` macvlanon a `192.168.1.5`-ön ül, és gazdagép-portot egyik sem foglal. Az
@@ -701,7 +702,7 @@ docker compose exec app grep '^Seccomp:' /proc/1/status
 # c) a Chromium sandboxszal elindul (várt: OK, és NINCS „No usable sandbox")
 docker compose exec app sh -c 'chromium --headless --disable-gpu --dump-dom about:blank >/dev/null 2>/tmp/cr.log && echo OK || { echo HIBA; grep -i sandbox /tmp/cr.log; }'
 # d) készenlét (a cél: "status": "ok")
-docker compose exec app node -e "fetch('http://127.0.0.1:5050/api/v1/ready').then(r=>r.json()).then(d=>console.log(JSON.stringify(d,null,1)))"
+docker compose exec app node -e "fetch('http://127.0.0.1/api/v1/ready').then(r=>r.json()).then(d=>console.log(JSON.stringify(d,null,1)))"
 ```
 
 ---
@@ -724,7 +725,7 @@ Az NPM webfelületén: **Hosts → Proxy Hosts → Add Proxy Host**.
 | Domain Names | a v4 neve a helyi hálózaton, pl. `produktivpro.ironicon.local`. A névnek a helyi DNS-ben (router / Pi-hole) **az Unraid IP-jére** kell mutatnia, ahol az NPM hallgat |
 | Scheme | `http` |
 | Forward Hostname / IP | **`192.168.1.7`** — a v4 konténer SAJÁT IP-je a `br0`-n (a `V4_IP`). Nem a gazdagép IP-je, nem `192.168.1.5` (az a v3), és nem a konténernév (az NPM más Docker-hálózaton van) |
-| Forward Port | `5050` — a konténeren belüli port (a `PORT`), nem 80: ld. a [9. szakasz](#9-amit-tudni-kell-a-konténerről) „Port" pontját |
+| Forward Port | `80` — a konténeren belüli port (a `PORT`): ld. a [9. szakasz](#9-amit-tudni-kell-a-konténerről) „Port" pontját |
 | Cache Assets | ki |
 | Block Common Exploits | be |
 | Websockets Support | ki — az SSE nem websocket, ez nem segít rajta |
@@ -821,7 +822,7 @@ naplójában ott a sor.
 3. Két böngészőablak ugyanazzal a listával: az egyikben módosítasz, a másik 1–2
    mp-en belül frissül.
 
-**502 Bad Gateway:** az NPM nem éri el a `192.168.1.7:5050`-et. Ez a saját IP-s
+**502 Bad Gateway:** az NPM nem éri el a `192.168.1.7`-et. Ez a saját IP-s
 (macvlan) felállás **legvalószínűbb első hibája**. Ellenőrizd:
 
 1. fut-e a konténer (`docker compose ps` → `healthy`), és belülről válaszol-e
@@ -1055,26 +1056,26 @@ képfájlban — vagy tedd be, vagy írd át a sablon `styles` mezőjét.
 **Hálózat: saját IP a `br0`-n, mint a v3.** A konténer a `192.168.1.7`-ot kapja
 (`V4_IP`), gazdagép-port leképezés **nincs**. Két következménye van:
 
-- a LAN-ról közvetlenül elérhető (`http://192.168.1.7:5050`), semmilyen Unraid-
+- a LAN-ról közvetlenül elérhető (`http://192.168.1.7`), semmilyen Unraid-
   porttal nem ütközik;
 - a **gazdagép** viszont alapból **nem** éri el (macvlan — Unraid: *Settings →
   Docker → „Host access to custom networks"*). Ezért hív minden ellenőrzésünk
   `docker compose exec`-kel, a konténeren belülről, és ezért lehet 502 az NPM-es
   út, ha az NPM a `bridge`-en van.
 
-**Port: miért `5050`, és nem `80`, mint a v3-ban.** A folyamat nem-root
-felhasználóként fut (`USER node`, uid 1000), és **1024 alatti portot csak root
-vagy `CAP_NET_BIND_SERVICE` nyithat**. A képfájlban egyik sincs, és a compose sem
-ad képességet (ellenőrizve: a `Dockerfile`-ban nincs `setcap`, a compose-ban nincs
-`cap_add` és nincs `sysctl`). A 80-as port tehát háromféleképpen volna elérhető —
-`user: root`, `cap_add: NET_BIND_SERVICE`, vagy
-`sysctl: net.ipv4.ip_unprivileged_port_start=0` —, és **mindhárom ára valódi**
-(root-ként futó alkalmazás, extra képesség, illetve a konténer port-védelmének
-kikapcsolása), a haszna pedig csak egy szebb URL. Ezért marad az `5050`, és a
-címben ott a port. A tabletek kedvencek közé mentett linkjében egyszer szerepel,
-utána senki nem írja be kézzel.
+**Port: `80`, mint a v3-ban — és hogyan lehet az.** A folyamat nem-root
+felhasználóként fut (`USER node`, uid 1000), és 1024 alatti portot alapból csak
+root vagy `CAP_NET_BIND_SERVICE` nyithat. Három út volt: rootként futtatni az
+egész alkalmazást, `setcap`-pel képességet adni a `node` binárisnak, vagy a
+`net.ipv4.ip_unprivileged_port_start=0` sysctl. **A harmadik lett**, mert ez a
+HÁLÓZATI NÉVTÉRRE szól: kizárólag ebben a konténerben hat, se a gazdagépre, se
+a v3-ra, se más konténerre nincs hatása — nem ad képességet, és nem futtat
+semmit rootként. Egy sor a compose-ban, és a visszavétele is egy sor. Ennek
+köszönhetően a cím `http://192.168.1.7`, **port nélkül**. (Korábban 5050 volt,
+és a dokumentáció azt írta, hogy a 80 ára nem éri meg a hasznát — a tulajdonos
+döntése felülírta ezt, és a namespace-elt sysctl a legkisebb árú út hozzá.)
 
-**A `5050` sima HTTP.** `COOKIE_SECURE=true` mellett közvetlenül rajta **belépni
+**A 80-as port sima HTTP.** `COOKIE_SECURE=true` mellett közvetlenül rajta **belépni
 sem lehet** (a böngésző a Secure sütit HTTP-n el sem tárolja) — akkor a böngésző
 mindig az NPM https-címét kapja. Ha a sima HTTP-s **(a) üzemmód** megy
 (`COOKIE_SECURE=false`), akkor ez az egyetlen cím, és a süti titkosítatlanul
