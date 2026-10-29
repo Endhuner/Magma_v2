@@ -634,13 +634,16 @@ export function buildLabelSheet(
       .join('')
     pages.push(`<div class="label-page">${page}</div>`)
   }
+  // SORREND: a rács-CSS a sablon stílusa ELŐTT (hogy a sablon felülírhassa),
+  // az ELRENDEZÉS lap-szabályai pedig UTÁNA — ld. a `buildDocumentHtml`
+  // indoklását: az Elrendezés a mérvadó.
   const css = `
-    ${pageCss(layout)}
-    ${marginCss(layout)}
     .label-page { display: grid; grid-template-columns: repeat(${cols}, 1fr); page-break-after: always; }
     .label-page:last-child { page-break-after: auto; }
     .label-cell { padding: ${padV}mm ${padH}mm; overflow: hidden; }
-    ${styles}`
+    ${styles}
+    ${pageCss(layout)}
+    ${marginCss(layout)}`
   return `<!doctype html><html><head><meta charset="utf-8"><style>${css}</style></head><body>${pages.join('')}</body></html>`
 }
 
@@ -649,7 +652,15 @@ export function buildDocumentHtml(job: TemplatePrintJob, language: string): stri
   const body = fillTemplate(job.template.body, job.template.translations, language, job.data)
   // A `@page` a sablon saját CSS-e ELŐTT áll: ha egy sablon valaha maga is ír
   // `@page`-et, az övé legyen az erősebb (később jön, azonos specifikusságon).
-  const css = `${pageCss(job.template.layout)}\n${marginCss(job.template.layout)}\n${job.template.styles}`
+  // AZ ELRENDEZÉS A MÉRVADÓ, ezért a lap-szabályai a sablon CSS-e UTÁN
+  // mennek ki. MIÉRT NEM ELŐTTE, ahogy először megírtam: a valódi „CMR
+  // Fuvarlevél Sablon_v2" stílusa `body { margin: 0; padding: 0; }`-sal
+  // kezdődik, és azonos specifikusságon a KÉSŐBBI győz — előtte állva a
+  // sablon `padding: 0`-ja KIOLTOTTA volna az Elrendezésben beírt margót.
+  // Ugyanez igaz a lapméretre: három sablon CSS-ében van saját `@page`, ami
+  // felülírta volna a tájolást. Egy felkínált, elmentett és csendben kioltott
+  // beállítás pont az a hiba, ami miatt ez a javítás készült.
+  const css = `${job.template.styles}\n${pageCss(job.template.layout)}\n${marginCss(job.template.layout)}`
   return `<!doctype html><html><head><meta charset="utf-8"><style>${css}</style></head><body>${body}</body></html>`
 }
 

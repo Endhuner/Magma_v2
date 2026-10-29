@@ -287,9 +287,40 @@ describe('a sablon lapmérete és margója bekerül a HTML-be', () => {
     )
     expect(html).toContain('@page { size: A5 landscape; }')
     expect(html).toContain('padding: 8mm 0mm 0mm 0mm;')
-    // A sablon saját CSS-e később jön: ha egyszer maga is ír `@page`-et vagy
-    // `body { padding }`-ot, az övé legyen az erősebb.
-    expect(html.indexOf('@page')).toBeLessThan(html.indexOf('p { color: red; }'))
+    // AZ ELRENDEZÉS AZ ERŐSEBB: a lap-szabályai a sablon CSS-e UTÁN jönnek,
+    // mert azonos specifikusságon a későbbi győz. Enélkül egy sablonban lévő
+    // `body { padding: 0 }` vagy saját `@page` kioltaná — és a valódi
+    // sablonjaink közül négyben pontosan ilyen van.
+    expect(html.indexOf('p { color: red; }')).toBeLessThan(html.indexOf('@page'))
+  })
+
+  it('az ELRENDEZÉS margója ERŐSEBB a sablon saját body-szabályánál', () => {
+    // A VALÓDI eset: a „CMR Fuvarlevél Sablon_v2" CSS-e `body { margin: 0;
+    // padding: 0; }`-sal kezdődik. Ha a layout szabályai a sablon CSS-e ELŐTT
+    // állnak, ez a `padding: 0` KIOLTJA az Elrendezésben beírt margót —
+    // ugyanolyan néma csalódás, mint a lapméret volt. A tulajdonos kérése
+    // viszont az, hogy „amit az elrendezésnél adunk meg az legyen a mérvadó",
+    // ezért a layout szabályai a sablon CSS-e UTÁN mennek ki.
+    const html = buildDocumentHtml(
+      {
+        template: {
+          id: 't1',
+          kind: 'cmr',
+          name: 'CMR',
+          body: '<div class="cmr-wrap">x</div>',
+          styles: 'body { margin: 0; padding: 0; font-size: 8pt; } .cmr-wrap { width: 100%; }',
+          layout: { marginTop: 8, marginRight: 8, marginBottom: 8, marginLeft: 8 },
+          translations: {},
+          supportsItems: false,
+        },
+        data: { fields: {} },
+        labels: null,
+      } as unknown as Parameters<typeof buildDocumentHtml>[0],
+      'hu',
+    )
+    expect(html).toContain('padding: 8mm 8mm 8mm 8mm;')
+    // A SORREND a bizonyíték: a sablon `padding: 0`-ja ELŐBB jön, a miénk UTÁNA.
+    expect(html.indexOf('padding: 0')).toBeLessThan(html.indexOf('padding: 8mm'))
   })
 
   it('margó NÉLKÜLI layoutnál nincs padding-szabály (a mai sablonok)', () => {

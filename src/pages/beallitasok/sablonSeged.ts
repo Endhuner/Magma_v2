@@ -164,8 +164,7 @@ export function elonezetHtml(
     html { background: #e9e9e9; }
     body { width: ${szeles}mm; min-height: ${magas}mm; margin: 10px auto;
       background: #fff; color: #111; box-shadow: 0 1px 8px rgba(0,0,0,.3);
-      font-family: system-ui, sans-serif; font-size: 12px; }
-    ${marginCss(layout)}`
+      font-family: system-ui, sans-serif; font-size: 12px; }`
 
   let tartalom = filled
   let racsCss = ''
@@ -181,8 +180,13 @@ export function elonezetHtml(
     .label-cell { padding: ${elr.cellPaddingV}mm ${elr.cellPaddingH}mm; overflow: hidden; }`
   }
 
+  // SORREND, pontosan mint a szerveren: a lap-doboz és a rács a sablon CSS-e
+  // ELŐTT (hogy a sablon felülírhassa a betűt, a színt, a rácsot), az
+  // ELRENDEZÉS MARGÓJA viszont UTÁNA — különben egy `body { padding: 0 }`
+  // a sablonban kioltaná. A valódi CMR-sablon pont ilyen.
   return `<!doctype html><html><head><meta charset="utf-8"><style>${lapCss}${racsCss}
-${styles}</style></head><body>${tartalom}</body></html>`
+${styles}
+${marginCss(layout)}</style></head><body>${tartalom}</body></html>`
 }
 
 /* ------------------------------------------------------------------ *
