@@ -13,9 +13,11 @@ export { companyInfo } from './appSettings.js'
 import { companyInfo } from './appSettings.js'
 import {
   fillTemplate,
+  labelSheetCss,
   marginCss,
   packagingForShipment,
   pageCss,
+  racsMeret,
   type PermissionResource,
   type TemplateKind,
   type TemplateRenderData,
@@ -621,10 +623,10 @@ export function buildLabelSheet(
   layout: Record<string, unknown>,
   styles: string,
 ): string {
-  const cols = Math.max(1, num(layout.gridCols) || 2)
-  const rows = Math.max(1, num(layout.gridRows) || 5)
-  const padH = num(layout.cellPaddingH)
-  const padV = num(layout.cellPaddingV)
+  // A rács méretei és a CSS-e a KÖZÖS `templateLayout`-ból — ugyanabból, amit
+  // a szerkesztő élő előnézete is hív. Így a papír és a képernyő nem tud
+  // elválni egymástól.
+  const { cols, rows } = racsMeret(layout)
   const perPage = cols * rows
   const pages: string[] = []
   for (let start = 0; start < cells.length; start += perPage) {
@@ -634,16 +636,15 @@ export function buildLabelSheet(
       .join('')
     pages.push(`<div class="label-page">${page}</div>`)
   }
-  // SORREND: a rács-CSS a sablon stílusa ELŐTT (hogy a sablon felülírhassa),
-  // az ELRENDEZÉS lap-szabályai pedig UTÁNA — ld. a `buildDocumentHtml`
-  // indoklását: az Elrendezés a mérvadó.
+  // SORREND: a rács-CSS a sablon stílusa ELŐTT (hogy a sablon felülírhassa a
+  // betűt, a cella-belsőt, a vágási segédvonalat), az ELRENDEZÉS lap-szabályai
+  // pedig UTÁNA — ld. a `buildDocumentHtml` indoklását: az Elrendezés a mérvadó.
   const css = `
-    .label-page { display: grid; grid-template-columns: repeat(${cols}, 1fr); page-break-after: always; }
-    .label-page:last-child { page-break-after: auto; }
-    .label-cell { padding: ${padV}mm ${padH}mm; overflow: hidden; }
+    ${labelSheetCss(layout)}
     ${styles}
     ${pageCss(layout)}
     ${marginCss(layout)}`
+
   return `<!doctype html><html><head><meta charset="utf-8"><style>${css}</style></head><body>${pages.join('')}</body></html>`
 }
 

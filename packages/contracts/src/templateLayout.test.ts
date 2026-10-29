@@ -13,7 +13,16 @@
  * az egyezés véletlen lenne.
  */
 import { describe, expect, it } from 'vitest'
-import { lapMargok, lapMeret, lapMillimeter, lapTajolas, marginCss, pageCss } from './templateLayout.ts'
+import {
+  labelSheetCss,
+  lapMargok,
+  lapMeret,
+  lapMillimeter,
+  lapTajolas,
+  marginCss,
+  pageCss,
+  racsMeret,
+} from './templateLayout.ts'
 
 /** Az ÉLES „Raklap v3" layoutja, szó szerint az adatbázisból (2026-10-29). */
 const RAKLAP_V3 = {
@@ -89,5 +98,45 @@ describe('margók', () => {
     expect(marginCss({ marginTop: 3, marginRight: null, marginBottom: '', marginLeft: undefined })).toBe(
       'body { box-sizing: border-box; padding: 3mm 0mm 0mm 0mm; }',
     )
+  })
+})
+
+describe('címke-ív — kitölti a lapot, és nem lóg át', () => {
+  /** Az ÉLES „Etiket_v3(másolat)" layoutja: 4 × 10, A4 álló, margó nélkül. */
+  const ETIKET = { gridRows: 10, gridCols: 4, cellPaddingH: 0, cellPaddingV: 0 }
+
+  it('annyi EGYENLŐ sor, amennyit az Elrendezés kér, és a lap magasságában', () => {
+    const css = labelSheetCss(ETIKET)
+    expect(css).toContain('grid-template-columns: repeat(4, 1fr)')
+    // EZ a kulcs: sorok NÉLKÜL a rács a tartalomhoz nyúlt, és az ív alja
+    // átcsúszott a következő lapra.
+    expect(css).toContain('grid-template-rows: repeat(10, 1fr)')
+    // A4 álló = 297 mm, margó 0, mínusz a 0.2 mm kerekítési tartalék.
+    expect(css).toContain('height: 296.8mm')
+  })
+
+  it('egy címke SEM törhet két lap közé, és nem nyúlhat a tartalomtól', () => {
+    const css = labelSheetCss(ETIKET)
+    expect(css).toContain('break-inside: avoid')
+    expect(css).toContain('page-break-inside: avoid')
+    expect(css).toContain('min-width: 0')
+    expect(css).toContain('overflow: hidden')
+    // Az UTOLSÓ ív után nincs lapdobás — különben üres lap jönne a végére.
+    expect(css).toContain('.label-page:last-child { page-break-after: auto; break-after: auto; }')
+  })
+
+  it('a magasság a TÁJOLÁSBÓL és a MARGÓKBÓL számol, nem beégetett 297', () => {
+    // Fekvő A4 = 210 mm magas; 5 + 5 mm margóval 200 mm az ív, mínusz 0.2.
+    const css = labelSheetCss({ gridCols: 1, gridRows: 1, orientation: 'landscape', marginTop: 5, marginBottom: 5 })
+    expect(css).toContain('height: 199.8mm')
+    expect(css).toContain('grid-template-rows: repeat(1, 1fr)')
+  })
+
+  it('a rács-méret alapértékei és a hibás értékek kezelése', () => {
+    expect(racsMeret({})).toEqual({ cols: 2, rows: 5, padH: 0, padV: 0 })
+    // Nulla vagy negatív oszlop/sor értelmetlen — legalább egy.
+    expect(racsMeret({ gridCols: 0, gridRows: -3 })).toMatchObject({ cols: 1, rows: 1 })
+    expect(racsMeret({ gridCols: 'három' })).toMatchObject({ cols: 2 })
+    expect(racsMeret({ cellPaddingH: 2, cellPaddingV: 1.5 })).toMatchObject({ padH: 2, padV: 1.5 })
   })
 })

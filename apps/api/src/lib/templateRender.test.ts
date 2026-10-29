@@ -323,10 +323,38 @@ describe('a sablon lapmérete és margója bekerül a HTML-be', () => {
     expect(html.indexOf('padding: 0')).toBeLessThan(html.indexOf('padding: 8mm'))
   })
 
+  it('az ÍV KITÖLTI a lapot: annyi EGYENLŐ sor, amennyit az Elrendezés kér', () => {
+    // Az „Etiket_v3(másolat)" valódi layoutja: 4 oszlop × 10 sor, A4 álló,
+    // margó nélkül. A tulajdonos kérése: „ki kellene tölteni a teljes a4-es
+    // oldalt" és „az oldalak nem lóghatnak át az egyikből a másikba".
+    const html = buildLabelSheet(['<i>1</i>'], { gridCols: 4, gridRows: 10 }, '')
+    expect(html).toContain('grid-template-columns: repeat(4, 1fr)')
+    expect(html).toContain('grid-template-rows: repeat(10, 1fr)')
+    // A4 álló = 297 mm, margó 0, mínusz a 0.2 mm kerekítési tartalék.
+    expect(html).toContain('height: 296.8mm')
+    // Egy címke nem törhet két lap közé, és nem nyúlhat a tartalomtól.
+    expect(html).toContain('break-inside: avoid')
+    expect(html).toContain('height: 100%')
+  })
+
+  it('a magasság a TÁJOLÁSBÓL és a MARGÓKBÓL számol, nem beégetett 297', () => {
+    // Fekvő A4 = 210 mm magas; 5 + 5 mm margóval 200 mm az ív, mínusz 0.2.
+    const html = buildLabelSheet(
+      ['<i>1</i>'],
+      { gridCols: 1, gridRows: 1, orientation: 'landscape', marginTop: 5, marginBottom: 5 },
+      '',
+    )
+    expect(html).toContain('height: 199.8mm')
+    expect(html).toContain('grid-template-rows: repeat(1, 1fr)')
+  })
+
   it('margó NÉLKÜLI layoutnál nincs padding-szabály (a mai sablonok)', () => {
     const html = buildLabelSheet(['<i>1</i>'], { gridCols: 4, gridRows: 10 }, '')
     expect(html).toContain('@page { size: A4 portrait; }')
-    expect(html).not.toContain('box-sizing: border-box')
+    // A `box-sizing` már a CELLA szabályában is szerepel (teljes lapot kitöltő
+    // ív), ezért a margó HIÁNYÁT a `body {` kezdetű szabályon mérjük — azt
+    // KIZÁRÓLAG a `marginCss` írja ki.
+    expect(html).not.toContain('body { box-sizing')
   })
 })
 

@@ -18,6 +18,7 @@
  */
 import {
   TEMPLATE_CATALOG,
+  labelSheetCss,
   lapMillimeter,
   marginCss,
   fillTemplate,
@@ -175,9 +176,10 @@ export function elonezetHtml(
       () => `<div class="label-cell">${filled}</div>`,
     ).join('')
     tartalom = `<div class="label-page">${cellak}</div>`
-    racsCss = `
-    .label-page { display: grid; grid-template-columns: repeat(${elr.gridCols}, 1fr); }
-    .label-cell { padding: ${elr.cellPaddingV}mm ${elr.cellPaddingH}mm; overflow: hidden; }`
+    // A rács CSS-e a KÖZÖS `templateLayout`-ból — ugyanaz a függvény, amit a
+    // szerver hív nyomtatáskor. Korábban itt egy MÁSIK, tartalom-magas rács
+    // állt: az előnézet rövid ívet mutatott, a papír meg teljes lapot.
+    racsCss = labelSheetCss(layout)
   }
 
   // SORREND, pontosan mint a szerveren: a lap-doboz és a rács a sablon CSS-e

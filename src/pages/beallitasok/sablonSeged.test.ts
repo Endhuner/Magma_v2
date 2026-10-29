@@ -4,7 +4,7 @@
  * mentéshiba `fields` térképe helyőrző-kulcsos — ez a két nem-triviális rész.
  */
 import { describe, expect, it } from 'vitest'
-import { marginCss } from '@produktivpro/contracts'
+import { labelSheetCss, marginCss } from '@produktivpro/contracts'
 import { ApiError } from '@/lib/apiFetch'
 import {
   elonezetHtml,
@@ -72,6 +72,18 @@ describe('layoutba / elrendezesBol', () => {
     // Amit a szerkesztő mutat, az legyen az, ami a papírra kerül.
     expect(elr.marginTop).toBe(0)
     expect(elr.orientation).toBe('portrait')
+  })
+
+  it('az ELŐNÉZET és a NYOMTATÁS ugyanazt a CÍMKE-RÁCSOT kapja', () => {
+    // A tulajdonos kérése: a 4×10 töltse ki a teljes A4-et, és „az oldalak nem
+    // lóghatnak át az egyikből a másikba". A rács CSS-ét a KÖZÖS
+    // `labelSheetCss` adja, és a szerver ugyanazt hívja — ez a teszt azt
+    // őrzi, hogy az előnézet tényleg azt használja, nem egy saját másolatot.
+    const elr = { ...elrendezesBol({}), gridCols: 4, gridRows: 10 }
+    const html = elonezetHtml('box-label', '<b>x</b>', '', {}, 'hu', elr)
+    expect(html).toContain(labelSheetCss(layoutba(elr, {})))
+    expect(html).toContain('grid-template-rows: repeat(10, 1fr)')
+    expect(html).toContain('height: 296.8mm')
   })
 
   it('az ELŐNÉZET és a NYOMTATÁS ugyanazt a margó-szabályt kapja', () => {

@@ -111,3 +111,79 @@ export function marginCss(layout: Record<string, unknown>): string {
   if (t === 0 && r === 0 && b === 0 && l === 0) return ''
   return `body { box-sizing: border-box; padding: ${t}mm ${r}mm ${b}mm ${l}mm; }`
 }
+
+/* ------------------------------------------------------------------ *
+ * Címke-ív (rács)
+ * ------------------------------------------------------------------ */
+
+/** Egy layout-szám, hiányzó vagy értelmetlen értéknél az alapértékkel. */
+function szam(ertek: unknown, alap: number): number {
+  if (ertek === null || ertek === undefined || ertek === '') return alap
+  const n = Number(ertek)
+  return Number.isFinite(n) ? n : alap
+}
+
+/** A címke-rács mérete a layoutból. Az alapértékek a v4 szerkesztőjéével egyeznek. */
+export function racsMeret(layout: Record<string, unknown>): {
+  cols: number
+  rows: number
+  padH: number
+  padV: number
+} {
+  return {
+    cols: Math.max(1, szam(layout.gridCols, 2)),
+    rows: Math.max(1, szam(layout.gridRows, 5)),
+    padH: Math.max(0, szam(layout.cellPaddingH, 0)),
+    padV: Math.max(0, szam(layout.cellPaddingV, 0)),
+  }
+}
+
+/**
+ * A címke-ív CSS-e: a rács KITÖLTI a lapot, és egy címke SEM lóghat át a
+ * következő lapra.
+ *
+ * MIÉRT A KÖZÖS CSOMAGBAN: ugyanezt a rácsot a SZERVER építi nyomtatáskor
+ * (`buildLabelSheet`) és a SZERKESZTŐ az élő előnézetben (`elonezetHtml`). Ha
+ * mindkettő maga számolná, a papír és a képernyő elválna — pont az a hiba,
+ * ami miatt ez a réteg létrejött.
+ *
+ * MIT JAVÍT: korábban a rács se magasságot, se SOROKAT nem kapott, tehát a
+ * sorok a TARTALOMHOZ nyúltak. Egy 4×10-es etikett így a lap harmadát
+ * foglalta el, és amint egy címke tartalma magasabb lett a vártnál, az ív
+ * alja átcsúszott a következő lapra. Mostantól a 4×10 azt jelenti, amit
+ * mond: négy oszlop és tíz EGYENLŐ sor tölti ki a lapot.
+ *
+ * A MAGASSÁG a választott lapméretből jön, MÍNUSZ a margók — tehát fekvő
+ * tájolásnál és margó mellett is helyes. A 0.2 mm levonás nem szépítés: a
+ * böngésző kerekítése miatt a pontosan lapmagas elem fél pixellel túlnyúlhat,
+ * és olyankor MINDEN ív után beszúr egy ÜRES lapot. A 0.2 mm láthatatlan, az
+ * üres lapok nem azok.
+ *
+ * A `break-after` és a `page-break-after` is kiírva: a Chromium verziói közt
+ * vándorolt, melyiket veszi figyelembe.
+ */
+export function labelSheetCss(layout: Record<string, unknown>): string {
+  const { cols, rows, padH, padV } = racsMeret(layout)
+  const [, lapMagas] = lapMillimeter(layout)
+  const [margoFent, , margoLent] = lapMargok(layout)
+  const ivMagas = Math.max(10, lapMagas - margoFent - margoLent - 0.2)
+  return `
+    .label-page {
+      display: grid;
+      grid-template-columns: repeat(${cols}, 1fr);
+      grid-template-rows: repeat(${rows}, 1fr);
+      height: ${ivMagas}mm;
+      page-break-after: always;
+      break-after: page;
+    }
+    .label-page:last-child { page-break-after: auto; break-after: auto; }
+    .label-cell {
+      box-sizing: border-box;
+      height: 100%;
+      min-width: 0;
+      padding: ${padV}mm ${padH}mm;
+      overflow: hidden;
+      page-break-inside: avoid;
+      break-inside: avoid;
+    }`
+}
