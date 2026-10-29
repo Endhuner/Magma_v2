@@ -17,13 +17,13 @@
 # ---------------------------------------------------------------------------
 
 ALAP_KEP="node:24-bookworm-slim"
-# A v4 TERVEZETT SAJÁT IP-je a br0-n — a compose V4_IP-je. 1. ARGUMENTUMKÉNT
-# KELL MEGADNI:  sh elozetes-ellenorzes.sh 192.168.1.7 br0
-# SZÁNDÉKOSAN NINCS ALAPÉRTÉKE. A korábban tervezett 192.168.1.6-ot a szerveren
-# MÉRVE FOGLALT (2026-10-29), egy ide beírt alapérték tehát csak félrevezetne:
-# „FOGLALT"-ot jelezne egy olyan címre, amit nem is te választottál. Cím nélkül
-# a 7. pont címellenőrzése kimarad, a többi hat pont lefut.
-V4_IP="${1:-}"
+# A v4 SAJÁT IP-je a br0-n — a compose V4_IP-je. 1. argumentumként felülírható:
+#   sh elozetes-ellenorzes.sh 192.168.1.9 br0
+# Az alapérték a 192.168.1.7: ez a tulajdonos döntése, és 2026-10-29-én mérve
+# SZABAD volt (se ICMP, se ARP). A korábban tervezett .6 FOGLALT — oda ne.
+# Üres 1. argumentummal (`sh ... "" br0`) a 7. pont címellenőrzése kimarad,
+# a többi hat pont lefut.
+V4_IP="${1-192.168.1.7}"
 # A br0 hálózat neve (VLAN esetén pl. br0.3). 2. argumentumként felülírható.
 BR_HALO="${2:-br0}"
 

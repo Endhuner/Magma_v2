@@ -4,7 +4,7 @@
 # adatkönyvtár, külön IP. Ez a fájl a v3-hoz semmilyen módon nem nyúl.
 #
 # A v3 mintája: a konténer a `br0` hálózaton SAJÁT IP-t kap (a v3: 192.168.1.5,
-# a v4: ${V4_IP}), és gazdagép-port leképezés NINCS. Innen a két következmény,
+# a v4: 192.168.1.7), és gazdagép-port leképezés NINCS. Innen a két következmény,
 # amit a `networks:` blokknál lent részletesen kiírtunk:
 #   - nincs port-ütközés senkivel (nem a gazdagép portjait osztjuk),
 #   - a GAZDAGÉP alapból NEM éri el ezt az IP-t (macvlan — Unraid: „Host access
@@ -59,7 +59,7 @@ services:
       NODE_ENV: production
       # 0.0.0.0 — a konténeren belül muszáj, különben a saját IP-n sem hallgat.
       HOST: 0.0.0.0
-      # A PORT a konténer SAJÁT IP-jén lévő port: a cím http://<V4_IP>:5050.
+      # A PORT a konténer SAJÁT IP-jén lévő port: a cím http://192.168.1.7:5050.
       #
       # MIÉRT NEM 80, ahogy a v3-ban? A konténer nem-root felhasználóval fut
       # (Dockerfile `USER node`, uid 1000), és 1024 alatti portot csak root vagy
@@ -132,7 +132,7 @@ services:
     #   Settings → Docker → „Host access to custom networks" = Enabled
     # (a Docker szolgáltatás leállítását kéri — ez a v3-at is újraindítja, tehát
     # ne műhelyidőben). KÖVETKEZMÉNYEI, ha ez KI van kapcsolva:
-    #   1. a gazdagép termináljából `curl http://${V4_IP}:5050/...` NEM megy.
+    #   1. a gazdagép termináljából `curl http://192.168.1.7:5050/...` NEM megy.
     #      Ezért MINDEN ellenőrzésünk `docker compose exec`-kel, a konténeren
     #      BELÜLRŐL hív (127.0.0.1) — ez a macvlantól független.
     #   2. a képfájl HEALTHCHECK-je szintén belülről hív (127.0.0.1), tehát a
@@ -146,7 +146,7 @@ services:
     #        docker inspect <npm-konténer> --format '{{json .NetworkSettings.Networks}}'
     networks:
       br0:
-        ipv4_address: ${V4_IP:?a .env-ben kötelező megadni (pl. ${V4_IP})}
+        ipv4_address: ${V4_IP:?a .env-ben kötelező megadni (pl. 192.168.1.7)}
 
     # A napló ne egye meg a lemezt.
     logging:
