@@ -1,7 +1,7 @@
 # ProduktívPro v4 a Dockerben
 
 Ez a leírás a v4-et **az Unraid szerveren, a v3 mellé** teszi ki, **a v3
-mintájára**: saját IP a `br0` hálózaton (`192.168.1.6`, a v3 a `192.168.1.5`),
+mintájára**: saját IP a `br0` hálózaton (`<V4_IP>`, a v3 a `192.168.1.5`),
 gazdagép-port leképezés nélkül, külön konténer, külön adatkönyvtár. A v3-hoz
 (`magma_folyamat`) egyetlen parancs sem nyúl.
 
@@ -29,18 +29,20 @@ terminálján mérte** (`docker/elozetes-ellenorzes.sh` és kézi próbák).
 | **Ki tiltja a sandboxot?** | `docker run --rm --user 1000:1000 node:24-bookworm-slim sh -c 'unshare -U true'` → alapprofillal **`Operation not permitted`**, `seccomp=unconfined`-dal **siker**. Tehát **kizárólag a Docker alap seccomp-szűrője**, nem a kernel |
 | Fordított proxy | **NginxProxyManager már fut** (`jlesage/nginx-proxy-manager`) — saját proxy nem kell |
 | v3 | `magma_folyamat` fut, healthy — érinthetetlen |
+| `br0` | `driver: macvlan`, alhálózat `192.168.1.0/24`, átjáró `192.168.1.1`; a v3 rajta: `192.168.1.5` |
+| **Hoszt-elérés** | **BE van kapcsolva** — a `shim-br0` illesztő létezik a gazdagépen. Tehát a gazdagép és a `bridge`-en lévő NPM is eléri a saját IP-s konténert |
+| NginxProxyManager | a **`bridge`** hálózaton van (`172.17.0.3`), nem a `br0`-n — a fenti hoszt-elérés miatt ez megengedett |
+| **`192.168.1.6`** | **FOGLALT** (2026-10-29): válaszol a pingre, ARP: `32:a2:fc:8a:e1:35` a `shim-br0`-n. **NEM használható** |
 
 ### Még nincs bizonyítva (az első építésnél dől el)
 
 - **a saját seccomp-profil** — a lenti [Seccomp-próba](#2-seccomp-próba-építés-előtt)
   egy lépésben eldönti;
-- **a `br0`-s saját IP** — hogy a Docker a `192.168.1.6`-ot tényleg odaadja a
-  konténernek, és hogy a cím szabad. A v3 ugyanezen a hálózaton ül saját IP-vel,
-  tehát a **módszer** bizonyított; az, hogy a mi compose-fájlunk így kéri, nem.
-  A [0. lépés](#0-előzetes-ellenőrzés) 7. pontja méri le előre;
-- **a hoszt-elérés** (Unraid: „Host access to custom networks") — ez dönti el,
-  hogy az NginxProxyManager és a gazdagép eléri-e a saját IP-s konténert.
-  A [0. lépés](#0-előzetes-ellenőrzés) 8. pontja megmutatja, mi az állapota;
+- **a `br0`-s saját IP** — hogy a Docker a `V4_IP`-t tényleg odaadja a
+  konténernek. A v3 ugyanezen a hálózaton ül saját IP-vel, tehát a **módszer**
+  bizonyított; az, hogy a mi compose-fájlunk így kéri, nem. **Hogy MELYIK cím
+  legyen, még nincs eldöntve:** a tervezett `.6` mérve foglalt, ld. a
+  [0. lépés](#0-előzetes-ellenőrzés)ben a címválasztást;
 - a képfájl lefordul-e a szerveren (`docker compose build`), és meddig tart
   (a becsült 5–15 perc **feltevés**, nem mérés);
 - a Chromium a konténerben tényleg sandboxszal indul-e (a [4. lépés](#4-építés-és-indítás) ellenőrzése);
@@ -55,7 +57,7 @@ terminálján mérte** (`docker/elozetes-ellenorzes.sh` és kézi próbák).
 |---|---|
 | `Dockerfile` | négylépcsős képfájl: függőségek → build → futtatási függőségek → futtatás |
 | `.dockerignore` | a build-kontextus szűrője (476 MB → 2,6 MB) |
-| `docker/docker-compose.yml` | a v4 szolgáltatás: saját IP a `br0`-n (`192.168.1.6:5050`), gazdagép-port nélkül |
+| `docker/docker-compose.yml` | a v4 szolgáltatás: saját IP a `br0`-n (`<V4_IP>:5050`), gazdagép-port nélkül |
 | `docker/chromium-seccomp.json` | **célzott seccomp-profil**: a Docker alapprofilja + 2 szabály a Chromium sandboxához |
 | `docker/chromium-seccomp.alap.json` | a letöltött, változatlan Docker-alapprofil — ehhez képest `diff`-elhető |
 | `docker/chromium-seccomp.md` | a profil pontos különbsége, eredete és indoklása |
@@ -70,7 +72,7 @@ Ez a szakasz a **bemásolható parancsok** sorrendje, a Mac-oldali átvitelről 
 konténerig. Minden lépésnél ott van, **mi a VÁRT KIMENET** — ha más jön, ne menj
 tovább. A *miért*-eket az ezt követő számozott szakaszok tartalmazzák.
 
-A v4 a **v3 mintájára** megy: saját IP a `br0`-n (`192.168.1.6`), gazdagép-port
+A v4 a **v3 mintájára** megy: saját IP a `br0`-n (`<V4_IP>`), gazdagép-port
 leképezés nélkül. A v3 (`192.168.1.5`, `magma_folyamat`) **érintetlen** — alább
 egyetlen parancs sem nyúl hozzá.
 
@@ -81,15 +83,49 @@ egyetlen parancs sem nyúl hozzá.
 
 ### 0. Előzetes ellenőrzés
 
+> **ELŐSZÖR AZ 1. LÉPÉS, HA EZ AZ ELSŐ TELEPÍTÉS.** Az ellenőrző szkript a
+> **repóban** van, tehát a szerveren csak a kód átvitele UTÁN létezik. Ha a
+> `cd` azt írja, hogy `No such file or directory`, akkor pontosan ez a helyzet:
+> menj az [1. lépésre](#1-a-kód-átvitele), majd gyere vissza ide.
+
 ```sh
 # [UNRAID]
 cd /mnt/user/appdata/produktivpro-v4/docker
-sh elozetes-ellenorzes.sh 192.168.1.6 br0
+sh elozetes-ellenorzes.sh <a-választott-IP> br0
 ```
 
-Ha ez az első telepítés, és a mappa még nincs meg, **először az 1. lépés**, aztán
-vissza ide. (A szkript csak olvas és próbál; `--rm`-es próba-konténereken kívül
-semmit nem hagy maga után.)
+(A szkript csak olvas és próbál; `--rm`-es próba-konténereken kívül semmit nem
+hagy maga után.)
+
+#### A CÍM KIVÁLASZTÁSA — ez még nincs eldöntve
+
+A tervezett `192.168.1.6` a szerveren **mérve FOGLALT**: válaszol a pingre, és
+az ARP-táblában `32:a2:fc:8a:e1:35` MAC-cel szerepel a `shim-br0`-n. A MAC első
+oktettje `0x32`, amiben a *helyileg kiosztott* bit be van állítva — tehát ez
+nem gyári NIC, hanem jó valószínűséggel egy **másik konténer vagy virtuális
+gép** ezen a szerveren. Hogy pontosan mi, azt ez mondja meg:
+
+```sh
+# [UNRAID] — mi ül a br0-n, és melyik cím válaszol a környéken
+docker ps -q | xargs -r docker inspect \
+  --format '{{.Name}} | {{range $n,$c := .NetworkSettings.Networks}}{{$n}}={{$c.IPAddress}} {{end}}' \
+  | grep br0
+echo "--- VM-ek (ha a VM-szolgáltatás be van kapcsolva) ---"
+virsh list --all 2>/dev/null || echo "(nincs virsh / nincs VM)"
+echo "--- melyik cím válaszol 192.168.1.6-20 között ---"
+for i in $(seq 6 20); do
+  ping -c 1 -W 1 "192.168.1.$i" >/dev/null 2>&1 \
+    && echo "  192.168.1.$i  FOGLALT" \
+    || echo "  192.168.1.$i  nem válaszol"
+done
+```
+
+**A választott cím három feltétele:** a `192.168.1.0/24`-be essen, a router
+DHCP-kiosztásán KÍVÜL legyen (ezt csak a routeren lehet megnézni — a ping
+hallgatása nem bizonyíték: egy kikapcsolt gép is hallgat), és a fenti lista
+szerint ne válaszoljon. Amit választasz, azt a routerben érdemes **fenntartani**
+(statikus vagy kizárt címként), hogy a DHCP soha ne adja ki másnak. Ez a cím
+megy a `.env` `V4_IP` sorába, és ezzel kell a szkriptet is hívni.
 
 **Várt kimenet — a lényeges sorok:**
 
@@ -100,12 +136,12 @@ semmit nem hagy maga után.)
 | 3. Chromium-csomag | `Candidate: 152.0...` (nem `(none)`) |
 | 4. Névterek | `SIKER — a Chromium sandboxa működni fog` **vagy** `ELHASALT` (ez utóbbi normális az alapprofillal: a 4. lépés saját profilja ezt oldja meg) |
 | 5. Hely | legalább **3 GB** szabad (az építés átmenetileg többet eszik, mint a kész képfájl) |
-| 7. `br0` | `driver: macvlan` vagy `ipvlan`, az alhálózat tartalmazza a `192.168.1.6`-ot, és: `a 192.168.1.6 ezen a hálózaton nincs konténerhez kötve`, `nem válaszol`, nincs ARP-bejegyzés |
-| 8. Hoszt-elérés | **jegyezd fel, mit ír** — ez dönti el a 3. lépésben, hogy (a) vagy (b) üzemmód megy |
+| 7. `br0` | `driver: macvlan` (mérve), az alhálózat tartalmazza a választott címet, és: `... ezen a hálózaton nincs konténerhez kötve`, `nem válaszol`, nincs ARP-bejegyzés |
+| 8. Hoszt-elérés | `a "shim-br0" illesztő LÉTEZIK → a beállítás BE van kapcsolva` (már mérve) |
 
-**Ne menj tovább, ha:** a 7. pont szerint a `.6` foglalt (válassz másik címet, és
-mindenhol azt használd), vagy nincs `br0` nevű hálózat (akkor a neve más, pl.
-`br0.3` — azt kell a `.env`-be és a compose-ba írni).
+**Ne menj tovább, ha:** a 7. pont szerint a választott cím foglalt (válassz
+másikat, és mindenhol azt használd), vagy nincs `br0` nevű hálózat (akkor a neve
+más, pl. `br0.3` — azt kell a `.env`-be és a compose-ba írni).
 
 ---
 
@@ -183,14 +219,14 @@ nano .env      # szerkesztés; mentés: Ctrl+O, Enter, kilépés: Ctrl+X
 | Sor | Érték |
 |---|---|
 | `JWT_SECRET` | a fenti generált hexa sor |
-| `V4_IP` | `192.168.1.6` (vagy amit a 0. lépésben szabadnak találtál) |
+| `V4_IP` | **a 0. lépésben szabadnak talált cím** (a `.6` foglalt — a sor a mintában kommentben van, vedd le a kommentjelet) |
 | `V4_DATA_DIR` | `/mnt/user/appdata/produktivpro-v4/data` |
 | `SEED_ADMIN_NAME` / `SEED_ADMIN_PIN` | **vedd le a kommentjelet**, és adj egy 4–8 jegyű PIN-t. Üresen hagyni TILOS: az üres érték érvénytelen, és a szerver MINDEN induláskor elhasal rajta |
 | `CORS_ORIGIN` + `COOKIE_SECURE` | **a két üzemmód közül válassz** — lásd mindjárt |
 
 #### A két üzemmód: (a) sima HTTP vagy (b) HTTPS az NPM-mel
 
-A v4 a saját IP-jén **sima HTTP-t** szolgál a `http://192.168.1.6:5050` címen
+A v4 a saját IP-jén **sima HTTP-t** szolgál a `http://<V4_IP>:5050` címen
 (a `:5050` okát a [9. szakasz](#9-amit-tudni-kell-a-konténerről) „Port" pontja
 mondja ki). Innen két út van, és **a `.env` két sora együtt dönt**:
 
@@ -199,11 +235,11 @@ mondja ki). Innen két út van, és **a `.env` két sora együtt dönt**:
 ```sh
 #CORS_ORIGIN=https://produktivpro.ironicon.local
 #COOKIE_SECURE=true
-CORS_ORIGIN=http://192.168.1.6:5050
+CORS_ORIGIN=http://<V4_IP>:5050
 COOKIE_SECURE=false
 ```
 
-- A böngésző közvetlenül a `http://192.168.1.6:5050`-et nyitja. Nincs
+- A böngésző közvetlenül a `http://<V4_IP>:5050`-et nyitja. Nincs
   tanúsítvány, nincs NPM, nincs macvlan-elérési kérdés.
 - **ÁRA:** a munkamenet-süti és minden adat **titkosítatlanul utazik a helyi
   hálózaton**. Aki a hálózatra (wifire!) fel tud csatlakozni, kiolvashatja a
@@ -222,8 +258,8 @@ CORS_ORIGIN=https://produktivpro.ironicon.local
 COOKIE_SECURE=true
 ```
 
-- Az NPM egy **névre** állít ki tanúsítványt, és a `http://192.168.1.6:5050`-re
-  továbbít (NPM *Forward Hostname/IP* = `192.168.1.6`, *Forward Port* = `5050`).
+- Az NPM egy **névre** állít ki tanúsítványt, és a `http://<V4_IP>:5050`-re
+  továbbít (NPM *Forward Hostname/IP* = `<V4_IP>`, *Forward Port* = `5050`).
   A beállítás részletei: [5. szakasz](#5-nginxproxymanager).
 - A `CORS_ORIGIN` **az NPM https-címe**, pontosan úgy, ahogy a böngészőbe írod.
 - **FELTÉTEL:** az NPM-nek el kell érnie a saját IP-s konténert. Ha az NPM a
@@ -348,10 +384,10 @@ docker inspect produktivpro-v4 --format '{{range .NetworkSettings.Networks}}{{.I
 | d) | `{"status":"ok", ...}` |
 | e) | `"status": "ok"` — **mindkét üzemmódban** (a `COOKIE_SECURE=false` nem degradál, csak az indulási naplóban figyelmeztet). Ha `"degraded"`: olvasd el a `checks` mezőt, az megmondja, melyik ellenőrzés bukott |
 | f) | `OK`, és **nincs** „No usable sandbox" |
-| g) | `192.168.1.6` |
+| g) | `<V4_IP>` |
 
 Ha a hoszt-elérés be van kapcsolva (0. lépés, 8. pont), **ráadásként** a
-gazdagépről is próbálható: `curl -sS http://192.168.1.6:5050/api/v1/health`.
+gazdagépről is próbálható: `curl -sS http://<V4_IP>:5050/api/v1/health`.
 Ha ez időtúllépéssel elhal, de a d) pont `ok`-ot ad, akkor **nem az alkalmazás a
 hibás**, hanem a macvlan-elérés.
 
@@ -361,7 +397,7 @@ hibás**, hanem a macvlan-elérés.
 
 A cím attól függ, melyik üzemmódot választottad a 3. lépésben:
 
-- **(a)** `http://192.168.1.6:5050`
+- **(a)** `http://<V4_IP>:5050`
 - **(b)** az NPM https-címe (pl. `https://produktivpro.ironicon.local`)
 
 Belépés: a `.env`-ben megadott `SEED_ADMIN_NAME` + `SEED_ADMIN_PIN`. A bootstrap
@@ -467,7 +503,7 @@ mentést is elviszi.
 | a konténer el sem indul, a naplóban **„SEED_ADMIN_PIN érvénytelen"** | a `.env`-ben ott a `SEED_ADMIN_PIN=` sor, **üres értékkel**. Az üres érték nem „nincs megadva", hanem érvénytelen (mérve) | írj be egy 4–8 jegyű számot, **vagy** kommentezd ki a sort teljesen |
 | `docker compose up` → **„network br0 declared as external, but could not be found"** | a hálózat neve nem `br0` (VLAN esetén `br0.3`), vagy nincs létrehozva | `docker network ls` → a tényleges nevet írd a `docker-compose.yml` `networks:` blokkjába (két helyen: a szolgáltatásnál és a fájl végén) |
 | `up -d` → **„Address already in use"** vagy a `.6`-on más gép válaszol | a `V4_IP` foglalt | a 0. lépés 7. pontja megmutatja, mi ül rajta; válassz másik szabad címet, és írd át a `.env` `V4_IP`-jét **és** a `CORS_ORIGIN`-t |
-| a belépés „sikerül", aztán **azonnal kidob** | `COOKIE_SECURE=true`, de sima HTTP-n jöttél (vagy a `CORS_ORIGIN` nem **pontosan** az a cím, amit a böngészőbe írtál — a port is számít) | vagy a (b) utat vidd végig (NPM + https), vagy állj át az (a)-ra: `COOKIE_SECURE=false` + `CORS_ORIGIN=http://192.168.1.6:5050` |
+| a belépés „sikerül", aztán **azonnal kidob** | `COOKIE_SECURE=true`, de sima HTTP-n jöttél (vagy a `CORS_ORIGIN` nem **pontosan** az a cím, amit a böngészőbe írtál — a port is számít) | vagy a (b) utat vidd végig (NPM + https), vagy állj át az (a)-ra: `COOKIE_SECURE=false` + `CORS_ORIGIN=http://<V4_IP>:5050` |
 | az NPM-es cím **502 Bad Gateway** | az NPM nem éri el a saját IP-s konténert (macvlan) | *Settings → Docker → „Host access to custom networks" = Enabled* (a Docker leállítását kéri, a v3-at is újraindítja), **vagy** tedd az NPM-et is a `br0`-ra saját IP-vel, **vagy** válaszd az (a) utat |
 | a PDF-nyomtatás 503, a naplóban **„No usable sandbox"** | a seccomp-profil nem jutott érvényre | 6. b)–c) pont. **Ne** nyúlj a `--no-sandbox`-hoz, az `unconfined`-hoz, a `SYS_ADMIN`-hoz — küldd vissza a kimenetet |
 | az építés **„no space left on device"**-szal áll meg | a Docker-lemez megtelt (7,6 GB volt szabad) | `docker system df`, majd `docker builder prune`. A **más** képfájlokhoz (v3, tir3) ne nyúlj: az `image prune -a` azokat is elvinné |
@@ -593,11 +629,11 @@ nano .env
 - `CORS_ORIGIN` **és** `COOKIE_SECURE` együtt dönti el az üzemmódot. A két út
   pontos leírása, az árukkal együtt: [a 3. lépés](#a-két-üzemmód-a-sima-http-vagy-b-https-az-npm-mel).
   Röviden: **(b)** `https://<npm-név>` + `COOKIE_SECURE=true`, vagy **(a)**
-  `http://192.168.1.6:5050` + `COOKIE_SECURE=false`. A `true` és a sima HTTP
+  `http://<V4_IP>:5050` + `COOKIE_SECURE=false`. A `true` és a sima HTTP
   együtt azt jelenti, hogy **belépni sem lehet**.
-- `V4_IP` alapból `192.168.1.6`. **Nem ütközik a v3-mal**: a `magma_folyamat` a
+- `V4_IP` alapból `<V4_IP>`. **Nem ütközik a v3-mal**: a `magma_folyamat` a
   `br0` macvlanon a `192.168.1.5`-ön ül, és gazdagép-portot egyik sem foglal. Az
-  előzetes ellenőrző szkript 7. pontja (`sh elozetes-ellenorzes.sh 192.168.1.6`)
+  előzetes ellenőrző szkript 7. pontja (`sh elozetes-ellenorzes.sh <V4_IP>`)
   megmutatja, szabad-e a cím.
 - `V4_DATA_DIR` = `/mnt/user/appdata/produktivpro-v4/data` — e nélkül a compose
   szándékosan hibával megáll.
@@ -656,7 +692,7 @@ Az NPM webfelületén: **Hosts → Proxy Hosts → Add Proxy Host**.
 |---|---|
 | Domain Names | a v4 neve a helyi hálózaton, pl. `produktivpro.ironicon.local`. A névnek a helyi DNS-ben (router / Pi-hole) **az Unraid IP-jére** kell mutatnia, ahol az NPM hallgat |
 | Scheme | `http` |
-| Forward Hostname / IP | **`192.168.1.6`** — a v4 konténer SAJÁT IP-je a `br0`-n (a `V4_IP`). Nem a gazdagép IP-je, nem `192.168.1.5` (az a v3), és nem a konténernév (az NPM más Docker-hálózaton van) |
+| Forward Hostname / IP | **`<V4_IP>`** — a v4 konténer SAJÁT IP-je a `br0`-n (a `V4_IP`). Nem a gazdagép IP-je, nem `192.168.1.5` (az a v3), és nem a konténernév (az NPM más Docker-hálózaton van) |
 | Forward Port | `5050` — a konténeren belüli port (a `PORT`), nem 80: ld. a [9. szakasz](#9-amit-tudni-kell-a-konténerről) „Port" pontját |
 | Cache Assets | ki |
 | Block Common Exploits | be |
@@ -754,14 +790,14 @@ naplójában ott a sor.
 3. Két böngészőablak ugyanazzal a listával: az egyikben módosítasz, a másik 1–2
    mp-en belül frissül.
 
-**502 Bad Gateway:** az NPM nem éri el a `192.168.1.6:5050`-et. Ez a saját IP-s
+**502 Bad Gateway:** az NPM nem éri el a `<V4_IP>:5050`-et. Ez a saját IP-s
 (macvlan) felállás **legvalószínűbb első hibája**. Ellenőrizd:
 
 1. fut-e a konténer (`docker compose ps` → `healthy`), és belülről válaszol-e
    (a [6. lépés](#6-ellenőrzés) d) pontja). Ha igen, nem az alkalmazás a hibás;
 2. **melyik hálózaton van az NPM** —
    `docker inspect <npm-konténer> --format '{{json .NetworkSettings.Networks}}'`.
-   Ha `bridge`-en van, akkor a macvlanos `192.168.1.6`-ot alapból **nem látja**;
+   Ha `bridge`-en van, akkor a macvlanos `<V4_IP>`-ot alapból **nem látja**;
 3. a megoldás ekkor: *Settings → Docker → „Host access to custom networks" =
    Enabled* (a Docker leállítását kéri, ami **a v3-at is újraindítja** — ne
    műhelyidőben), **vagy** tedd az NPM-et is a `br0`-ra saját IP-vel, **vagy**
@@ -946,10 +982,10 @@ magyar ékezetet (`ő`, `ű` is). Ha a nyomtatott szállítólevélen mégis né
 jelennének meg, az a jel, hogy egy sablon olyan betűtípust kér, ami nincs a
 képfájlban — vagy tedd be, vagy írd át a sablon `styles` mezőjét.
 
-**Hálózat: saját IP a `br0`-n, mint a v3.** A konténer a `192.168.1.6`-ot kapja
+**Hálózat: saját IP a `br0`-n, mint a v3.** A konténer a `<V4_IP>`-ot kapja
 (`V4_IP`), gazdagép-port leképezés **nincs**. Két következménye van:
 
-- a LAN-ról közvetlenül elérhető (`http://192.168.1.6:5050`), semmilyen Unraid-
+- a LAN-ról közvetlenül elérhető (`http://<V4_IP>:5050`), semmilyen Unraid-
   porttal nem ütközik;
 - a **gazdagép** viszont alapból **nem** éri el (macvlan — Unraid: *Settings →
   Docker → „Host access to custom networks"*). Ezért hív minden ellenőrzésünk

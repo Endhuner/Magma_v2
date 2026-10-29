@@ -17,9 +17,13 @@
 # ---------------------------------------------------------------------------
 
 ALAP_KEP="node:24-bookworm-slim"
-# A v4 TERVEZETT SAJÁT IP-je a br0-n — a compose V4_IP-je. 1. argumentumként
-# felülírható:  sh elozetes-ellenorzes.sh 192.168.1.7
-V4_IP="${1:-192.168.1.6}"
+# A v4 TERVEZETT SAJÁT IP-je a br0-n — a compose V4_IP-je. 1. ARGUMENTUMKÉNT
+# KELL MEGADNI:  sh elozetes-ellenorzes.sh 192.168.1.7 br0
+# SZÁNDÉKOSAN NINCS ALAPÉRTÉKE. A korábban tervezett 192.168.1.6-ot a szerveren
+# MÉRVE FOGLALT (2026-10-29), egy ide beírt alapérték tehát csak félrevezetne:
+# „FOGLALT"-ot jelezne egy olyan címre, amit nem is te választottál. Cím nélkül
+# a 7. pont címellenőrzése kimarad, a többi hat pont lefut.
+V4_IP="${1:-}"
 # A br0 hálózat neve (VLAN esetén pl. br0.3). 2. argumentumként felülírható.
 BR_HALO="${2:-br0}"
 
@@ -111,21 +115,33 @@ echo
 # --- 7. A br0 hálózat és a tervezett IP ----------------------------------
 # A v4 a v3 mintájára SAJÁT IP-t kap a br0-n. Három dolog kell hozzá: legyen
 # br0 hálózat, legyen ismert az alhálózata/átjárója, és legyen SZABAD a cím.
-echo "--- 7. A $BR_HALO hálózat és a tervezett IP ($V4_IP) ---"
+if [ -z "$V4_IP" ]; then
+  echo "--- 7. A $BR_HALO hálózat (cím nélkül) ---"
+  echo "  NINCS CÍM MEGADVA — a címellenőrzés kimarad."
+  echo "  Add meg 1. argumentumként:  sh $0 <a-választott-IP> $BR_HALO"
+else
+  echo "--- 7. A $BR_HALO hálózat és a tervezett IP ($V4_IP) ---"
+fi
 if docker network inspect "$BR_HALO" >/dev/null 2>&1; then
   echo "  a hálózat létezik. Illesztőprogram, alhálózat, átjáró:"
   docker network inspect "$BR_HALO" --format \
     '    driver: {{.Driver}} | szülő-NIC: {{index .Options "parent"}}
     alhálózat: {{range .IPAM.Config}}{{.Subnet}} | átjáró: {{.Gateway}} | IP-tartomány: {{if .IPRange}}{{.IPRange}}{{else}}(nincs szűkítve){{end}}{{end}}' 2>&1
-  echo "  VÁRT: driver = macvlan vagy ipvlan; az alhálózat tartalmazza a $V4_IP-t."
+  if [ -n "$V4_IP" ]; then
+    echo "  VÁRT: driver = macvlan vagy ipvlan; az alhálózat tartalmazza a $V4_IP-t."
+  else
+    echo "  VÁRT: driver = macvlan vagy ipvlan; a választott cím ebbe az alhálózatba essen."
+  fi
   echo
-  echo "  a br0-n MOST kiosztott címek (konténer → IP):"
+  echo "  a $BR_HALO-n MOST kiosztott címek (konténer → IP):"
   # A hálózaton lévő konténerek és címeik — ebben kell szabadnak lennie a .6-nak.
   docker network inspect "$BR_HALO" --format \
     '{{range .Containers}}    {{.Name}} → {{.IPv4Address}}
 {{end}}' 2>/dev/null | grep -v '^[[:space:]]*$' || echo "    (egy konténer sincs rajta)"
   # Pontosan a mi címünk szerepel-e már valakinél.
-  if docker network inspect "$BR_HALO" --format '{{range .Containers}}{{.IPv4Address}} {{end}}' 2>/dev/null \
+  if [ -z "$V4_IP" ]; then
+    echo "    (cím nélkül nincs mit ellenőrizni — a fenti listából válassz szabadot)"
+  elif docker network inspect "$BR_HALO" --format '{{range .Containers}}{{.IPv4Address}} {{end}}' 2>/dev/null \
        | tr ' ' '\n' | cut -d/ -f1 | grep -qx "$V4_IP"; then
     echo "    HIBA: a $V4_IP-t MÁR HASZNÁLJA egy konténer (ld. a listát) — válassz másikat."
   else
@@ -137,6 +153,7 @@ else
   echo "  (az Unraid a felületen gyártja: Settings → Docker; VLAN esetén a neve br0.<id>)"
 fi
 echo
+if [ -n "$V4_IP" ]; then
 echo "  ÉL-E MÁS A $V4_IP-N A HÁLÓZATON? (nem csak Dockerben — bármilyen gép)"
 # A ping egy ellenpróba: ha VÁLASZ jön, a cím FOGLALT. Ha nem jön, az NEM
 # bizonyítja, hogy szabad (egy alvó gép vagy egy tűzfal is hallgat) — ezért
@@ -149,6 +166,7 @@ fi
 echo "  ARP-bejegyzés ugyanerre a címre (ha van, valaki nemrég használta):"
 { ip neigh show "$V4_IP" 2>/dev/null || arp -n "$V4_IP" 2>/dev/null; } | sed 's/^/    /' \
   || echo "    (nincs ip/arp eszköz)"
+fi
 echo
 
 # --- 8. „Host access to custom networks" ---------------------------------
@@ -163,12 +181,12 @@ echo "--- 8. Eléri-e a GAZDAGÉP a saját IP-s konténereket? ---"
 SHIM=$(ip -o link show 2>/dev/null | grep -oE "shim-${BR_HALO}|${BR_HALO}-shim" | head -1)
 if [ -n "$SHIM" ]; then
   echo "  a \"$SHIM\" illesztő LÉTEZIK → a beállítás BE van kapcsolva."
-  echo "  Következmény: a gazdagépről és a bridge-en lévő NPM-ből elérhető lesz a $V4_IP."
+  echo "  Következmény: a gazdagépről és a bridge-en lévő NPM-ből elérhető lesz a saját IP-s konténer."
 else
   echo "  nincs \"shim-${BR_HALO}\" / \"${BR_HALO}-shim\" illesztő → a beállítás valószínűleg KI van kapcsolva."
   echo "  FIGYELEM: ez csak az illesztő NEVÉRE épül. Ha a lenti v3-pingelés mégis"
   echo "  válaszol, akkor a hoszt-elérés BE van kapcsolva — a ping az erősebb bizonyíték."
-  echo "  KÖVETKEZMÉNY: a gazdagép termináljából curl-lel NEM éred el a $V4_IP-t,"
+  echo "  KÖVETKEZMÉNY: a gazdagép termináljából curl-lel NEM éred el a konténert,"
   echo "  és ha az NginxProxyManager a bridge-en van, ő sem (502 Bad Gateway)."
   echo "  Megoldás: Settings → Docker → \"Host access to custom networks\" = Enabled"
   echo "  (a Docker leállítását kéri — ez a v3-at IS újraindítja, ne műhelyidőben!),"
