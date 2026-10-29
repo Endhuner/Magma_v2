@@ -33,7 +33,22 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY apps/api/package.json apps/api/
 COPY packages/contracts/package.json packages/contracts/
-RUN npm ci
+# --ignore-scripts: NEM optimalizálás, hanem KÖTELEZŐ — a szerveren MÉRVE.
+# A better-sqlite3 (13.0.3) natív modul, de kész binárist hoz (`prebuilds/`,
+# benne a linux-x64.node), install-szkriptje NINCS, és a package.json-jában
+# `"gypfile": false` áll — ami pont azt mondja az npm-nek, hogy ne fordítson.
+# A node:24-bookworm-slim-ben lévő npm 11.19.0 ezt FIGYELMEN KÍVÜL HAGYJA, és a
+# `binding.gyp` puszta létéből `node-gyp rebuild`-et indít, ami Python és C++
+# fordító nélkül elhasal (ez buktatta el az első építést). Fordító-láncot
+# telepíteni fölösleges lenne: a kész bináris ott van a csomagban.
+#
+# A fa HÁROM csomagjának van valódi install-szkriptje, mind fejlesztői:
+# fsevents (macOS-only, linuxon nem is telepszik), esbuild és @swc/core — ez a
+# kettő a platform-binárisát kapcsolja be, és a Vite-build ezen áll, ezért utána
+# CÉLZOTTAN újraépítjük őket. Így egyetlen idegen install-szkript sem fut le,
+# és a build mégis megkapja, ami kell.
+RUN npm ci --ignore-scripts \
+ && npm rebuild esbuild @swc/core
 
 # ------------------------------------------------------------------------------
 # 2. lépcső — build
@@ -54,9 +69,11 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY apps/api/package.json apps/api/
 COPY packages/contracts/package.json packages/contracts/
-# --ignore-scripts: a fa egyetlen natív csomagja a better-sqlite3, annak pedig NINCS
-# install-szkriptje — kész .node fájlokat hoz a `prebuilds/` mappában (linux-x64 is).
-# Ezért fordító-lánc (python3, build-essential) egyáltalán nem kell a képfájlba.
+# --ignore-scripts: a fa egyetlen natív csomagja a better-sqlite3, ami kész .node
+# fájlokat hoz a `prebuilds/` mappában (linux-x64 is), install-szkriptje pedig
+# nincs. Fordító-lánc (python3, build-essential) ezért nem kell a képfájlba.
+# ITT nincs `npm rebuild`: a három install-szkriptes csomag MIND fejlesztői,
+# tehát ebbe a fába be sem kerül. A részletes indoklás a `deps` lépcsőnél.
 RUN npm ci --omit=dev --ignore-scripts
 
 # ------------------------------------------------------------------------------
