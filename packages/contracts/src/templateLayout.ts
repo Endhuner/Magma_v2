@@ -63,6 +63,34 @@ export function lapMillimeter(layout: Record<string, unknown>): [number, number]
 }
 
 /**
+ * A LAP ALAPVETÉSE: a böngésző saját `body`-margójának kinullázása.
+ *
+ * MIÉRT KELL, ÉS MIÉRT EZ VOLT AZ IGAZI HIBA: a generált dokumentumban eddig
+ * EGYETLEN `body`-szabály sem volt, tehát a böngésző alapértelmezett
+ * `body { margin: 8px }`-e érvényesült. 8 px = 2,12 mm, felül és alul együtt
+ * 4,2 mm. Egy teljes lapot kitöltő címke-ív (296,8 mm) így 2,12 mm-rel lejjebb
+ * kezdődött, az alja 298,9 mm-nél volt egy 297 mm-es lapon — és mivel a
+ * cellákon `break-inside: avoid` van, nem a kilógó 1,9 mm csúszott át, hanem
+ * AZ EGÉSZ UTOLSÓ SOR a következő lapra. Ez volt a tulajdonos panasza:
+ * „nyomtatásnál az utolsó sort másik lapra teszi."
+ *
+ * A `labelSheetCss` 0,2 mm-es kerekítési tartaléka ehhez közelébe sem ért: a
+ * valódi ok hússzor nagyobb volt nála.
+ *
+ * MIÉRT A SABLON CSS-E ELŐTT megy ki: ez alapvetés, nem felülírás. A sablon
+ * továbbra is állíthat `body`-t (a szállítólevél és a CMR például maga is
+ * nullázza), és a layout margóját a `marginCss` írja rá UTÁNA.
+ *
+ * AZ ÉLŐ ELŐNÉZET SZÁNDÉKOSAN NEM EZT HASZNÁLJA: ott a `body` MAGA a lap-doboz
+ * (fehér lap szürke „asztalon", `margin: 10px auto`-val középre). A papíron
+ * nincs asztal, a lap a `body` — ez az egyetlen pont, ahol a kettő
+ * szerkezetileg eltér, és ez a különbség a szemléltetésé, nem a geometriáé.
+ */
+export function lapAlapCss(): string {
+  return 'html, body { margin: 0; padding: 0; }'
+}
+
+/**
  * A lapméret `@page` szabályként.
  *
  * A párja a `pdfEngine` `preferCSSPageSize: true`-ja: e NÉLKÜL a Chromiumnak
@@ -116,6 +144,25 @@ export function marginCss(layout: Record<string, unknown>): string {
  * Címke-ív (rács)
  * ------------------------------------------------------------------ */
 
+/**
+ * KEREKÍTÉSI TARTALÉK mm-ben, amit az ív magasságából levonunk.
+ *
+ * MIÉRT: a böngésző CSS-pixelben számol. 297 mm = 1122,52 px 96 dpi-n, és egy
+ * pontosan lapmagas elem a kerekítés irányától függően fél pixellel túlnyúlhat
+ * — olyankor MINDEN ív után beszúr egy üres lapot, vagy az utolsó sort átviszi.
+ *
+ * MIÉRT 1 ÉS NEM 0,2: a korábbi 0,2 mm = 0,76 CSS-pixel, vagyis épp a
+ * kerekítés határán volt. Az 1 mm 3,78 pixel tartalékot ad, és az ÁRA
+ * láthatatlan: egy 4×10-es íven soronként 0,1 mm (29,68 → 29,58 mm).
+ *
+ * EZ A HANGOLÓ CSAVAR. Ha valaha mégis üres lap jönne az ívek közé, vagy
+ * átcsúszna egy sor, ezt az egy számot kell emelni — nem a sablonokat.
+ * (Az utolsó sor átcsúszását a tulajdonos tapasztalta; az ANNAK a mért oka a
+ * böngésző 8 px-es alapértelmezett body-margója volt, ld. `lapAlapCss`, nem
+ * ez a tartalék.)
+ */
+const IV_TARTALEK_MM = 1
+
 /** Egy layout-szám, hiányzó vagy értelmetlen értéknél az alapértékkel. */
 function szam(ertek: unknown, alap: number): number {
   if (ertek === null || ertek === undefined || ertek === '') return alap
@@ -154,10 +201,8 @@ export function racsMeret(layout: Record<string, unknown>): {
  * mond: négy oszlop és tíz EGYENLŐ sor tölti ki a lapot.
  *
  * A MAGASSÁG a választott lapméretből jön, MÍNUSZ a margók — tehát fekvő
- * tájolásnál és margó mellett is helyes. A 0.2 mm levonás nem szépítés: a
- * böngésző kerekítése miatt a pontosan lapmagas elem fél pixellel túlnyúlhat,
- * és olyankor MINDEN ív után beszúr egy ÜRES lapot. A 0.2 mm láthatatlan, az
- * üres lapok nem azok.
+ * tájolásnál és margó mellett is helyes —, és mínusz az `IV_TARTALEK_MM`
+ * kerekítési tartalék (az indoklás ott).
  *
  * A `break-after` és a `page-break-after` is kiírva: a Chromium verziói közt
  * vándorolt, melyiket veszi figyelembe.
@@ -166,7 +211,7 @@ export function labelSheetCss(layout: Record<string, unknown>): string {
   const { cols, rows, padH, padV } = racsMeret(layout)
   const [, lapMagas] = lapMillimeter(layout)
   const [margoFent, , margoLent] = lapMargok(layout)
-  const ivMagas = Math.max(10, lapMagas - margoFent - margoLent - 0.2)
+  const ivMagas = Math.max(10, lapMagas - margoFent - margoLent - IV_TARTALEK_MM)
   return `
     .label-page {
       display: grid;

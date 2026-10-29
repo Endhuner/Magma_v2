@@ -111,8 +111,8 @@ describe('címke-ív — kitölti a lapot, és nem lóg át', () => {
     // EZ a kulcs: sorok NÉLKÜL a rács a tartalomhoz nyúlt, és az ív alja
     // átcsúszott a következő lapra.
     expect(css).toContain('grid-template-rows: repeat(10, 1fr)')
-    // A4 álló = 297 mm, margó 0, mínusz a 0.2 mm kerekítési tartalék.
-    expect(css).toContain('height: 296.8mm')
+    // A4 álló = 297 mm, margó 0, mínusz az 1 mm kerekítési tartalék.
+    expect(css).toContain('height: 296mm')
   })
 
   it('egy címke SEM törhet két lap közé, és nem nyúlhat a tartalomtól', () => {
@@ -128,7 +128,7 @@ describe('címke-ív — kitölti a lapot, és nem lóg át', () => {
   it('a magasság a TÁJOLÁSBÓL és a MARGÓKBÓL számol, nem beégetett 297', () => {
     // Fekvő A4 = 210 mm magas; 5 + 5 mm margóval 200 mm az ív, mínusz 0.2.
     const css = labelSheetCss({ gridCols: 1, gridRows: 1, orientation: 'landscape', marginTop: 5, marginBottom: 5 })
-    expect(css).toContain('height: 199.8mm')
+    expect(css).toContain('height: 199mm')
     expect(css).toContain('grid-template-rows: repeat(1, 1fr)')
   })
 
@@ -142,13 +142,13 @@ describe('címke-ív — kitölti a lapot, és nem lóg át', () => {
     // rács-párosra a CSS ezt a hármat mondja — nem egy kiszámolt mm-értéket
     // hasonlítunk, mert az csak ugyanazt a formulát írná le kétszer.
     const ESETEK: Array<[number, number, Record<string, unknown>, number]> = [
-      [4, 10, {}, 296.8],
-      [2, 2, {}, 296.8],
-      [1, 1, {}, 296.8],
-      [3, 7, {}, 296.8],
-      [2, 4, { orientation: 'landscape' }, 209.8],
-      [2, 5, { marginTop: 10, marginBottom: 10 }, 276.8],
-      [1, 1, { pageSize: 'A5' }, 209.8],
+      [4, 10, {}, 296],
+      [2, 2, {}, 296],
+      [1, 1, {}, 296],
+      [3, 7, {}, 296],
+      [2, 4, { orientation: 'landscape' }, 209],
+      [2, 5, { marginTop: 10, marginBottom: 10 }, 276],
+      [1, 1, { pageSize: 'A5' }, 209],
     ]
     for (const [cols, rows, extra, ivMagas] of ESETEK) {
       const css = labelSheetCss({ gridCols: cols, gridRows: rows, ...extra })

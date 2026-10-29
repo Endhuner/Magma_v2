@@ -14,6 +14,7 @@ import { companyInfo } from './appSettings.js'
 import {
   fillTemplate,
   labelSheetCss,
+  lapAlapCss,
   marginCss,
   packagingForShipment,
   pageCss,
@@ -640,6 +641,7 @@ export function buildLabelSheet(
   // betűt, a cella-belsőt, a vágási segédvonalat), az ELRENDEZÉS lap-szabályai
   // pedig UTÁNA — ld. a `buildDocumentHtml` indoklását: az Elrendezés a mérvadó.
   const css = `
+    ${lapAlapCss()}
     ${labelSheetCss(layout)}
     ${styles}
     ${pageCss(layout)}
@@ -661,7 +663,7 @@ export function buildDocumentHtml(job: TemplatePrintJob, language: string): stri
   // Ugyanez igaz a lapméretre: három sablon CSS-ében van saját `@page`, ami
   // felülírta volna a tájolást. Egy felkínált, elmentett és csendben kioltott
   // beállítás pont az a hiba, ami miatt ez a javítás készült.
-  const css = `${job.template.styles}\n${pageCss(job.template.layout)}\n${marginCss(job.template.layout)}`
+  const css = `${lapAlapCss()}\n${job.template.styles}\n${pageCss(job.template.layout)}\n${marginCss(job.template.layout)}`
   return `<!doctype html><html><head><meta charset="utf-8"><style>${css}</style></head><body>${body}</body></html>`
 }
 

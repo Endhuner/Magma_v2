@@ -83,7 +83,7 @@ describe('layoutba / elrendezesBol', () => {
     const html = elonezetHtml('box-label', '<b>x</b>', '', {}, 'hu', elr)
     expect(html).toContain(labelSheetCss(layoutba(elr, {})))
     expect(html).toContain('grid-template-rows: repeat(10, 1fr)')
-    expect(html).toContain('height: 296.8mm')
+    expect(html).toContain('height: 296mm')
   })
 
   it('az ELŐNÉZET és a NYOMTATÁS ugyanazt a margó-szabályt kapja', () => {

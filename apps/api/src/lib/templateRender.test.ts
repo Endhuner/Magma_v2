@@ -323,6 +323,43 @@ describe('a sablon lapmérete és margója bekerül a HTML-be', () => {
     expect(html.indexOf('padding: 0')).toBeLessThan(html.indexOf('padding: 8mm'))
   })
 
+  it('a böngésző ALAPÉRTELMEZETT body-margója KI VAN NULLÁZVA — ez tolta át az utolsó sort', () => {
+    // A tulajdonos panasza: „nyomtatásnál az utolsó sort másik lapra teszi."
+    // Ok: a generált dokumentumban EGYETLEN body-szabály sem volt, tehát a
+    // böngésző `body { margin: 8px }`-e (2,12 mm fent és lent) érvényesült. A
+    // 296,8 mm-es ív 2,12 mm-rel lejjebb kezdődött → az alja 298,9 mm-nél egy
+    // 297 mm-es lapon → és `break-inside: avoid` miatt az EGÉSZ utolsó sor
+    // átcsúszott. MÉRVE: a javítás előtt a `body` szó elő sem fordult a CSS-ben.
+    const iv = buildLabelSheet(['<i>1</i>'], { gridCols: 4, gridRows: 10 }, '')
+    expect(iv).toContain('html, body { margin: 0; padding: 0; }')
+
+    const dok = buildDocumentHtml(
+      {
+        template: {
+          id: 't1',
+          kind: 'delivery',
+          name: 'T',
+          body: '<p>x</p>',
+          styles: '',
+          layout: {},
+          translations: {},
+          supportsItems: false,
+        },
+        data: { fields: {} },
+        labels: null,
+      } as unknown as Parameters<typeof buildDocumentHtml>[0],
+      'hu',
+    )
+    // A dokumentum-úton is kell: a mai sablonok maguk nullázzák, egy ÚJ sablon
+    // viszont nem tenné, és ugyanúgy 2 mm-rel elcsúszna a papíron.
+    expect(dok).toContain('html, body { margin: 0; padding: 0; }')
+    // ALAPVETÉS, nem felülírás: a sablon CSS-e UTÁNA jön, tehát állíthat body-t.
+    const stilussal = buildLabelSheet(['<i>1</i>'], { gridCols: 2, gridRows: 2 }, 'body { color: red; }')
+    expect(stilussal.indexOf('html, body { margin: 0')).toBeLessThan(
+      stilussal.indexOf('body { color: red; }'),
+    )
+  })
+
   it('az ÍV KITÖLTI a lapot: annyi EGYENLŐ sor, amennyit az Elrendezés kér', () => {
     // Az „Etiket_v3(másolat)" valódi layoutja: 4 oszlop × 10 sor, A4 álló,
     // margó nélkül. A tulajdonos kérése: „ki kellene tölteni a teljes a4-es
@@ -330,8 +367,8 @@ describe('a sablon lapmérete és margója bekerül a HTML-be', () => {
     const html = buildLabelSheet(['<i>1</i>'], { gridCols: 4, gridRows: 10 }, '')
     expect(html).toContain('grid-template-columns: repeat(4, 1fr)')
     expect(html).toContain('grid-template-rows: repeat(10, 1fr)')
-    // A4 álló = 297 mm, margó 0, mínusz a 0.2 mm kerekítési tartalék.
-    expect(html).toContain('height: 296.8mm')
+    // A4 álló = 297 mm, margó 0, mínusz az 1 mm kerekítési tartalék.
+    expect(html).toContain('height: 296mm')
     // Egy címke nem törhet két lap közé, és nem nyúlhat a tartalomtól.
     expect(html).toContain('break-inside: avoid')
     expect(html).toContain('height: 100%')
@@ -344,7 +381,7 @@ describe('a sablon lapmérete és margója bekerül a HTML-be', () => {
       { gridCols: 1, gridRows: 1, orientation: 'landscape', marginTop: 5, marginBottom: 5 },
       '',
     )
-    expect(html).toContain('height: 199.8mm')
+    expect(html).toContain('height: 199mm')
     expect(html).toContain('grid-template-rows: repeat(1, 1fr)')
   })
 
