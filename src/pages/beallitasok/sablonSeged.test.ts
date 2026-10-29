@@ -30,7 +30,11 @@ describe('elonezetHtml', () => {
     const html = elonezetHtml('box-label', '<b>{{designation}}</b>', '', {}, 'hu', elr)
     expect(html).toContain('repeat(3, 1fr)')
     expect(html).toContain('padding: 1mm 2mm')
-    expect(html.match(/label-cell/g)?.length).toBe(3 * 8 + 1) // 24 cella + 1 CSS-szabály
+    // A RENDERELT cellákat számoljuk (`class="label-cell"`), nem a `label-cell`
+    // szó minden előfordulását: utóbbi a CSS-SZABÁLYOKAT is beleszámolta, és
+    // minden új szabály (pl. az előnézet vágási segédvonala) elrontotta volna
+    // a számot anélkül, hogy a cellák száma változott volna.
+    expect(html.match(/class="label-cell"/g)?.length).toBe(3 * 8)
   })
 
   it('a szótár-helyőrző a kért nyelven, hiányra hu-visszaeséssel tölt', () => {
@@ -72,6 +76,25 @@ describe('layoutba / elrendezesBol', () => {
     // Amit a szerkesztő mutat, az legyen az, ami a papírra kerül.
     expect(elr.marginTop).toBe(0)
     expect(elr.orientation).toBe('portrait')
+  })
+
+  it('a vágási segédvonal CSAK az előnézetben van, a nyomtatásban NEM', () => {
+    // A tulajdonos kérése: „a keret azt hittem nem lesz rajta csak a
+    // nyomtatási képen". Ez előnézet-szemléltetés, mint a szürke asztal — nem
+    // a bizonylat tartalma, tehát a szerver nem adja ki.
+    const elr = { ...elrendezesBol({}), gridCols: 4, gridRows: 10 }
+    const elonezet = elonezetHtml('box-label', '<b>x</b>', '', {}, 'hu', elr)
+    expect(elonezet).toContain('outline: 0.2mm dashed')
+
+    // A SZERVER rács-CSS-ében nyoma sincs — ezt a nyomtatás is ebből építi.
+    expect(labelSheetCss(layoutba(elr, {}))).not.toContain('outline')
+
+    // `outline`, NEM `border`: a keret a border-box miatt szűkítené a cella
+    // tartalmi területét, és az előnézet geometriája elválna a papírtól.
+    expect(elonezet).not.toContain('.label-cell { border:')
+
+    // DOKUMENTUM-fajtánál nincs rács, tehát segédvonal sem.
+    expect(elonezetHtml('delivery', '<b>x</b>', '', {}, 'hu', elr)).not.toContain('outline: 0.2mm')
   })
 
   it('az ELŐNÉZET és a NYOMTATÁS ugyanazt a CÍMKE-RÁCSOT kapja', () => {

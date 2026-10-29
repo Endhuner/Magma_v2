@@ -169,6 +169,8 @@ export function elonezetHtml(
 
   let tartalom = filled
   let racsCss = ''
+  /** Csak az előnézetben látszó vágási segédvonal (a papíron nincs). */
+  let segedvonalCss = ''
   if (cimkeFajta(kind)) {
     // A szerver `buildLabelSheet`-jének tükre: grid + cella-padding mm-ben.
     const cellak = Array.from(
@@ -180,6 +182,24 @@ export function elonezetHtml(
     // szerver hív nyomtatáskor. Korábban itt egy MÁSIK, tartalom-magas rács
     // állt: az előnézet rövid ívet mutatott, a papír meg teljes lapot.
     racsCss = labelSheetCss(layout)
+    // VÁGÁSI SEGÉDVONAL — CSAK AZ ELŐNÉZETBEN, a papíron NEM.
+    //
+    // A tulajdonos kérése: a rács látszódjon a szerkesztőben, de ne nyomtatódjon
+    // ki. Ez ugyanabba a kategóriába tartozik, mint a szürke „asztal" és a lap
+    // árnyéka: az előnézet SZEMLÉLTETÉSE, nem a bizonylat tartalma. Ezért a
+    // szerver (`labelSheetCss`) nem adja ki, csak ez a függvény.
+    //
+    // MIÉRT `outline` ÉS NEM `border`: a cella `box-sizing: border-box`, tehát
+    // egy keret BELEESZIK a tartalmi területbe — az előnézet geometriája így
+    // egy hajszállal elválna a papírtól. Az `outline` nem foglal helyet, csak
+    // rárajzol. A negatív `outline-offset` a cella belső szélére húzza, hogy a
+    // szomszédos cellák vonalai ne csúszzanak egymásra.
+    //
+    // HA MÉGIS KELL NYOMTATOTT VÁGÁSVONAL: a sablon CSS-ébe egy
+    // `.label-cell { border: 0.2mm dashed #bbb; }` sor megteszi — az viszont a
+    // papíron is ott lesz, és a cella tartalmi területét is szűkíti.
+    segedvonalCss = `
+    .label-cell { outline: 0.2mm dashed #c0c0c0; outline-offset: -0.1mm; }`
   }
 
   // SORREND, pontosan mint a szerveren: a lap-doboz és a rács a sablon CSS-e
@@ -191,10 +211,13 @@ export function elonezetHtml(
   // GEOMETRIA (rács + margó) LEGHÁTUL — az Elrendezés a mérvadó. Enélkül egy
   // `.label-cell { padding }` a sablonban kiütné a Cellabelső mezőt, és az
   // előnézet mást mutatna, mint a papír.
+  // A segédvonal LEGHÁTUL: előnézet-szemléltetés, amit a sablon ne tudjon
+  // véletlenül eltüntetni — és mivel `outline`, a geometriát nem érinti.
   return `<!doctype html><html><head><meta charset="utf-8"><style>${lapCss}
 ${styles}
 ${racsCss}
-${marginCss(layout)}</style></head><body>${tartalom}</body></html>`
+${marginCss(layout)}
+${segedvonalCss}</style></head><body>${tartalom}</body></html>`
 }
 
 /* ------------------------------------------------------------------ *
