@@ -186,8 +186,14 @@ export function elonezetHtml(
   // ELŐTT (hogy a sablon felülírhassa a betűt, a színt, a rácsot), az
   // ELRENDEZÉS MARGÓJA viszont UTÁNA — különben egy `body { padding: 0 }`
   // a sablonban kioltaná. A valódi CMR-sablon pont ilyen.
-  return `<!doctype html><html><head><meta charset="utf-8"><style>${lapCss}${racsCss}
+  // SORREND, pontosan mint a szerveren: a lap-doboz ELŐL (az az előnézet
+  // szemléltetése — fehér lap szürke „asztalon"), utána a sablon CSS-e, és a
+  // GEOMETRIA (rács + margó) LEGHÁTUL — az Elrendezés a mérvadó. Enélkül egy
+  // `.label-cell { padding }` a sablonban kiütné a Cellabelső mezőt, és az
+  // előnézet mást mutatna, mint a papír.
+  return `<!doctype html><html><head><meta charset="utf-8"><style>${lapCss}
 ${styles}
+${racsCss}
 ${marginCss(layout)}</style></head><body>${tartalom}</body></html>`
 }
 

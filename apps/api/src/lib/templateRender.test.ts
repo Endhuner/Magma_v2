@@ -353,11 +353,30 @@ describe('a sablon lapmérete és margója bekerül a HTML-be', () => {
     // A dokumentum-úton is kell: a mai sablonok maguk nullázzák, egy ÚJ sablon
     // viszont nem tenné, és ugyanúgy 2 mm-rel elcsúszna a papíron.
     expect(dok).toContain('html, body { margin: 0; padding: 0; }')
-    // ALAPVETÉS, nem felülírás: a sablon CSS-e UTÁNA jön, tehát állíthat body-t.
+    // A GEOMETRIA a sablon CSS-e UTÁN jön (az Elrendezés a mérvadó), tehát a
+    // lap-nullázás is utána. A sablon továbbra is állíthat body-SZÍNT: az más
+    // tulajdonság, nem ütközik a margóval.
     const stilussal = buildLabelSheet(['<i>1</i>'], { gridCols: 2, gridRows: 2 }, 'body { color: red; }')
-    expect(stilussal.indexOf('html, body { margin: 0')).toBeLessThan(
-      stilussal.indexOf('body { color: red; }'),
+    expect(stilussal.indexOf('body { color: red; }')).toBeLessThan(
+      stilussal.indexOf('html, body { margin: 0'),
     )
+  })
+
+  it('az ELRENDEZÉS geometriája ERŐSEBB a sablon CSS-énél (cellabelső, rács)', () => {
+    // A tulajdonos kérdése: „Ezzel nem fogod ütni a korábbit hogy az elrendezés
+    // adjon meg méreteket?" — jogos volt. A cella-belső az ELRENDEZÉS mezője
+    // (Cellabelső vízsz./függ.), a rács sorai és a lap magassága szintén. Ha a
+    // sablon CSS-e ezek UTÁN jönne, egy `.label-cell { padding: 1mm }` csendben
+    // kiütné az Elrendezés értékét — és ugyanazon a résen egy
+    // `grid-template-rows` is, amivel megint nem töltené ki a lapot.
+    const tamado =
+      '.label-cell { padding: 1mm; } .label-page { grid-template-rows: repeat(3, auto); height: auto; }'
+    const html = buildLabelSheet(['<i>1</i>'], { gridCols: 4, gridRows: 10, cellPaddingH: 2, cellPaddingV: 3 }, tamado)
+
+    // A GEOMETRIA hátul van, tehát az nyer.
+    expect(html.indexOf(tamado)).toBeLessThan(html.indexOf('grid-template-rows: repeat(10, 1fr)'))
+    expect(html.indexOf(tamado)).toBeLessThan(html.indexOf('padding: 3mm 2mm'))
+    expect(html).toContain('height: 296mm')
   })
 
   it('az ÍV KITÖLTI a lapot: annyi EGYENLŐ sor, amennyit az Elrendezés kér', () => {

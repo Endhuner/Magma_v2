@@ -637,13 +637,27 @@ export function buildLabelSheet(
       .join('')
     pages.push(`<div class="label-page">${page}</div>`)
   }
-  // SORREND: a rács-CSS a sablon stílusa ELŐTT (hogy a sablon felülírhassa a
-  // betűt, a cella-belsőt, a vágási segédvonalat), az ELRENDEZÉS lap-szabályai
-  // pedig UTÁNA — ld. a `buildDocumentHtml` indoklását: az Elrendezés a mérvadó.
+  // SORREND. A korábbi változat a rács-CSS-t a sablon stílusa ELŐTT írta ki,
+  // azzal az indokkal, hogy a sablon „felülírhassa a cella-belsőt". EZ TÉVES
+  // VOLT, és a tulajdonos szúrta ki: a cella-belső az ELRENDEZÉS mezője
+  // (Cellabelső vízsz./függ.), a rács sorai és a lap magassága szintén. Ha a
+  // sablon CSS-e ezek UTÁN jön, akkor egy `.label-cell { padding: 1mm }` a
+  // sablonban csendben kiütné az Elrendezés értékét — és ugyanazon a résen egy
+  // `grid-template-rows` is, amivel megint nem töltené ki a lapot.
+  //
+  // Ezért MINDEN GEOMETRIA (lap-alapvetés, rács, lapméret, margó) a sablon
+  // CSS-e UTÁN megy ki, tehát az Elrendezés a mérvadó — ahogy a tulajdonos
+  // kérte. A sablonnak MARAD minden, ami megjelenés: betű, szín, keret
+  // (vágási segédvonal), a cellán belüli igazítás (`display: flex`), háttér.
+  // Ezek MÁS CSS-tulajdonságok, tehát nem ütköznek a geometriával.
+  //
+  // MÉRVE: a három élő címke-sablon (Etiket_Systec, Etiket_v3(másolat),
+  // Raklap v4) egyike sem nyúl a `.label-page`/`.label-cell` szabályokhoz,
+  // tehát ez a sorrend-csere egyiket sem változtatja meg.
   const css = `
+    ${styles}
     ${lapAlapCss()}
     ${labelSheetCss(layout)}
-    ${styles}
     ${pageCss(layout)}
     ${marginCss(layout)}`
 
