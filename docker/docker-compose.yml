@@ -53,8 +53,16 @@ services:
     env_file:
       - .env
 
-    # Ami MINDIG ugyanaz ebben a konténerben. A képfájl is beállítja ezeket, itt
-    # azért is szerepelnek, hogy egy helyen lehessen látni, mi az elvárt üzemmód.
+    # Ami MINDIG ugyanaz ebben a konténerben.
+    #
+    # VIGYÁZZ, NE HÚZZ KI INNEN SORT „DUPLIKÁCIÓ" CÍMÉN. A képfájl (Dockerfile
+    # ENV) a lenti tízből csak HETET állít be: NODE_ENV, HOST, PORT, DATA_DIR,
+    # STATIC_DIR, TZ, PDF_ENGINE. A másik HÁROM — COOKIE_SECURE, LOG_FORMAT,
+    # BACKUP_ENABLED — KIZÁRÓLAG ITT él. A BACKUP_ENABLED kihúzása NÉMÁN
+    # kikapcsolja a napi mentést: a config.ts szerint a hiányzó érték nem
+    # „igaz", hanem hamis (`env.BACKUP_ENABLED === 'true'`), és nincs se
+    # hibaüzenet, se „degraded" állapot — csak egy nap, amikor kiderül, hogy a
+    # data/backups mappa hetek óta üres.
     environment:
       NODE_ENV: production
       # 0.0.0.0 — a konténeren belül muszáj, különben a saját IP-n sem hallgat.

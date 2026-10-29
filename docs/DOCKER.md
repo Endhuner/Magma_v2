@@ -38,11 +38,11 @@ terminálján mérte** (`docker/elozetes-ellenorzes.sh` és kézi próbák).
 
 - **a saját seccomp-profil** — a lenti [Seccomp-próba](#2-seccomp-próba-építés-előtt)
   egy lépésben eldönti;
-- **a `br0`-s saját IP** — hogy a Docker a `V4_IP`-t tényleg odaadja a
-  konténernek. A v3 ugyanezen a hálózaton ül saját IP-vel, tehát a **módszer**
-  bizonyított; az, hogy a mi compose-fájlunk így kéri, nem. **Hogy MELYIK cím
-  legyen, még nincs eldöntve:** a tervezett `.6` mérve foglalt, ld. a
-  [0. lépés](#0-előzetes-ellenőrzés)ben a címválasztást;
+- **a `br0`-s saját IP** — hogy a Docker a `V4_IP`-t (`192.168.1.7`) tényleg
+  odaadja a konténernek. A v3 ugyanezen a hálózaton ül saját IP-vel, tehát a
+  **módszer** bizonyított; az, hogy a mi compose-fájlunk így kéri, nem. (Hogy
+  melyik cím legyen, az **eldőlt és mérve van** — ld. a
+  [0. lépést](#0-előzetes-ellenőrzés).)
 - a képfájl lefordul-e a szerveren (`docker compose build`), és meddig tart
   (a becsült 5–15 perc **feltevés**, nem mérés);
 - a Chromium a konténerben tényleg sandboxszal indul-e (a [4. lépés](#4-építés-és-indítás) ellenőrzése);
@@ -91,7 +91,7 @@ egyetlen parancs sem nyúl hozzá.
 ```sh
 # [UNRAID]
 cd /mnt/user/appdata/produktivpro-v4/docker
-sh elozetes-ellenorzes.sh <a-választott-IP> br0
+sh elozetes-ellenorzes.sh 192.168.1.7 br0
 ```
 
 (A szkript csak olvas és próbál; `--rm`-es próba-konténereken kívül semmit nem
@@ -119,7 +119,15 @@ Unraidon, hanem a routeren kell elvégezni.
 
 #### Ha egyszer másik címre kell váltani
 
-A cím egy helyen van megadva (`.env` → `V4_IP`), a próbák pedig ezek:
+A cím **NEM egy helyen** van megadva, és ez a leggyakoribb félig-sikeres csere:
+
+| Hol | Melyik üzemmódban |
+|---|---|
+| `.env` → `V4_IP` | mindig |
+| `.env` → `CORS_ORIGIN` | **csak az (a), sima HTTP üzemmódban** — ott a cím a böngészőben látott origó is. Ha ez marad a régin, a konténer elindul, a felület betölt, és a BEJELENTKEZÉS hasal el „nem engedélyezett origin"-nal |
+| NPM Proxy Host → *Forward Hostname/IP* | **csak a (b), NPM-HTTPS üzemmódban** — ha itt marad a régi cím: 502 Bad Gateway |
+
+A próbák pedig ezek:
 
 ```sh
 # [UNRAID] — mi ül a br0-n, és melyik cím válaszol a környéken
@@ -178,8 +186,10 @@ git archive --format=tar HEAD | tar -x -C "/Volumes/appdata/produktivpro-v4"
 
 ```bash
 # [MAC]
-ls "/Volumes/appdata/produktivpro-v4/docker"
+ls -a "/Volumes/appdata/produktivpro-v4/docker"
 # várt: .env.example  chromium-seccomp.json  docker-compose.yml  elozetes-ellenorzes.sh  (és a többi)
+# A `-a` KELL: a `.env.example` pontjelzéssel kezdődik, azt az `ls` e nélkül
+# SOHA nem írja ki — nélküle a fájl átmegy, de úgy látszik, mintha hiányozna.
 ```
 
 A `git archive` csak a **commitolt** fájlokat viszi: a `node_modules`, a `dist`, a
@@ -235,7 +245,7 @@ nano .env      # szerkesztés; mentés: Ctrl+O, Enter, kilépés: Ctrl+X
 | Sor | Érték |
 |---|---|
 | `JWT_SECRET` | a fenti generált hexa sor |
-| `V4_IP` | **a 0. lépésben szabadnak talált cím** (a `.6` foglalt — a sor a mintában kommentben van, vedd le a kommentjelet) |
+| `V4_IP` | **már ki van töltve: `192.168.1.7`** (a 0. lépés méréséből). Itt NINCS kommentjel, amit le kellene venni — a `SEED_ADMIN_*`-gal ellentétben. Csak akkor írd át, ha a szkript 7. pontja szerint mégis foglalt |
 | `V4_DATA_DIR` | `/mnt/user/appdata/produktivpro-v4/data` |
 | `SEED_ADMIN_NAME` / `SEED_ADMIN_PIN` | **vedd le a kommentjelet**, és adj egy 4–8 jegyű PIN-t. Üresen hagyni TILOS: az üres érték érvénytelen, és a szerver MINDEN induláskor elhasal rajta |
 | `CORS_ORIGIN` + `COOKIE_SECURE` | **a két üzemmód közül válassz** — lásd mindjárt |
@@ -329,7 +339,11 @@ docker compose up -d --build
 
 # A most telepített verzió megcímkézése: EZ lesz az, amire egy későbbi
 # frissítésről visszaállhatsz (a `latest` címkét minden építés felülírja).
-docker tag produktivpro-v4:latest produktivpro-v4:4.32.1
+# A verziószámot NE írd be kézzel — az ÁTVITT FORRÁSBÓL olvassuk ki, így soha
+# nem csúszik el. (Csak az 1. lépés gazdagép-eszközeit használja, node nélkül.)
+VERZIO=$(grep -m1 '"version"' /mnt/user/appdata/produktivpro-v4/apps/api/package.json | cut -d'"' -f4)
+echo "verzió: $VERZIO"        # várt: egy x.y.z szám, pl. 4.32.4 — ha ÜRES, ne menj tovább
+docker tag produktivpro-v4:latest produktivpro-v4:"$VERZIO"
 ```
 
 **Az első építés 5–15 perc** (FELTEVÉS: nem mértük; `npm ci` kétszer, egy Vite- és
@@ -481,7 +495,7 @@ a migrációk sorai, majd a szokásos indulás. Utána a 6. lépés e) pontja `o
 # [UNRAID]
 cd /mnt/user/appdata/produktivpro-v4/docker
 docker images produktivpro-v4            # a meglévő címkék
-nano .env                                # V4_IMAGE_TAG=4.32.1  (a listából!)
+nano .env                                # V4_IMAGE_TAG=<a FENTI listában szereplő címke>
 docker compose up -d --no-build
 ```
 
@@ -505,9 +519,10 @@ chown -R 1000:1000 /mnt/user/appdata/produktivpro-v4/data
 cd /mnt/user/appdata/produktivpro-v4/docker && docker compose start app
 ```
 
-A `.jwt_secret` is visszakerül, tehát a belépések érvényben maradnak.
-A `.tar.gz` menjen le a szerverről is — egy elromlott lemez a szerveren lévő
-mentést is elviszi.
+A belépések csak akkor maradnak érvényben, ha a `docker/.env` `JWT_SECRET`
+sora UGYANAZ, mint a mentés idején — a titok **nem** az adatmappában van, ld. a
+[8. szakaszt](#8-az-adat-mentése-és-visszatöltése). A `.tar.gz` menjen le a
+szerverről is — egy elromlott lemez a szerveren lévő mentést is elviszi.
 
 ---
 
@@ -518,7 +533,7 @@ mentést is elviszi.
 | `docker compose ps` → `Restarting`, a naplóban **„a DATA_DIR nem írható"** vagy `EACCES /data` | a 2. lépés `chown`-ja kimaradt, vagy a mappa `99:100` tulajdonban van | `chown -R 1000:1000 /mnt/user/appdata/produktivpro-v4/data`, majd `docker compose up -d` |
 | a konténer el sem indul, a naplóban **„SEED_ADMIN_PIN érvénytelen"** | a `.env`-ben ott a `SEED_ADMIN_PIN=` sor, **üres értékkel**. Az üres érték nem „nincs megadva", hanem érvénytelen (mérve) | írj be egy 4–8 jegyű számot, **vagy** kommentezd ki a sort teljesen |
 | `docker compose up` → **„network br0 declared as external, but could not be found"** | a hálózat neve nem `br0` (VLAN esetén `br0.3`), vagy nincs létrehozva | `docker network ls` → a tényleges nevet írd a `docker-compose.yml` `networks:` blokkjába (két helyen: a szolgáltatásnál és a fájl végén) |
-| `up -d` → **„Address already in use"** vagy a `.6`-on más gép válaszol | a `V4_IP` foglalt | a 0. lépés 7. pontja megmutatja, mi ül rajta; válassz másik szabad címet, és írd át a `.env` `V4_IP`-jét **és** a `CORS_ORIGIN`-t |
+| `up -d` → **„Address already in use"** vagy a `V4_IP`-n (`192.168.1.7`) más gép válaszol | a `V4_IP` foglalt | a 0. lépés 7. pontja megmutatja, mi ül rajta; válassz másik szabad címet, és írd át a `.env` `V4_IP`-jét **és** a `CORS_ORIGIN`-t |
 | a belépés „sikerül", aztán **azonnal kidob** | `COOKIE_SECURE=true`, de sima HTTP-n jöttél (vagy a `CORS_ORIGIN` nem **pontosan** az a cím, amit a böngészőbe írtál — a port is számít) | vagy a (b) utat vidd végig (NPM + https), vagy állj át az (a)-ra: `COOKIE_SECURE=false` + `CORS_ORIGIN=http://192.168.1.7:5050` |
 | az NPM-es cím **502 Bad Gateway** | az NPM nem éri el a saját IP-s konténert (macvlan) | *Settings → Docker → „Host access to custom networks" = Enabled* (a Docker leállítását kéri, a v3-at is újraindítja), **vagy** tedd az NPM-et is a `br0`-ra saját IP-vel, **vagy** válaszd az (a) utat |
 | a PDF-nyomtatás 503, a naplóban **„No usable sandbox"** | a seccomp-profil nem jutott érvényre | 6. b)–c) pont. **Ne** nyúlj a `--no-sandbox`-hoz, az `unconfined`-hoz, a `SYS_ADMIN`-hoz — küldd vissza a kimenetet |
@@ -874,8 +889,14 @@ címkézés sorrendje nem mindegy:
 
 ```sh
 cd /mnt/user/appdata/produktivpro-v4/docker
-docker tag produktivpro-v4:latest produktivpro-v4:4.32.1   # a MOST futó verzió
-docker compose build                                        # csak EZUTÁN
+# A MOST FUTÓ verzió száma kell ide — és ezt NEM a forrásból kell venni, mert
+# azt az előző lépésben épp felülírtad az ÚJ verzióval. A futó szám a
+# `/api/v1/health` `version` mezője (7. pont), és a felület bal alsó sarka.
+# Szándékosan ÜRESEN hagyva: üres értékkel a docker hangosan elhasal
+# („invalid reference format"), nem pedig hamis címkét gyárt.
+VERZIO_ELOTTE=                                      # <- ide a most futó verzió
+docker tag produktivpro-v4:latest produktivpro-v4:"$VERZIO_ELOTTE"
+docker compose build                                # csak EZUTÁN
 ```
 
 Visszaállás:
@@ -883,7 +904,7 @@ Visszaállás:
 ```sh
 cd /mnt/user/appdata/produktivpro-v4/docker
 docker images produktivpro-v4            # mely címkék vannak meg
-# .env:  V4_IMAGE_TAG=4.32.1
+# .env:  V4_IMAGE_TAG=  <- a FENTI `docker images` listájában szereplő címke
 docker compose up -d --no-build
 ```
 
@@ -899,11 +920,21 @@ A meglévő címkék listája: `docker images produktivpro-v4`.
 
 ## 8. Az adat mentése és visszatöltése
 
-Minden perzisztens állomány **egyetlen gazdagép-mappában** van
+Minden perzisztens ADAT **egyetlen gazdagép-mappában** van
 (`/mnt/user/appdata/produktivpro-v4/data`, a konténerben `/data`): a SQLite, a
-mentések, a `.jwt_secret` és a PDF-archívum. A képfájlban **nincs adat** —
-újraépítés nem törli. Mivel ez az Unraid appdata-mappája, a beépített
-appdata-mentés is látja.
+mentések és a PDF-archívum. A képfájlban **nincs adat** — újraépítés nem törli.
+Mivel ez az Unraid appdata-mappája, a beépített appdata-mentés is látja.
+
+> **A MUNKAMENET-TITOK NEM EBBEN A MAPPÁBAN VAN.** A `config.ts`
+> `resolveJwtSecret()` production-ben **kizárólag a `JWT_SECRET` környezeti
+> változóból** veszi a titkot; a `${DATA_DIR}/.jwt_secret` fájl **csak dev/test
+> módban** jön létre, production-ben a szerver hozzá sem nyúl (`config.ts`:
+> „Production: KIZÁRÓLAG env-ből — a fájl-fallback elfedné a hiányzó titkot").
+> Vagyis a titok egyetlen példánya a **`docker/.env`** fájlban van, ami **nincs
+> a gitben** (a `git archive` nem viszi) és **nincs az adatmappában sem**.
+> Ha elveszik, az adat sértetlen, de **új titkot kell generálni, és mindenki
+> kijelentkezik**. Ezért a lenti mentés a `docker/.env`-et IS becsomagolja,
+> külön néven.
 
 Az alkalmazás magától is ment (`BACKUP_ENABLED=true`, alapból napi kétszer),
 a `/data/backups` mappába. Az alábbi a **teljes** mentés, a mentések mentését is
@@ -914,8 +945,15 @@ beleértve. Csatolt könyvtár, tehát nem kell hozzá segéd-konténer: sima `t
 ```sh
 cd /mnt/user/appdata/produktivpro-v4/docker
 docker compose stop app
+# Az ADAT mellé a `.env` is kell: abban van a JWT_SECRET, ami NEM az
+# adatmappában él. Külön néven (`docker-env`) megy be, hogy a visszatöltés ne
+# írja felül vakon a szerver telepítésfüggő értékeit (V4_IP, CORS_ORIGIN).
+cp /mnt/user/appdata/produktivpro-v4/docker/.env \
+   /mnt/user/appdata/produktivpro-v4/docker-env
 tar czf /mnt/user/appdata/v4-adat-$(date +%Y%m%d-%H%M).tar.gz \
+  -C /mnt/user/appdata/produktivpro-v4 docker-env \
   -C /mnt/user/appdata/produktivpro-v4/data .
+rm -f /mnt/user/appdata/produktivpro-v4/docker-env
 docker compose start app
 ls -lh /mnt/user/appdata/v4-adat-*.tar.gz      # várt: nem nulla méretű fájl
 ```
@@ -931,7 +969,9 @@ cd /mnt/user/appdata/produktivpro-v4/docker
 docker compose stop app
 cd /mnt/user/appdata/produktivpro-v4/data
 rm -rf ./* ./.[!.]*                            # a meglévő adat ELVESZIK
-tar xzf /mnt/user/appdata/v4-adat-ÉÉÉÉHHNN-ÓÓPP.tar.gz -C .
+# A `--exclude=docker-env` KELL: az archívum a munkamenet-titkot is tartalmazza
+# (ld. a szakasz elején), és annak az ADATMAPPÁBAN semmi keresnivalója.
+tar xzf /mnt/user/appdata/v4-adat-ÉÉÉÉHHNN-ÓÓPP.tar.gz -C . --exclude=docker-env
 chown -R 1000:1000 /mnt/user/appdata/produktivpro-v4/data
 cd /mnt/user/appdata/produktivpro-v4/docker && docker compose start app
 docker compose logs -f app
@@ -939,8 +979,22 @@ docker compose logs -f app
 
 A `chown` azért van benne, mert a `tar` a gazdagépen rootként futott: a
 visszatöltött fájlok tulajdonosa különben `root` lenne, és a konténer (uid 1000)
-nem tudna írni. A `.jwt_secret` is visszakerül, tehát a belépések érvényben
-maradnak.
+nem tudna írni.
+
+**A belépések akkor maradnak érvényben, ha a `docker/.env` `JWT_SECRET` sora is
+ugyanaz.** A titok nem az adatmappában él, hanem a `.env`-ben, és a fenti
+visszatöltés azt szándékosan NEM írja vissza — mert a `.env` telepítésfüggő
+értékeket is tartalmaz (`V4_IP`, `CORS_ORIGIN`), amiket vakon felülírni rosszabb
+lenne. Ha a `docker/.env` is elveszett, a titkot az archívumból **kibontás
+nélkül** lehet kiolvasni, és kézzel visszaírni:
+
+```sh
+tar xzOf /mnt/user/appdata/v4-adat-ÉÉÉÉHHNN-ÓÓPP.tar.gz docker-env | grep '^JWT_SECRET='
+```
+
+**Várt kimenet:** egyetlen `JWT_SECRET=...` sor. Ezt kell a `docker/.env`-be
+beírni (a `V4_IP`-t és a `CORS_ORIGIN`-t viszont a MOSTANI telepítés szerint
+töltsd ki, ne az archívumból).
 
 ---
 
@@ -963,7 +1017,7 @@ A képfájl alapja `node:24-bookworm-slim` (a szerveren letölthető, mérve). *
 A pontos javítás-verzió nincs beégetve. Ha rögzíteni akarod:
 
 ```sh
-docker build --build-arg NODE_IMAGE=node:24.10.0-bookworm-slim -t produktivpro-v4:4.32.1 ..
+docker build --build-arg NODE_IMAGE=node:24.10.0-bookworm-slim -t produktivpro-v4:node-24.10.0 ..
 ```
 
 **Nem-root.** A folyamat a `node` felhasználóként fut (uid 1000). Az adat

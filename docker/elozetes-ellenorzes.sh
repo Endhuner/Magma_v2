@@ -2,10 +2,19 @@
 # ---------------------------------------------------------------------------
 # ProduktívPro v4 — ELŐZETES ELLENŐRZÉS az Unraid szerveren
 #
-# MIT CSINÁL: kizárólag OLVAS és próbál. Nem telepít, nem indít szolgáltatást,
-# nem módosít semmit, és a futó konténerekhez (köztük a v3 `magma_folyamat`-hoz)
-# HOZZÁ SEM NYÚL. Minden próba-konténer `--rm`-mel indul, tehát nyomtalanul
-# eltűnik.
+# MIT CSINÁL: olvas és próbál. Nem telepít szolgáltatást, nem indít szervert, és
+# a futó konténerekhez (köztük a v3 `magma_folyamat`-hoz) HOZZÁ SEM NYÚL. Minden
+# próba-konténer `--rm`-mel indul, tehát nyomtalanul eltűnik.
+#
+# AMIT MÉGIS MEGVÁLTOZTAT — szó szerint, hogy rootként is tudd, mire mondasz igent:
+#   1. `docker pull node:24-bookworm-slim` — LETÖLTI az alap-képfájlt a Docker
+#      lemezére, kb. 230 MB. Ez marad is: az építésnek amúgy is kell. Figyelj a
+#      helyre: a 20 GB-os Docker-lemezen 7,6 GB volt szabad (mérve).
+#   2. a 3. pont a próba-konténerben `apt-get update`-et futtat — ez a KONTÉNERBEN
+#      ír, és a `--rm` miatt a konténerrel együtt eltűnik.
+#   3. `/tmp/pp-pull.log` — a letöltés naplója, a gazdagép /tmp-jében.
+# Ezen a háromon kívül semmit. Az adatbázisokhoz, a v3-hoz, a hálózati
+# beállításokhoz és az Unraid konfigurációjához NEM nyúl.
 #
 # MIÉRT KELL: a v4 Docker-készlete meg van írva, de soha nem futott le. Ez a
 # szkript azt a néhány dolgot méri le ELŐRE, ami az első építésnél tipikusan
@@ -52,7 +61,11 @@ elif command -v docker-compose >/dev/null 2>&1; then
   echo "  FIGYELEM: a régi változat nem ismeri a compose-fájlunk néhány kulcsát."
   COMPOSE_OK=0
 else
-  echo "compose:       NINCS — a compose-fájl így nem használható, csak kézi `docker run`."
+  # Egyszeres idézőjel: a `docker run` itt SZÖVEG. Kettős idézőjelben a
+  # visszapipák között a shell PARANCSKÉNT futtatná (mérve: a docker a
+  # használati szövegét a stderr-re önti, 125-tel kilép, a behelyettesített
+  # érték üres) — egy csak-olvasónak hirdetett szkriptben ez nem fordulhat elő.
+  echo 'compose:       NINCS — a compose-fájl így nem használható, csak kézi "docker run".'
   COMPOSE_OK=0
 fi
 echo
@@ -134,7 +147,7 @@ if docker network inspect "$BR_HALO" >/dev/null 2>&1; then
   fi
   echo
   echo "  a $BR_HALO-n MOST kiosztott címek (konténer → IP):"
-  # A hálózaton lévő konténerek és címeik — ebben kell szabadnak lennie a .6-nak.
+  # A hálózaton lévő konténerek és címeik — ebben kell szabadnak lennie a $V4_IP-nek.
   docker network inspect "$BR_HALO" --format \
     '{{range .Containers}}    {{.Name}} → {{.IPv4Address}}
 {{end}}' 2>/dev/null | grep -v '^[[:space:]]*$' || echo "    (egy konténer sincs rajta)"
@@ -163,9 +176,27 @@ if ping -c 2 -W 2 "$V4_IP" >/dev/null 2>&1; then
 else
   echo "    nem válaszol — valószínűleg szabad (de egy alvó gép is hallgat)."
 fi
-echo "  ARP-bejegyzés ugyanerre a címre (ha van, valaki nemrég használta):"
-{ ip neigh show "$V4_IP" 2>/dev/null || arp -n "$V4_IP" 2>/dev/null; } | sed 's/^/    /' \
-  || echo "    (nincs ip/arp eszköz)"
+# AZ ARP ÉRTELMEZÉSE — ez a finom pont, és korábban EL VOLT ROMOLVA.
+# A FENTI ping maga is létrehoz egy ARP-bejegyzést: ha senki nem válaszolt,
+# FAILED (ip neigh) vagy (incomplete) (arp) állapotban. Vagyis a bejegyzés
+# PUSZTA LÉTE semmit nem jelent — kizárólag a FELOLDOTT MAC-cím jelent
+# foglaltságot. A régi felirat („ha van, valaki nemrég használta") ezért egy
+# mérve SZABAD címet foglaltnak mutatott volna. Most a kettőt szétválasztjuk.
+if ! command -v ip >/dev/null 2>&1 && ! command -v arp >/dev/null 2>&1; then
+  echo "  ARP: nincs ip/arp eszköz — ezt a próbát NEM tudom elvégezni."
+else
+  echo "  ARP: FELOLDOTT MAC = FOGLALT; FAILED/(incomplete) = senki nem válaszolt."
+  ARP_SOR=$({ ip neigh show "$V4_IP" 2>/dev/null || arp -n "$V4_IP" 2>/dev/null; } | head -1)
+  if [ -z "$ARP_SOR" ]; then
+    echo "    nincs bejegyzés — senki nem válaszolt (jó jel)"
+  elif echo "$ARP_SOR" | grep -qiE 'FAILED|INCOMPLETE|no entry'; then
+    echo "    $ARP_SOR"
+    echo "    -> senki nem válaszolt az ARP-kérésre (JÓ JEL)"
+  else
+    echo "    $ARP_SOR"
+    echo "    -> FELOLDOTT MAC: a címen VAN valami a hálózaton — NE ezt használd."
+  fi
+fi
 fi
 echo
 
