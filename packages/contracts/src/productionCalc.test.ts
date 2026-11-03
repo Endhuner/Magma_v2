@@ -86,6 +86,78 @@ describe('missingShifts — hiányzó műszakok bannerhez', () => {
     expect(hianyok[6]).toEqual({ date: '2026-08-27', shift: 'du' })
   })
 
+  /**
+   * A TULAJDONOS SZABÁLYA (2026-11-03): „ha kimarad egy műszak, viszont az
+   * azután következőben nem látszik a hiány, akkor logikusan nem volt az a
+   * műszak."
+   *
+   * MIÉRT KELL EZ: a banner addig minden rögzítés nélküli naptári műszakot
+   * hiánynak mondott. A műhelyben viszont a második műszak gyakran nem fut
+   * (leállás, átállás, kevés munka) — ez nem elfelejtett rögzítés. A gép
+   * ABSZOLÚT számlálója a bizonyíték, és már most is a táblában van: a hiány
+   * utáni műszak indulása `endShotsAbsolute − shotsCount`.
+   *
+   * A hamis hiányoknak ÁRA is volt: a „Műszak rögzítése" gomb a legrégebbi
+   * hiányt töltötte elő, tehát egy kitalált hiány elvitte az aznapi rögzítést
+   * egy régi napra (ld. `GyartasPage.tsx`).
+   */
+  const KOZBEN_HIANY = { status: 'Gyártásban' }
+  /** Szerda 10:00 — a hétfő du és a kedd du a két vizsgált jelölt. */
+  const SZERDA = new Date('2026-08-26T10:00:00')
+
+  it('FOLYTONOS számláló: a közbezárt műszak NEM hiány — nem futott', () => {
+    // Hétfő de 0→1000, hétfő du nincs rögzítve, kedd de 1000→1800.
+    // A kedd de pont ott indul, ahol a hétfő de véget ért: a hétfő du-ban
+    // egyetlen lövés sem ment.
+    const hianyok = missingShifts(
+      KOZBEN_HIANY,
+      [
+        { date: '2026-08-24', shift: 'de', shotsCount: 1000, endShotsAbsolute: 1000 },
+        { date: '2026-08-25', shift: 'de', shotsCount: 800, endShotsAbsolute: 1800 },
+      ],
+      workdayFnFor(),
+      SZERDA,
+    )
+    // A kedd du MARAD hiány: utána nincs rögzített műszak, tehát nincs mivel
+    // cáfolni. A bizonyíték csak KÖZBEZÁRT hiányra létezik.
+    expect(hianyok).toEqual([{ date: '2026-08-25', shift: 'du' }])
+  })
+
+  it('a számláló KÖZBEN előrement: valaki gyártott és nem írta be — valódi hiány', () => {
+    // Ugyanaz, de a kedd de 1700-ról indul (1800 − 100): a hétfő du alatt
+    // 700 lövés ment, amit senki nem rögzített.
+    const hianyok = missingShifts(
+      KOZBEN_HIANY,
+      [
+        { date: '2026-08-24', shift: 'de', shotsCount: 1000, endShotsAbsolute: 1000 },
+        { date: '2026-08-25', shift: 'de', shotsCount: 100, endShotsAbsolute: 1800 },
+      ],
+      workdayFnFor(),
+      SZERDA,
+    )
+    expect(hianyok).toEqual([
+      { date: '2026-08-24', shift: 'du' },
+      { date: '2026-08-25', shift: 'du' },
+    ])
+  })
+
+  it('számláló-adat NÉLKÜL a hiány marad hiány — bizonyíték nélkül nem hallgatunk el', () => {
+    // A v3-ból migrált sorokon nincs vég-állás. Ilyenkor a régi viselkedés él.
+    const hianyok = missingShifts(
+      KOZBEN_HIANY,
+      [
+        { date: '2026-08-24', shift: 'de', shotsCount: 1000, endShotsAbsolute: null },
+        { date: '2026-08-25', shift: 'de', shotsCount: 800, endShotsAbsolute: 1800 },
+      ],
+      workdayFnFor(),
+      SZERDA,
+    )
+    expect(hianyok).toEqual([
+      { date: '2026-08-24', shift: 'du' },
+      { date: '2026-08-25', shift: 'du' },
+    ])
+  })
+
   it('nem Gyártásban rendelésre és műszak nélküli rendelésre üres', () => {
     expect(
       missingShifts({ status: 'Felvéve' }, [{ date: '2026-08-24', shift: 'de' }], workdayFnFor(), new Date()),

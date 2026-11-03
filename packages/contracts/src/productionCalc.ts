@@ -139,25 +139,95 @@ function addDays(d: Date, n: number): Date {
 }
 
 /**
+ * Egy rögzített műszak a hiány-számításhoz. A két számláló-mező OPCIONÁLIS: a
+ * v3-ból migrált sorokon nincs vég-állás, és a hívók egy része (tesztek,
+ * régebbi kód) csak a naptári párt adja át.
+ */
+export interface MissingShiftRecord {
+  date: string
+  shift: ShiftPeriod
+  shotsCount?: number
+  endShotsAbsolute?: number | null
+}
+
+/**
+ * Egy rögzített műszak INDULÓ számlálóállása. A tábla csak a VÉG-állást
+ * tárolja, a műszak lövésszámát viszont szintén — a kettő különbsége az
+ * indulás (`saveShift`: `shotsCount = endShots − startShots`, és
+ * `endShotsAbsolute = endShots`).
+ *
+ * A túltermelés-szétosztás ezt az invariánst MEGTARTJA: a `splitShift` a
+ * vég-állást és a lövésszámot UGYANANNYIVAL (`rolloverShots`) csökkenti, tehát
+ * a különbség nem változik. Ezért nem kell külön `start_shots` oszlop.
+ *
+ * `null`, ha nincs bizonyíték (vég-állás nélküli régi sor, vagy lövésszám
+ * nélküli hívó).
+ */
+function induloSzamlalo(s: MissingShiftRecord): number | null {
+  if (s.endShotsAbsolute == null || typeof s.shotsCount !== 'number') return null
+  return s.endShotsAbsolute - s.shotsCount
+}
+
+/**
  * Hiányzó műszakok egy Gyártásban lévő rendelésre: a gyártás ELSŐ műszakja
  * utáni (nap, műszak) párok, amikre nincs rögzítés — csak munkanapokon, csak
  * az elmúlt `MISSING_SHIFT_LOOKBACK_DAYS` napban, és a MAI nap nem számít
  * (az még tarthat). Nem Gyártásban lévő vagy műszak nélküli rendelésre üres.
+ *
+ * NEM MINDEN RÖGZÍTÉS NÉLKÜLI MŰSZAK HIÁNY. A tulajdonos szabálya: „ha
+ * kimarad egy műszak, viszont az azután következőben nem látszik a hiány,
+ * akkor logikusan nem volt az a műszak." A gép számlálója a bizonyíték: ha a
+ * hiány UTÁNI rögzített műszak pontosan ott INDUL, ahol a hiány ELŐTTI
+ * VÉGET ért, akkor a köztes műszakokban egyetlen lövés sem ment — az nem
+ * elfelejtett rögzítés, hanem nem futó műszak (leállás, átállás, üres
+ * második műszak), és nincs mit pótolni. Ha viszont a számláló KÖZBEN
+ * előrement, valaki gyártott és nem írta be: az valódi hiány.
+ *
+ * A bizonyíték CSAK két rögzített műszak KÖZÉ zárt hiányra áll rendelkezésre.
+ * A sorozat végén nyitott hiánynak nincs rá következő műszakja, tehát nincs
+ * mivel cáfolni — az ilyen marad hiány. Ugyanígy marad, ha bármelyik oldalon
+ * nincs számláló-adat: bizonyíték nélkül nem hallgatunk el egy hiányt.
+ *
+ * ponytail: ismert perem — a számláló GÉPENKÉNT fut, a műszak viszont
+ * RENDELÉSHEZ tartozik. Ha a gép a hiány alatt MÁS rendelést gyártott, a
+ * számláló előremegy, és a hiány valódinak látszik. A rendszer amúgy is
+ * rendelésenként folytonos számlálót feltételez (a Kezdő-mező előtöltése is
+ * így működik, ld. `previousShiftFor`), úgyhogy ezt nem bonyolítjuk tovább;
+ * ha a műhely tényleg vegyesen gyárt egy gépen, a `machineId`-ra kell szűrni.
  */
 export function missingShifts(
   order: { status: string },
-  shifts: readonly { date: string; shift: ShiftPeriod }[],
+  shifts: readonly MissingShiftRecord[],
   workdayFn: WorkdayFn,
   now: Date = new Date(),
 ): Array<{ date: string; shift: ShiftPeriod }> {
   if (order.status !== 'Gyártásban' || shifts.length === 0) return []
 
   const recorded = new Set(shifts.map(shiftKey))
-  const first = [...shifts].sort((a, b) => shiftKey(a).localeCompare(shiftKey(b)))[0]!
+  const sorrend = [...shifts].sort((a, b) => shiftKey(a).localeCompare(shiftKey(b)))
+  const first = sorrend[0]!
   const firstKey = shiftKey(first)
   const today = isoDate(now)
   const windowStart = isoDate(addDays(now, -MISSING_SHIFT_LOOKBACK_DAYS))
   const from = first.date > windowStart ? first.date : windowStart
+
+  /** Igaz, ha a számláló BIZONYÍTJA, hogy ez a műszak nem futott. */
+  const nemFutott = (key: string): boolean => {
+    let elozo: MissingShiftRecord | null = null
+    let kovetkezo: MissingShiftRecord | null = null
+    for (const s of sorrend) {
+      const k = shiftKey(s)
+      if (k < key) elozo = s
+      else if (k > key) {
+        kovetkezo = s
+        break
+      }
+    }
+    if (elozo === null || kovetkezo === null) return false
+    const veg = elozo.endShotsAbsolute
+    const indul = induloSzamlalo(kovetkezo)
+    return veg != null && indul !== null && indul === veg
+  }
 
   const out: Array<{ date: string; shift: ShiftPeriod }> = []
   for (let d = parseDate(from); isoDate(d) < today; d = addDays(d, 1)) {
@@ -165,9 +235,12 @@ export function missingShifts(
     if (!workdayFn(date)) continue
     for (const shift of ['de', 'du'] as const) {
       const candidate = { date, shift }
+      const key = shiftKey(candidate)
       // Csak a gyártás első műszakja UTÁNI hiány számít hiánynak.
-      if (shiftKey(candidate) <= firstKey) continue
-      if (!recorded.has(shiftKey(candidate))) out.push(candidate)
+      if (key <= firstKey) continue
+      if (recorded.has(key)) continue
+      if (nemFutott(key)) continue
+      out.push(candidate)
     }
   }
   return out

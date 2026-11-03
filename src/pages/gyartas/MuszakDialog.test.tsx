@@ -11,6 +11,12 @@
  * gép abszolút állását beírni néma, hatalmas hibát adna — ezért van rá
  * figyelmeztetés, és ezért mérjük itt mind a kettőt.
  *
+ * A NAP MEZŐ is itt mérjük. A tulajdonos jelezte, hogy a rögzítés nem a mai
+ * napra áll. A kiváltó ok a HÍVÓ oldalon volt (`GyartasPage.tsx`: a gomb a
+ * legrégebbi hiányzó műszakot töltötte elő) — az ott van javítva. Ez a két
+ * mérés a dialógus SAJÁT felét szögezi le: előtöltés nélkül MA, előtöltéssel
+ * pedig pontosan a kért nap, hogy a pótlás se csússzon el.
+ *
  * ponytail: nincs @testing-library (ld. `kezdolap.test.tsx`) — React 19 `act`
  * + `createRoot` ugyanezt adja néhány sorban.
  */
@@ -18,7 +24,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ShiftPeriod } from '@produktivpro/contracts'
+import { isoDate, type ShiftPeriod } from '@produktivpro/contracts'
 import { queryClient } from '@/lib/queryClient'
 import { MuszakDialog, type MuszakDialogProps } from './MuszakDialog'
 
@@ -48,7 +54,7 @@ async function beir(input: HTMLInputElement, ertek: string): Promise<void> {
   })
 }
 
-describe('műszakrögzítő — számlálóállás és összeg-mód', () => {
+describe('műszakrögzítő dialógus', () => {
   let container: HTMLDivElement
   let root: Root
   let kuldott: Record<string, unknown> | null
@@ -91,7 +97,10 @@ describe('műszakrögzítő — számlálóállás és összeg-mód', () => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = false
   })
 
-  async function renderel(muszakok: MuszakDialogProps['muszakok']): Promise<void> {
+  async function renderel(
+    muszakok: MuszakDialogProps['muszakok'],
+    elotoltes: MuszakDialogProps['elotoltes'] = null,
+  ): Promise<void> {
     await act(async () => {
       root.render(
         <QueryClientProvider client={queryClient}>
@@ -101,12 +110,36 @@ describe('műszakrögzítő — számlálóállás és összeg-mód', () => {
             rendeles={RENDELES}
             muszakok={muszakok}
             gepek={[]}
+            elotoltes={elotoltes}
             onSaved={() => {}}
           />
         </QueryClientProvider>,
       )
     })
   }
+
+  /** A „Nap" mező. Egyetlen `type="date"` van a dialógusban. */
+  function napMezo(): HTMLInputElement | null {
+    return container.querySelector<HTMLInputElement>('input[type="date"]')
+  }
+
+  it('előtöltés NÉLKÜL a Nap a MAI dátum — akkor is, ha a rendelésnek régi műszakjai vannak', async () => {
+    await renderel([
+      { date: '2026-07-14', shift: 'de' as ShiftPeriod, endShotsAbsolute: 11000 },
+      { date: '2026-07-15', shift: 'du' as ShiftPeriod, endShotsAbsolute: 12125 },
+    ])
+    // A MÉRÉS LÉNYEGE: a dialógus a saját óráját kérdezi, nem a lista
+    // legutolsó/legrégebbi napját veszi át.
+    expect(napMezo()?.value).toBe(isoDate(new Date()))
+  })
+
+  it('ELŐTÖLTÉSSEL pontosan a kért napra áll — a pótlás nem csúszhat el', async () => {
+    await renderel([{ date: '2026-07-15', shift: 'du' as ShiftPeriod, endShotsAbsolute: 12125 }], {
+      date: '2026-07-16',
+      shift: 'de' as ShiftPeriod,
+    })
+    expect(napMezo()?.value).toBe('2026-07-16')
+  })
 
   it('ELSŐ műszaknál a kezdő 0, és a dialógus kiírja, hogy a vég az összeg', async () => {
     await renderel([])

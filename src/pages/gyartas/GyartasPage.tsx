@@ -18,6 +18,8 @@
  *    védi (CODED_CAPS.production).
  *  - Hiányzó-műszak banner: a `missingShifts` a kliensen fut, a beállított
  *    munkanaptárral (az operátornak `settings: read` alapból jár).
+ *  - A „Műszak rögzítése" MINDIG a MAI napra nyit. A pótlás külön gomb — ld.
+ *    a `RendelesKartya` gombsorában a mérést.
  */
 import { useMemo, useState, type ReactElement } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
@@ -604,9 +606,29 @@ function RendelesKartya(props: SzekcioBlokkProps & { rendeles: GyartasRendeles }
         <div className="flex flex-col gap-[12px] border-t border-border px-[18px] py-[14px]">
           {irhat && (
             <div className="flex flex-wrap gap-2">
-              <button type="button" onClick={() => props.onMuszak(r, hiany[0] ?? null)} className="inline-flex h-[var(--btn)] items-center rounded-[9px] border border-brand bg-brand px-[13px] text-[13px] font-medium text-brand-fg">
+              {/* ELŐTÖLTÉS NÉLKÜL, SZÁNDÉKOSAN: a dialógus így a MAI napra és az
+                  ÉPPEN FUTÓ műszakra áll (`MuszakDialog`).
+
+                  AMI ELŐTTE TÖRTÉNT: ez a gomb `hiany[0]`-t adta át, és a
+                  `missingShifts` a legrégebbi hiányt adja ELSŐKÉNT (növekvő
+                  sorrendben gyűjt, a mai napot pedig sosem jelöli hiánynak).
+                  Vagyis amint egy gyártásban lévő rendelésben volt EGY lyuk,
+                  az aznapi rögzítés csendben a lyuk napjára nyílt — akár több
+                  napot visszamenőleg. A kezelő a mai műszakot írta be, a dátum
+                  viszont a régi napot mutatta, és a hiba csak a lövésszám-
+                  különbségeknél derült ki, utólag.
+
+                  A pótlás nem tűnt el, csak külön gombot kapott, ami KIÍRJA,
+                  melyik napot fogja pótolni. Egy gomb nem szolgálhat két célt
+                  úgy, hogy közben elhallgatja, melyiket teszi. */}
+              <button type="button" onClick={() => props.onMuszak(r, null)} className="inline-flex h-[var(--btn)] items-center rounded-[9px] border border-brand bg-brand px-[13px] text-[13px] font-medium text-brand-fg">
                 Műszak rögzítése
               </button>
+              {hiany[0] && (
+                <button type="button" onClick={() => props.onMuszak(r, hiany[0] ?? null)} className="inline-flex h-[var(--btn)] items-center rounded-[9px] border border-warn px-[13px] text-[13px] text-warn">
+                  Hiányzó pótlása — {datumMegjelenit(hiany[0].date)} {muszakFelirat(hiany[0].shift)}
+                </button>
+              )}
               <button type="button" onClick={() => props.onSelejt(r)} className="inline-flex h-[var(--btn)] items-center rounded-[9px] border border-border-2 px-[13px] text-[13px]">
                 Selejt
               </button>
