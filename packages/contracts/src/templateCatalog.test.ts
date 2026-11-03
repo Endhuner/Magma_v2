@@ -7,6 +7,7 @@ import {
   normalizeLanguage,
   validateTemplateBody,
 } from './templateCatalog.ts'
+import type { TemplateKind } from './templateCatalog.ts'
 
 describe('katalógus', () => {
   it('mind az öt fajtának van bejegyzése, mintaértékekkel', () => {
@@ -222,5 +223,62 @@ describe('fillTemplate', () => {
 
   it('extractPlaceholders: egyedi nevek, trimmelt alak', () => {
     expect(extractPlaceholders('{{ a }}{{b}}{{b}}')).toEqual(['a', 'b', 'b'])
+  })
+})
+
+describe('a két rendelésszám felirata', () => {
+  /**
+   * MIÉRT KEMÉNY KÖVETELMÉNY: a két mező NEVE megtévesztő, és a katalógusban
+   * hat helyen fordítva állt a felirat ÉS a mintaérték is. Aki sablont
+   * szerkesztett, a „Saját rendelési szám" feliratra kattintva a VEVŐ számát
+   * tette a sajátunk helyére egy vevőhöz menő bizonylatra.
+   *
+   * AZ IGAZSÁG a beviteli űrlap (`src/pages/RendelesekPage.tsx`): ott
+   * `ownOrderNumber` a „Saját rendelési szám" és `orderNumber` a „Vevő
+   * rendelési száma" — az az egyetlen hely, ahol ember írja be az értéket,
+   * tehát az dönti el, mit jelent. A Rendelések lista oszlopfeliratai
+   * (`rendelesSeged.ts`) ugyanezt mondják, és a renderelő mindkettőt
+   * egyenesen az adatbázis-oszlopra képezi (`lib/templateRender.ts`).
+   *
+   * Ez a csomag NEM importálhat az appból (tiszta modul, a böngésző is ezt
+   * futtatja), ezért a párosítás itt szó szerint áll. Ha az űrlap felirata
+   * valaha változik, ez a teszt a hívás helye — nem egy csendes elcsúszás.
+   */
+  const MIENK = 'Saját rendelési szám'
+  const VEVOE = 'Vevő rendelési száma'
+
+  /** [fajta, mezőnév, a felirat KEZDETE, mintaérték] */
+  const ESETEK: Array<[TemplateKind, string, string, string]> = [
+    ['delivery', 'ownOrderNumber', MIENK, 'M-2026-014'],
+    ['delivery', 'orderNumber', VEVOE, '4500123456'],
+    ['cmr', 'ownOrderNumber', MIENK, 'M-2026-014'],
+    ['cmr', 'orderNumber', VEVOE, '4500123456'],
+    // A címke-fajtákon csak a vevő száma szerepel, és a korábbi „Rendelési
+    // szám" felirat ezt nem mondta meg — a `pallet-label` ráadásul MÁS
+    // mezőnevet használ (`orderNo`) ugyanarra az oszlopra.
+    ['box-label', 'orderNumber', VEVOE, '4500123456'],
+    ['pallet-label', 'orderNo', VEVOE, '4500123456'],
+  ]
+
+  it('minden fajtán a beviteli űrlap jelentését mondja, a mintaértékkel együtt', () => {
+    for (const [kind, mezo, feliratKezdet, minta] of ESETEK) {
+      const cat = TEMPLATE_CATALOG[kind]
+      const talalatok = [...cat.fields, ...cat.itemFields].filter((mf) => mf.name === mezo)
+      expect(talalatok.length, `${kind}/${mezo} nincs a katalógusban`).toBeGreaterThan(0)
+      for (const mf of talalatok) {
+        expect(mf.label, `${kind}/${mezo} felirata`).toContain(feliratKezdet)
+        expect(mf.sample, `${kind}/${mezo} mintaértéke`).toBe(minta)
+      }
+    }
+  })
+
+  it('a két felirat SOHA nem keveredhet — egy mező nem kaphatja a másik jelentését', () => {
+    for (const kind of ['delivery', 'cmr'] as const) {
+      const cat = TEMPLATE_CATALOG[kind]
+      for (const mf of [...cat.fields, ...cat.itemFields]) {
+        if (mf.name === 'orderNumber') expect(mf.label.startsWith(MIENK)).toBe(false)
+        if (mf.name === 'ownOrderNumber') expect(mf.label.startsWith(VEVOE)).toBe(false)
+      }
+    }
   })
 })

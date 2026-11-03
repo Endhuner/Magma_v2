@@ -60,15 +60,29 @@ const DOC_COMMON_FIELDS: TemplateField[] = [
   f('totalBoxes', 'Összes doboz', '30'),
   f('totalPallets', 'Összes raklap', '2'),
   f('totalWeight', 'Összes bruttó súly (kg)', '480.00'),
-  f('orderNumber', 'Saját rendelési szám (első tétel)', 'M-2026-014'),
-  f('ownOrderNumber', 'Vevő rendelési száma (első tétel)', '4500123456'),
+  // A KÉT RENDELÉSSZÁM NEVE MEGTÉVESZTŐ, ezért a felirat itt a BEVITELI űrlapot
+  // követi (`src/pages/RendelesekPage.tsx`) — az az egyetlen hely, ahol ember
+  // írja be őket, tehát az dönti el, mit JELENT a tárolt érték:
+  //
+  //   order_number      (orderNumber, orderNo) → a VEVŐ száma  (4500123456)
+  //   own_order_number  (ownOrderNumber)       → a MIÉNK       (M-2026-014)
+  //
+  // Korábban mind a hat bejegyzés fordítva állt, a mintaértékekkel együtt. A
+  // hiba oka a fájl fejében áll: a mezőlisták a v3 NÉGY renderelőjének
+  // szótárából lettek átírva, és „SEMMI nem ellenőrizte az egyezést". A
+  // következmény nem elméleti volt: aki a „Saját rendelési szám" feliratra
+  // kattintott a szerkesztőben, a VEVŐ számát tette a sajátunk helyére egy
+  // olyan bizonylatra, ami a vevőhöz megy. A `templateCatalog.test.ts` most
+  // leszögezi a párosítást, hogy ne csúszhasson vissza.
+  f('orderNumber', 'Vevő rendelési száma (első tétel)', '4500123456'),
+  f('ownOrderNumber', 'Saját rendelési szám (első tétel)', 'M-2026-014'),
   f('productName', 'Termék neve (első tétel)', 'Fedél 42'),
 ]
 
 const DOC_ITEM_FIELDS: TemplateField[] = [
   f('index', 'Tétel sorszáma', '1'),
-  f('orderNumber', 'Saját rendelési szám', 'M-2026-014'),
-  f('ownOrderNumber', 'Vevő rendelési száma', '4500123456'),
+  f('orderNumber', 'Vevő rendelési száma', '4500123456'),
+  f('ownOrderNumber', 'Saját rendelési szám', 'M-2026-014'),
   f('productName', 'Termék neve', 'Fedél 42'),
   f('designation', 'Megnevezés', 'Alumínium öntvény fedél'),
   f('quantity', 'Mennyiség (db)', '500'),
@@ -113,7 +127,7 @@ export const TEMPLATE_CATALOG: Record<TemplateKind, TemplateKindCatalog> = {
       f('drawingNumber', 'Rajzszám', '42-1234-A'),
       f('piecesPerBox', 'Darab / doboz', '50'),
       f('material', 'Anyag', 'AlSi9Cu3'),
-      f('orderNumber', 'Rendelési szám', 'M-2026-014'),
+      f('orderNumber', 'Vevő rendelési száma', '4500123456'),
       f('requiredDate', 'Határidő', '2026. 09. 15.'),
       f('customer', 'Vevő', 'Minta Vevő GmbH'),
       f('productNotes', 'Termék-megjegyzés', 'törékeny'),
@@ -129,7 +143,7 @@ export const TEMPLATE_CATALOG: Record<TemplateKind, TemplateKindCatalog> = {
       f('customerCity', 'Vevő városa', 'Stuttgart'),
       f('customerStreet', 'Vevő utcája', 'Musterstraße 1'),
       f('customerPostalCode', 'Vevő irányítószáma', '70173'),
-      f('orderNo', 'Rendelési szám', 'M-2026-014'),
+      f('orderNo', 'Vevő rendelési száma', '4500123456'),
       f('drawingNumber', 'Rajzszám', '42-1234-A'),
       f('boxesOnPallet', 'Doboz ezen a raklapon', '15'),
       f('piecesPerBox', 'Darab / doboz', '50'),
