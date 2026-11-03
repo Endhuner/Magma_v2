@@ -1,6 +1,6 @@
 /**
  * Az üres≠nulla szám-konverzió pure helperei — a hálózat nélkül tesztelhető
- * rész. A vevő-szűrő komponens-mérése a `termekekVevoSzuro.test.tsx`-ben van:
+ * rész. A vevő-szűrő komponens-mérése a `termekekLista.test.tsx`-ben van:
  * a szűrés 4.3.1 óta SZERVER-oldali (`?customerId=`), kliens-oldali
  * segédfüggvény (`vevoSzerintSzurve`) nincs többé.
  */

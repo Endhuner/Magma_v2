@@ -22,10 +22,19 @@
  * hiányzó érték `—`-ként (listán), illetve üres mezőként (űrlapon) jelenjen
  * meg, SOSEM `0`-ként.
  *
- * `IntegritasCella` (3. terv 6. feladat) a három listás szám-oszlopon
- * (db/doboz, doboz/raklap, súly/db) van bekötve — ezeknek van `*_raw` párja
- * a sémában. A jelen adatban nulla ilyen sérült érték van, de a komponens a
- * helyén marad egy jövőbeli hibás mentéshez.
+ * ÍTÉLET — a lista a TELJES termék-törzset mutatja. Korábban hét oszlop
+ * látszott, a maradék tíz CSAK az oldalsáv-panelben, rekordonként megnyitva.
+ * Az adat és a szerkesztő is mindig teljes volt, a LISTA volt szűk: a v3
+ * mind a tizenhetet kiírta, és az iroda így használja — a listán szűr és
+ * hasonlít össze, nem száz panelt nyitogat. Az oszlopok SORRENDJE
+ * szándékosan ugyanaz, mint az űrlap mezőié, hogy a két nézet ne mondjon két
+ * különböző történetet. A tábla vízszintesen gördül (`overflow-x-auto`).
+ *
+ * `IntegritasCella` (3. terv 6. feladat) MIND a hét `*_raw` párral bíró
+ * szám-oszlopon be van kötve (fészekszám, súly/db, beömlő-súly, ciklusidő,
+ * utómunka-idő, db/doboz, doboz/raklap) — nem csak a korábbi hármon. A jelen
+ * adatban nulla ilyen sérült érték van, de a komponens a helyén marad egy
+ * jövőbeli hibás mentéshez.
  */
 import { useState, type ReactElement, type ReactNode } from 'react'
 import {
@@ -325,16 +334,26 @@ export function TermekekPage(): ReactElement {
                 </button>
               </th>
               <th className={TH}>Vevő</th>
+              <th className={TH}>Cikkszám</th>
               <th className={TH}>Anyag</th>
+              <th className={TH}>Felületkezelés</th>
+              <th className={TH}>Fészekszám</th>
+              <th className={TH}>Súly/db (g)</th>
+              <th className={TH}>Beömlő-súly (g)</th>
+              <th className={TH}>Ciklusidő (mp)</th>
+              <th className={TH}>Utómunka-idő (mp)</th>
+              <th className={TH}>Utómunka</th>
+              <th className={TH}>Doboz méret</th>
               <th className={TH}>Db/doboz</th>
               <th className={TH}>Doboz/raklap</th>
-              <th className={TH}>Súly/db (g)</th>
+              <th className={TH}>Raktár</th>
+              <th className={TH}>Megjegyzés</th>
             </tr>
           </thead>
           <tbody>
             {isPending || isError || items.length === 0 ? (
               <TablaAllapotSor
-                colSpan={7}
+                colSpan={17}
                 isLoading={isPending}
                 error={error}
                 uresSzoveg={
@@ -357,7 +376,46 @@ export function TermekekPage(): ReactElement {
                   <td className={`${TD} num text-fg-2`}>{sor.drawingNumber || '—'}</td>
                   <td className={`${TD} font-medium`}>{sor.productName || '—'}</td>
                   <td className={`${TD} text-fg-2`}>{sor.customerNameSnapshot || '—'}</td>
+                  <td className={`${TD} num text-fg-2`}>{sor.articleNumber || '—'}</td>
                   <td className={`${TD} text-fg-2`}>{sor.material || '—'}</td>
+                  <td className={`${TD} text-fg-2`}>{sor.surfaceTreatment || '—'}</td>
+                  <IntegritasCella
+                    mezo="nestCount"
+                    integritas={sor._integrity}
+                    className="num text-fg-2"
+                  >
+                    {sor.nestCount ?? '—'}
+                  </IntegritasCella>
+                  <IntegritasCella
+                    mezo="weightPerPiece"
+                    integritas={sor._integrity}
+                    className="num text-fg-2"
+                  >
+                    {sor.weightPerPiece ?? '—'}
+                  </IntegritasCella>
+                  <IntegritasCella
+                    mezo="spruWeight"
+                    integritas={sor._integrity}
+                    className="num text-fg-2"
+                  >
+                    {sor.spruWeight ?? '—'}
+                  </IntegritasCella>
+                  <IntegritasCella
+                    mezo="cycleTime"
+                    integritas={sor._integrity}
+                    className="num text-fg-2"
+                  >
+                    {sor.cycleTime ?? '—'}
+                  </IntegritasCella>
+                  <IntegritasCella
+                    mezo="postProcessingTime"
+                    integritas={sor._integrity}
+                    className="num text-fg-2"
+                  >
+                    {sor.postProcessingTime ?? '—'}
+                  </IntegritasCella>
+                  <td className={`${TD} text-fg-2`}>{sor.postProcessing || '—'}</td>
+                  <td className={`${TD} text-fg-2`}>{sor.boxSize || '—'}</td>
                   <IntegritasCella
                     mezo="piecesPerBox"
                     integritas={sor._integrity}
@@ -372,13 +430,17 @@ export function TermekekPage(): ReactElement {
                   >
                     {sor.boxesPerPallet ?? '—'}
                   </IntegritasCella>
-                  <IntegritasCella
-                    mezo="weightPerPiece"
-                    integritas={sor._integrity}
-                    className="num text-fg-2"
+                  <td className={`${TD} text-fg-2`}>{sor.warehouse || '—'}</td>
+                  {/* Szabad szöveg: a cella NEM nyúlhat meg, különben egyetlen
+                      hosszú megjegyzés eltolja az egész táblát. A `title` adja
+                      a teljes szöveget. A Rendelések „Megnevezés" oszlopának
+                      mintája (`RendelesekPage.tsx`). */}
+                  <td
+                    className={`${TD} max-w-[220px] truncate text-fg-2`}
+                    title={sor.notes || undefined}
                   >
-                    {sor.weightPerPiece ?? '—'}
-                  </IntegritasCella>
+                    {sor.notes || '—'}
+                  </td>
                 </tr>
               ))
             )}

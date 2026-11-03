@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
 /**
- * A Termékek vevő-szűrője a SZERVEREN szűr (4.3.1, P3).
+ * A Termékek LISTA-képernyő két mérése: a vevő-szűrő szerver-oldali, és a
+ * tábla fejléce-cellái nem csúszhatnak el egymástól.
+ *
+ * (A fájl korábban `termekekVevoSzuro.test.tsx` volt, amíg csak a szűrőt
+ * mérte.)
  *
  * Amit a záró átnézés MÉRT: a 2. kör a Rendelések vevő-szűrőjét szerver-oldalra
  * tette (`?customerId=`), de a Termékek képernyő — a testvér-hívó — kimaradt:
@@ -62,17 +66,37 @@ const SZINTEK: RoleLevels = {
 }
 
 const VEVO = { id: 'v1', updatedAt: '2026-01-02T10:00:00.000Z', name: 'Teszt Kft.' }
+/**
+ * A fixtúra SZÁNDÉKOSAN minden listás mezőt kitölt: az oszlop-mérés azt
+ * ellenőrzi, hogy a tizenhét fejléc alá tizenhét cella kerül, ehhez pedig
+ * minden oszlopnak kell legyen látható értéke. A `customerNameSnapshot` a
+ * szerver által BEFAGYASZTOTT vevőnév — a lista ezt mutatja, nem a vevőtörzs
+ * mai sorát.
+ */
 const TERMEK = {
   id: 't1',
   updatedAt: '2026-01-02T10:00:00.000Z',
   customerId: 'v1',
+  customerNameSnapshot: 'Teszt Kft.',
   productName: 'Alkatrész',
   drawingNumber: 'RJ-1',
-  material: '',
-  notes: '',
+  articleNumber: 'CIKK-9',
+  material: 'PA6',
+  surfaceTreatment: 'festés',
+  nestCount: 4,
+  weightPerPiece: 12.5,
+  spruWeight: 3.25,
+  cycleTime: 31,
+  postProcessingTime: 8,
+  postProcessing: 'sorjázás',
+  boxSize: '400x300x120',
+  piecesPerBox: 250,
+  boxesPerPallet: 24,
+  warehouse: 'R-2',
+  notes: 'Hosszú megjegyzés, ami nem tolhatja el a táblát.',
 }
 
-describe('a Termékek vevő-szűrője', () => {
+describe('a Termékek lista-képernyő', () => {
   let container: HTMLDivElement
   let root: Root
   /** Minden kimenő kérés útvonal+query alakban — ezen mérünk. */
@@ -147,5 +171,46 @@ describe('a Termékek vevő-szűrője', () => {
       termekHivasok.some((h) => h.includes('customerId=v1')),
       `a products-lekérések között nincs customerId-s: ${termekHivasok.join(' | ')}`,
     ).toBe(true)
+  })
+
+  /**
+   * MIÉRT EZ A MÉRÉS: a lista hét oszlopról tizenhétre nőtt, mert a termék
+   * összes beállítása csak az oldalsáv-panelben látszott. Tizenhét oszlopnál
+   * a valódi hibaosztály nem az elírt felirat, hanem az ELCSÚSZÁS: egy
+   * fejléc, ami alá nem került cella (vagy fordítva), és onnantól minden
+   * érték egy oszloppal arrébb olvasódik. Ezt szemmel nem lehet észrevenni,
+   * mert minden cella külön-külön helyesnek látszik.
+   */
+  it('a tábla fejlécei és adatcellái NEM csúszhatnak el egymástól', async () => {
+    await act(async () => {
+      root.render(
+        <AppRoot>
+          <TermekekPage />
+        </AppRoot>,
+      )
+    })
+    await leul()
+
+    const fejlecek = [...container.querySelectorAll('thead th')].map(
+      (th) => th.textContent?.trim() ?? '',
+    )
+    const adatSor = container.querySelector('tbody tr')
+    expect(adatSor, 'nincs adatsor a táblában').not.toBeNull()
+    const cellak = [...(adatSor as HTMLTableRowElement).querySelectorAll('td')]
+
+    expect(
+      cellak.length,
+      `${fejlecek.length} fejléc, de ${cellak.length} cella — eltolódott a tábla: ${fejlecek.join(' | ')}`,
+    ).toBe(fejlecek.length)
+
+    // Néhány oszlop ÉRTÉKRE is: a számlálás egyezhet úgy is, hogy két cella
+    // fel van cserélve. A fejléc nevéhez kötve mérünk, nem index-re.
+    const ertek = (fejlec: string): string =>
+      cellak[fejlecek.indexOf(fejlec)]?.textContent?.trim() ?? ''
+    expect(ertek('Raktár')).toBe('R-2')
+    expect(ertek('Cikkszám')).toBe('CIKK-9')
+    expect(ertek('Beömlő-súly (g)')).toBe('3.25')
+    expect(ertek('Fészekszám')).toBe('4')
+    expect(ertek('Doboz méret')).toBe('400x300x120')
   })
 })
