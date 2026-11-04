@@ -6,6 +6,10 @@
  * A négy bizonyítandó állítás a visszajelzés 1–2. pontjából jön: a lista
  * gépelésre szűkül, ÉKEZET nélkül is talál, a RAJZSZÁMRA is talál, és
  * billentyűvel is választható.
+ *
+ * AZ ÖTÖDIK a tulajdonos hibajelentéséből: „ha már kiválasztom akkor ne
+ * jöjjön fel megint". Ez CSAK `<label>`-be csomagolva jön elő — ezért van
+ * annak a tesztnek saját, label-es kirajzolása.
  */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -149,5 +153,43 @@ describe('KeresoValaszto', () => {
     await kirajzol({ disabled: true, placeholder: 'Előbb válassz vevőt…' })
     expect(mezo().disabled).toBe(true)
     expect(mezo().placeholder).toBe('Előbb válassz vevőt…')
+  })
+
+  /* ------------------------------------------------------------------ *
+   * A `<label>`-csapda (a tulajdonos hibajelentése)
+   * ------------------------------------------------------------------ */
+
+  it('`<label>`-be csomagolva a választás NEM nyitja vissza a listát', async () => {
+    // A hívók a mezőt feliratos `<label>`-be teszik (`Mezo` a Rendelések, az
+    // Árajánlat és a Készlet képernyőn). A `<label>`-en BELÜLI kattintás
+    // alapértelmezett viselkedése, hogy a böngésző TOVÁBBÍT egy kattintást a
+    // felirathoz tartozó mezőre — annak `onClick`-ja pedig újranyitja a
+    // listát. Chromiumban mérve: a választás után még egy
+    // `click target=INPUT.combobox` érkezett, és a lista csak akkor tűnt el,
+    // amikor a felhasználó MÁSHOVA kattintott.
+    const onValaszt = vi.fn()
+    await act(async () => {
+      root.render(
+        <label>
+          Termék
+          <KeresoValaszto elemek={ELEMEK} ertek="" onValaszt={onValaszt} ariaLabel="Termék" />
+        </label>,
+      )
+    })
+
+    await act(async () => {
+      mezo().dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    })
+    expect(container.querySelector('[role="listbox"]')).not.toBeNull()
+
+    const elsoOpcio = container.querySelectorAll('[role="option"]')[0]
+    await act(async () => {
+      elsoOpcio.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+      elsoOpcio.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    })
+
+    expect(onValaszt).toHaveBeenCalledWith('a')
+    // EZ a lényeg: a lista eltűnt, és nem kell máshova kattintani érte.
+    expect(container.querySelector('[role="listbox"]')).toBeNull()
   })
 })

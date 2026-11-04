@@ -11,6 +11,11 @@
  * méretű függőség ennél a hatvan sornál nem ad többet, viszont a bundle-be és
  * a frissítési kötelezettségbe beköltözik.
  *
+ * A `<label>`-CSAPDA: a hívók a mezőt feliratos `<label>`-be teszik, és a
+ * `<label>`-en belüli kattintást a böngésző továbbítja a mezőre. Ezért a
+ * lista-sor `onClick`-ja `preventDefault`-ol — e nélkül minden választás
+ * azonnal újranyitotta a listát. A részletes indoklás a sor mellett.
+ *
  * Az Escape SZÁNDÉKOSAN kétlépcsős: nyitott listánál csak a listát csukja be
  * (`stopPropagation`, hogy az `OldalsavPanel` document-szintű Escape-je ne
  * fusson), zárt listánál felszáll a panelhez, és az zárja be magát.
@@ -181,7 +186,20 @@ export function KeresoValaszto({
                 // `blur` bezárná a listát a `click` ELŐTT — ezért itt nem
                 // engedjük el a fókuszt.
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => valaszt(elem)}
+                // A `preventDefault` ITT NEM elírás és nem óvatoskodás.
+                // A hívók a mezőt `<label>`-be csomagolják (`Mezo` a
+                // Rendelések/Árajánlat/Készlet képernyőn) — a `<label>`-en
+                // BELÜLI kattintás alapértelmezett viselkedése, hogy a
+                // böngésző TOVÁBBÍTJA a kattintást a felirathoz tartozó
+                // mezőre. Vagyis a sor kiválasztása után a böngésző még
+                // egy kattintást küldött a `<input>`-ra, annak `onClick`-ja
+                // pedig ÚJRA KINYITOTTA a listát: a lista csak akkor tűnt
+                // el, ha a felhasználó máshova kattintott (mérve, Chromium).
+                // A `preventDefault` ezt a továbbítást fogja meg.
+                onClick={(e) => {
+                  e.preventDefault()
+                  valaszt(elem)
+                }}
                 onMouseEnter={() => setAktiv(i)}
                 className={`cursor-pointer px-[11px] py-[6px] text-[13px] ${
                   i === aktivIndex ? 'bg-panel' : ''
