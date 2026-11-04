@@ -29,7 +29,9 @@ import {
   oszlopokRendezve,
   rendelesTermek,
   szarmaztatott,
+  termekAzonosito,
   termekCimke,
+  termekMellek,
   valasztottEv,
 } from './rendelesSeged'
 
@@ -138,21 +140,58 @@ describe('hátralék', () => {
   })
 })
 
-describe('termekCimke — a 14 névtelen termék nem lehet üres sor a választóban', () => {
-  it('a nevet adja, ha van', () => {
-    expect(termekCimke({ productName: 'Fedél', drawingNumber: 'R-12' })).toBe('Fedél')
+describe('termekCimke — ELŐSZÖR a rajzszám (a tulajdonos szabálya)', () => {
+  // „Utána már a rajzszámot kell mindenhova beírni nem a megnevezést. Ha
+  // nincsen rajzszám akkor lehet a megnevezés." A v3 ugyanígy azonosított:
+  // `const ident = p.drawingNumber || p.productName`.
+  it('a RAJZSZÁMOT adja akkor is, ha van név', () => {
+    expect(termekCimke({ productName: 'Fedél', drawingNumber: 'R-12' })).toBe('R-12')
   })
 
-  it('üres név esetén a rajzszámra esik vissza', () => {
-    expect(termekCimke({ productName: '', drawingNumber: 'R-12' })).toBe('R-12')
+  it('rajzszám nélkül a névre esik vissza', () => {
+    expect(termekCimke({ productName: 'Fedél', drawingNumber: '' })).toBe('Fedél')
   })
 
-  it('rajzszám nélkül a cikkszámra', () => {
+  it('a csupa szóköz nem rajzszám', () => {
+    expect(termekCimke({ productName: 'Fedél', drawingNumber: '   ' })).toBe('Fedél')
+  })
+
+  it('név és rajzszám nélkül a cikkszámra', () => {
     expect(termekCimke({ productName: '  ', drawingNumber: '', articleNumber: 'C-9' })).toBe('C-9')
   })
 
   it('ha semmi sincs, akkor is azonosítható feliratot ad', () => {
     expect(termekCimke({})).toBe('(névtelen termék)')
+  })
+})
+
+describe('termekAzonosito — ami a rendelésbe MENTŐDIK', () => {
+  it('a rajzszámot menti, ha van', () => {
+    expect(termekAzonosito({ productName: 'Fedél', drawingNumber: 'R-12' })).toBe('R-12')
+  })
+
+  it('rajzszám nélkül a nevet', () => {
+    expect(termekAzonosito({ productName: 'Fedél', drawingNumber: '' })).toBe('Fedél')
+  })
+
+  it('SOHA nem menti a „(névtelen termék)" feliratot — az papírra kerülne', () => {
+    // A `termekCimke` ezt adná; a mentett mező inkább maradjon ÜRES.
+    expect(termekCimke({})).toBe('(névtelen termék)')
+    expect(termekAzonosito({})).toBe('')
+  })
+})
+
+describe('termekMellek — a megnevezés a rajzszám MELLÉ kerül', () => {
+  it('a nevet adja, ha az nem maga a fő felirat', () => {
+    expect(termekMellek({ productName: 'Fedél', drawingNumber: 'R-12' })).toBe('Fedél')
+  })
+
+  it('üres, ha a név MAGA a fő felirat — nem írjuk ki kétszer', () => {
+    expect(termekMellek({ productName: 'Fedél', drawingNumber: '' })).toBe('')
+  })
+
+  it('üres, ha nincs név (a 14 névtelen termék)', () => {
+    expect(termekMellek({ productName: '', drawingNumber: 'R-12' })).toBe('')
   })
 })
 

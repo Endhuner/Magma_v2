@@ -74,7 +74,9 @@ import {
   rendelesTermek,
   szarmaztatott,
   SZARMAZTATOTT,
+  termekAzonosito,
   termekCimke,
+  termekMellek,
   valasztottEv,
   type OszlopId,
   type OszlopNezet,
@@ -639,17 +641,13 @@ export function RendelesekPage(): ReactElement {
   const termekOpciok = termekLista.filter((t) => t.customerId === urlap.customerId)
 
   const vevoElemek: KeresoElem[] = vevoLista.map((v) => ({ id: v.id, cimke: v.name }))
-  // 2. pont: a rajzszám látszódjon és keresni is lehessen rá. A `termekCimke`
-  // a 14 névtelen terméknél MAGÁT a rajzszámot adja fő feliratnak — akkor
-  // nincs mit mellé írni, különben a rajzszám a mellék-felirat.
-  const termekElemek: KeresoElem[] = termekOpciok.map((t) => {
-    const cimke = termekCimke(t)
-    return {
-      id: t.id,
-      cimke,
-      mellek: t.drawingNumber !== '' && t.drawingNumber !== cimke ? t.drawingNumber : '',
-    }
-  })
+  // A FŐ felirat a RAJZSZÁM (a tulajdonos szabálya, ld. `termekCimke`), a
+  // megnevezés mellé kerül. Keresni a `KeresoValaszto` mind a kettőben keres.
+  const termekElemek: KeresoElem[] = termekOpciok.map((t) => ({
+    id: t.id,
+    cimke: termekCimke(t),
+    mellek: termekMellek(t),
+  }))
 
   // 8. visszajelzési pont: a csak-olvasó szerep NE kapja meg az írás-felületet.
   // A `read` szint a listát és a szerkesztő MEGTEKINTÉSÉT engedi; az új elem, a
@@ -669,9 +667,12 @@ export function RendelesekPage(): ReactElement {
       customerId: urlap.customerId,
       customerNameSnapshot: vevo?.name ?? '',
       productId: urlap.productId,
-      // A NYERS terméknév kerül a pillanatképbe — üres is. A `termekCimke`
-      // tartaléka csak a választó felirata, nem menthető adat.
-      productName: termek?.productName ?? '',
+      // A termék AZONOSÍTÓJA kerül a pillanatképbe: rajzszám, tartalékban a
+      // név (a tulajdonos szabálya, a v3 is így mentett). Ez látszik a lista
+      // „Termék" oszlopában, ezen keres a `?q=`, és ez megy a szállítólevélre
+      // és a CMR-re a `{{productName}}` helyőrzőn. A választó „(névtelen
+      // termék)" felirata SOHA nem kerülhet ide — ld. `termekAzonosito`.
+      productName: termek === undefined ? '' : termekAzonosito(termek),
       designation: urlap.designation.trim(),
       ownOrderNumber: urlap.ownOrderNumber.trim(),
       orderNumber: urlap.orderNumber.trim(),

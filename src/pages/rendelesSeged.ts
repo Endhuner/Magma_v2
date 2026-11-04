@@ -114,25 +114,59 @@ export function hatralek(rendelt: number, szallitott: number): number {
  * ------------------------------------------------------------------ */
 
 /**
- * A termék-választó felirata.
+ * A termék-felirata — ELŐSZÖR A RAJZSZÁM.
  *
- * A 102 valós termékből 14-nek ÜRES a `productName`-je — sima
- * `{t.productName}`-mel ezek üres, megkülönböztethetetlen sorokként jelennének
- * meg a legördülőben. A rajzszám, majd a cikkszám a tartalék; ha egyik sincs,
- * legalább azonosítható maradjon.
+ * A tulajdonos kimondott szabálya: „a rajzszámot kell mindenhova beírni nem a
+ * megnevezést. Ha nincsen rajzszám akkor lehet a megnevezés." A v3 ugyanezt
+ * csinálta: `const ident = p.drawingNumber || p.productName`
+ * (`magma_folyamat`, `src/App.tsx`), sőt a rendelés `productName` mezőjébe is
+ * a RAJZSZÁM került (`orderPatch.productName = after.drawingNumber`).
+ *
+ * A sorrend korábban fordított volt (név, majd rajzszám) — azt a 102 valós
+ * termékből 14 ÜRES `productName`-je indokolta, hogy ne legyen üres sor a
+ * legördülőben. Az a gond a tartalékkal megoldva marad: a cikkszám a harmadik,
+ * és ha egyik sincs, legalább azonosítható a sor.
  *
  * FONTOS: ez CSAK a felirat. A mentéskor a `productName` pillanatkép a termék
- * NYERS nevét kapja (üreset is), nem ezt a feliratot.
+ * NYERS nevét kapja (üreset is), nem ezt a feliratot — ld. `RendelesekPage`.
  */
 export function termekCimke(termek: {
   productName?: string
   drawingNumber?: string
   articleNumber?: string
 }): string {
-  const jelolt = [termek.productName, termek.drawingNumber, termek.articleNumber]
+  const jelolt = [termek.drawingNumber, termek.productName, termek.articleNumber]
     .map((ertek) => (ertek ?? '').trim())
     .find((ertek) => ertek !== '')
   return jelolt ?? '(névtelen termék)'
+}
+
+/**
+ * A rendelésbe MENTHETŐ termék-azonosító — rajzszám, tartalékban a név.
+ *
+ * KÉT OKBÓL nem a `termekCimke`:
+ *   1. Nincs „(névtelen termék)" tartaléka. Az egy választó-felirat; mentve a
+ *      szállítólevélre és a CMR-re is kinyomtatódna (`{{productName}}`,
+ *      `apps/api/src/lib/templateRender.ts`), vevőnek menő papírra.
+ *   2. Nincs cikkszám-tartaléka sem: a cikkszám belső nyilvántartási szám,
+ *      a vevő a rajzszámot ismeri.
+ *
+ * A v3 pontosan ezt tette: `orderPatch.productName = after.drawingNumber`.
+ * A rendelés MEGNEVEZÉS mezője (`designation`) külön, kézzel írt mező —
+ * azt ez nem érinti.
+ */
+export function termekAzonosito(termek: { productName?: string; drawingNumber?: string }): string {
+  return (termek.drawingNumber ?? '').trim() || (termek.productName ?? '').trim()
+}
+
+/**
+ * A másodlagos felirat a választóban: a MEGNEVEZÉS, ha az nem maga a fő
+ * felirat. Így a rajzszám mellett ott marad, hogy mi az — keresni pedig a
+ * `KeresoValaszto` mind a kettőben keres.
+ */
+export function termekMellek(termek: { productName?: string; drawingNumber?: string }): string {
+  const nev = (termek.productName ?? '').trim()
+  return nev !== '' && nev !== termekCimke(termek) ? nev : ''
 }
 
 /* ------------------------------------------------------------------ *

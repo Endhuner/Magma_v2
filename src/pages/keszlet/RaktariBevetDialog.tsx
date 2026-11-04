@@ -17,6 +17,7 @@ import { BTN, FLD } from '@/components/tabla'
 import { apiFetch } from '@/lib/apiFetch'
 import { keys, useList } from '@/lib/queries'
 import { queryClient } from '@/lib/queryClient'
+import { termekCimke, termekMellek } from '@/pages/rendelesSeged'
 
 interface TermekSor {
   id: string
@@ -44,10 +45,11 @@ export function RaktariBevetDialog({ open, onClose, tartalek }: RaktariBevetDial
   const termekek = useList<TermekSor>('products', { limit: 500, sort: 'productName' })
   const elemek: readonly KeresoElem[] = termekek.isError
     ? tartalek
-    : (termekek.data?.items ?? []).map((t) => ({
+    : // A FŐ felirat a RAJZSZÁM — ugyanaz a szabály, mint a Rendeléseknél.
+      (termekek.data?.items ?? []).map((t) => ({
         id: t.id,
-        cimke: t.productName,
-        mellek: t.drawingNumber,
+        cimke: termekCimke(t),
+        mellek: termekMellek(t),
       }))
 
   const mentes = useMutation({

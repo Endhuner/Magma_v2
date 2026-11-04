@@ -43,6 +43,7 @@ import { apiFetch } from '@/lib/apiFetch'
 import { formatHuDateTime } from '@/lib/formatDate'
 import { useCanRead, useCanWrite } from '@/lib/permissions'
 import { keys, useItem, useUpdate, type ListResult } from '@/lib/queries'
+import { termekCimke, termekMellek } from '@/pages/rendelesSeged'
 import {
   URES_SOR,
   bemenetbolSor,
@@ -272,10 +273,11 @@ export function AjanlatiLapPage(): ReactElement {
     )
   }
 
+  // A FŐ felirat a RAJZSZÁM — ugyanaz a szabály, mint a Rendeléseknél.
   const termekElemek = (termekek.data?.items ?? []).map((t) => ({
     id: t.id,
-    cimke: t.productName || t.drawingNumber,
-    mellek: t.drawingNumber,
+    cimke: termekCimke(t),
+    mellek: termekMellek(t),
   }))
 
   return (

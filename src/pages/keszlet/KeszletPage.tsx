@@ -27,6 +27,7 @@ import { formatHuDateTime } from '@/lib/formatDate'
 import { formatHuSzam } from '@/lib/formatSzam'
 import { useCanWrite } from '@/lib/permissions'
 import { keys, useList, useRemove, useUpdate, type Versioned } from '@/lib/queries'
+import { termekCimke, termekMellek } from '@/pages/rendelesSeged'
 import { AnyagTarolo } from './AnyagTarolo'
 import { RaktariBevetDialog } from './RaktariBevetDialog'
 import {
@@ -237,7 +238,11 @@ export function KeszletPage(): ReactElement {
           onClose={() => setBevetNyitva(false)}
           tartalek={tetelek
             .filter((t) => t.productId !== '')
-            .map((t) => ({ id: t.productId, cimke: t.productName, mellek: t.drawingNumber }))}
+            .map((t) => ({
+              id: t.productId,
+              cimke: termekCimke(t),
+              mellek: termekMellek(t),
+            }))}
         />
       )}
     </div>
