@@ -22,6 +22,23 @@
  *     szem nem tudja összevetni a sorokat. Az első hívó az „Új szállítólevél /
  *     CMR" (a tulajdonos kérése).
  *
+ * KÉT FÓKUSZ-SZABÁLY, amit NE írj át gondolkodás nélkül (mindkettő egy-egy
+ * mért hibából származik):
+ *
+ * 1. Az `onClose` NEM lehet effekt-függőség. MINDEN hívó inline nyílfüggvényt
+ *    ad (`onClose={() => setPanel(null)}`), ami renderenként ÚJ azonosság —
+ *    függőségként tehát az effekt az oldal MINDEN renderjénél újrafutna, és
+ *    újra fókuszt osztana. Mérve: egy legördülőből választva az oldal
+ *    újrarenderelt, az effekt takarítása VISSZAADTA a fókuszt a kereső-
+ *    mezőnek, annak `onFocus`-a pedig ÚJRA KINYITOTTA a listát — a lista csak
+ *    akkor tűnt el, ha a felhasználó máshova kattintott. Ezért a friss
+ *    `onClose` refben utazik, és az effekt KIZÁRÓLAG az `open`-re fut.
+ *
+ * 2. A nyitó fókusz a TÖRZSBE megy, nem az első fókuszálható elemre. A fejléc
+ *    X-e a DOM-ban MEGELŐZI az űrlapot, tehát a „első fókuszálható" a Bezárás
+ *    gomb volt: a panel a kurzorral a bezáráson nyílt ki. A Tab-csapda
+ *    továbbra is az EGÉSZ panelt járja — az X Tabbal elérhető marad.
+ *
  * A KOMPONENS NEVE MARADT. „OldalsavPanel" egy középre nyíló változattal
  * pontatlan, de az átnevezés hat hívóhelyet írna át egy kozmetikai okból —
  * ezt a cserét tudatosan nem kérjük. A gépezet (fókuszcsapda, Escape,
@@ -54,6 +71,12 @@ export function OldalsavPanel({
   meret = 'oldalsav',
 }: OldalsavPanelProps): ReactElement | null {
   const panelRef = useRef<HTMLDivElement>(null)
+  const torzsRef = useRef<HTMLDivElement>(null)
+  // A friss `onClose` — ld. az 1. fókusz-szabályt a fájl fejlécében.
+  const onCloseRef = useRef(onClose)
+  useEffect(() => {
+    onCloseRef.current = onClose
+  })
   // A becsúszó animáció: a panel elemeként rendereljük, majd egy kereten
   // belül átbillentjük — enélkül a `transition` nem indulna (a kezdő és a
   // cél állapot egyszerre kerülne ki a DOM-ba).
@@ -67,12 +90,14 @@ export function OldalsavPanel({
     const elozoFokusz = document.activeElement as HTMLElement | null
     const raf = requestAnimationFrame(() => setBelepett(true))
 
-    const elsoFokuszalhato = panelRef.current?.querySelector<HTMLElement>(FOKUSZALHATO)
-    ;(elsoFokuszalhato ?? panelRef.current)?.focus()
+    // 2. szabály: a TÖRZS első mezője, nem a fejléc X-e. Ha a törzsben nincs
+    // fókuszálható elem (pl. csak szöveg), marad a panel maga.
+    const elsoMezo = torzsRef.current?.querySelector<HTMLElement>(FOKUSZALHATO)
+    ;(elsoMezo ?? panelRef.current)?.focus()
 
     function onKeyDown(e: KeyboardEvent): void {
       if (e.key === 'Escape') {
-        onClose()
+        onCloseRef.current()
         return
       }
       if (e.key !== 'Tab') return
@@ -97,7 +122,10 @@ export function OldalsavPanel({
       document.removeEventListener('keydown', onKeyDown)
       elozoFokusz?.focus()
     }
-  }, [open, onClose])
+    // SZÁNDÉKOSAN csak `open` — az `onClose` refben van (1. szabály). A
+    // `react-hooks/exhaustive-deps` szabály ebben a repóban nincs bekapcsolva,
+    // ezért elnémító megjegyzés sem kell (az maga is eslint-hibát adna).
+  }, [open])
 
   if (!open) return null
 
@@ -140,7 +168,9 @@ export function OldalsavPanel({
             <X size={19} />
           </button>
         </div>
-        <div className="flex-1 overflow-y-auto px-[18px] py-[16px]">{children}</div>
+        <div ref={torzsRef} className="flex-1 overflow-y-auto px-[18px] py-[16px]">
+          {children}
+        </div>
         {footer && <div className="border-t border-border px-[18px] py-[14px]">{footer}</div>}
       </div>
     </>

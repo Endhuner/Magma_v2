@@ -8,7 +8,7 @@
  * teszt maga a bizonyíték, hogy a kézzel írt Escape/backdrop/fókuszcsapda
  * jsdom alatt is fut.
  */
-import { act } from 'react'
+import { act, useState, type ReactElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OldalsavPanel } from './OldalsavPanel'
@@ -143,5 +143,54 @@ describe('OldalsavPanel', () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }))
     })
     expect(document.activeElement).toBe(bezaro)
+  })
+
+  /* ------------------------------------------------------------------ *
+   * Fókusz — a tulajdonos hibajelentése: „minden kitöltésnél az X-re ugrik"
+   * ------------------------------------------------------------------ */
+
+  /** Úgy hívja a panelt, AHOGY minden valódi oldal: INLINE `onClose`. */
+  function Lap(): ReactElement {
+    const [szoveg, setSzoveg] = useState('')
+    const [nyitva, setNyitva] = useState(true)
+    return (
+      <OldalsavPanel open={nyitva} onClose={() => setNyitva(false)} title="Új rendelés">
+        <input aria-label="Megjegyzés" value={szoveg} onChange={(e) => setSzoveg(e.target.value)} />
+      </OldalsavPanel>
+    )
+  }
+
+  function bezaroGomb(): HTMLElement {
+    return container.querySelector('button[aria-label="Bezárás"]') as HTMLElement
+  }
+
+  it('nyitáskor a TÖRZS első mezője kapja a fókuszt, nem a Bezárás gomb', async () => {
+    // A fejléc X-e a DOM-ban MEGELŐZI az űrlapot, tehát a „első fókuszálható"
+    // ő volt: a panel a kurzorral a bezáráson nyílt ki (Chromiumban is mérve).
+    await act(async () => {
+      root.render(<Lap />)
+    })
+    const mezo = container.querySelector('input[aria-label="Megjegyzés"]')
+    expect(document.activeElement).toBe(mezo)
+    expect(document.activeElement).not.toBe(bezaroGomb())
+  })
+
+  it('gépelés közben a fókusz a mezőn MARAD (az inline onClose nem függőség)', async () => {
+    // Minden hívó `onClose={() => setPanel(null)}`-t ad: renderenként ÚJ
+    // azonosság. Amíg ez effekt-függőség volt, a panel az oldal MINDEN
+    // renderjénél újraosztotta a fókuszt — vagyis minden leütött karakter
+    // után a kurzor a Bezárás gombra ugrott.
+    await act(async () => {
+      root.render(<Lap />)
+    })
+    const mezo = container.querySelector('input[aria-label="Megjegyzés"]') as HTMLInputElement
+    // Natív setter: e nélkül a React nem veszi észre a vezérelt mező változását.
+    const ertekSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+    await act(async () => {
+      ertekSetter?.call(mezo, 'A')
+      mezo.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(mezo.value).toBe('A')
+    expect(document.activeElement).toBe(mezo)
   })
 })
