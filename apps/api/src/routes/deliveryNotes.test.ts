@@ -525,3 +525,64 @@ describe('CMR–SZL pár integritása a törlésnél (bizonylat F3)', () => {
     expect(linkOf(szl)).toBe(cmr)
   })
 })
+
+/**
+ * A tulajdonos kimondott szabálya: „ha törlöm a szállítót akkor a rendelés
+ * státuszának vissza kell állni kész-re". A Kiszállítva-t az EMBER kattintja
+ * (59. döntés), a jegy törlése viszont elvonja alóla a fedezetet — a papír,
+ * amire hivatkozott, már nem létezik.
+ */
+describe('jegy-törlés után a rendelés állapota visszaáll Kész-re', () => {
+  function allapotIr(orderId: string, status: string): void {
+    getSqlite().prepare(`update orders set status = ? where id = ?`).run(status, orderId)
+  }
+
+  function auditSorok(orderId: string): Array<{ changes: string | null }> {
+    return getSqlite()
+      .prepare(`select changes from audit_log where entity_type = 'order' and entity_id = ? and action = 'update'`)
+      .all(orderId) as Array<{ changes: string | null }>
+  }
+
+  it('a teljes szállítás jegyét törölve Kiszállítva → Kész, nyommal az auditban', async () => {
+    const kiallitas = await issue({
+      type: 'delivery', orderIds: ['rend-a'], issueDate: '2026-09-03',
+      shipped: { 'rend-a': { qtyPc: 300 } },
+    })
+    const { note } = kiallitas.json() as { note: { id: string } }
+    allapotIr('rend-a', 'Kiszállítva') // ezt kattintja az ember a felajánlásra
+
+    expect((await app.inject({ method: 'DELETE', url: `/api/v1/delivery-notes/${note.id}` })).statusCode).toBe(204)
+    expect(orderStatusOf('rend-a')).toBe('Kész')
+    expect(auditSorok('rend-a').map((r) => r.changes).join('')).toContain('Kiszállítva')
+  })
+
+  it('ha MÁSIK jegy még fedezi a teljes mennyiséget, a Kiszállítva MARAD', async () => {
+    // `rend-k`: kikapcsolt auto_update_inventory → nincs levonás, két teljes
+    // jegy is kiállítható ugyanarra a 100 db-ra.
+    const elso = await issue({
+      type: 'delivery', orderIds: ['rend-k'], issueDate: '2026-09-03',
+      shipped: { 'rend-k': { qtyPc: 100 } },
+    })
+    await issue({
+      type: 'delivery', orderIds: ['rend-k'], issueDate: '2026-09-04',
+      shipped: { 'rend-k': { qtyPc: 100 } },
+    })
+    const { note } = elso.json() as { note: { id: string } }
+    allapotIr('rend-k', 'Kiszállítva')
+
+    await app.inject({ method: 'DELETE', url: `/api/v1/delivery-notes/${note.id}` })
+    expect(orderStatusOf('rend-k')).toBe('Kiszállítva')
+  })
+
+  it('a SZÁMLÁZVA rendeléshez nem nyúl — a jegy törlése nem von vissza számlát', async () => {
+    const kiallitas = await issue({
+      type: 'delivery', orderIds: ['rend-a'], issueDate: '2026-09-03',
+      shipped: { 'rend-a': { qtyPc: 300 } },
+    })
+    const { note } = kiallitas.json() as { note: { id: string } }
+    allapotIr('rend-a', 'Számlázva')
+
+    await app.inject({ method: 'DELETE', url: `/api/v1/delivery-notes/${note.id}` })
+    expect(orderStatusOf('rend-a')).toBe('Számlázva')
+  })
+})

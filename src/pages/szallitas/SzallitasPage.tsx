@@ -9,7 +9,9 @@
  *    (pillanatkép nélküli jegy) · CMR–SZL pár-jelölés.
  *  - Nyomtatás a meglévő pdf-úton (`POST /generate-pdf`): első nyomtatásnál a
  *    szerver pecsétel, a válasz sorszáma és az SSE a listát is frissíti.
- *  - Törlés lomtárba — a készletet NEM tölti vissza (kimondott v3-viselkedés).
+ *  - Törlés lomtárba — a készletet NEM tölti vissza (kimondott v3-viselkedés),
+ *    a rendelés állapota viszont visszaáll Kész-re, ha a jegy törlésével
+ *    megszűnt a teljes szállítás fedezete (a szerver teszi, egy tranzakcióban).
  *  - Új jegy: `UjJegyDialog`; siker után Kiszállítva-FELAJÁNLÁS (59. döntés) —
  *    automatikus státusz-írás NINCS (53.), az ember dönt.
  */
@@ -131,7 +133,7 @@ export function SzallitasPage(): ReactElement {
   const torles = useRemove('delivery-notes')
   const torol = (jegy: JegySor): void => {
     const biztos = window.confirm(
-      `Biztosan törlöd a(z) „${sorszamFelirat(jegy.sequenceNumber)}" jegyet? Lomtárba kerül. A készletet NEM tölti vissza.`,
+      `Biztosan törlöd a(z) „${sorszamFelirat(jegy.sequenceNumber)}" jegyet? Lomtárba kerül. A készletet NEM tölti vissza; a Kiszállítva rendelés állapota visszaáll Kész-re.`,
     )
     if (biztos) torles.mutate(jegy.id)
   }

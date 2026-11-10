@@ -150,7 +150,13 @@ interface DeductPlanRow {
   shortage: number
 }
 
-function loadNotesForOrder(orderId: string): ShipmentNoteLike[] {
+/**
+ * A rendelésre hivatkozó MEGMARADT jegyek. A lomtárazás a sort KITÖRLI a
+ * `delivery_notes`-ból (a lomtár JSON-payloadban őrzi), tehát a törölt jegy
+ * itt már nem szerepel — erre épül a jegy-törlés utáni állapot-visszaállítás
+ * is (`routes/deliveryNotes.ts`).
+ */
+export function loadNotesForOrder(orderId: string): ShipmentNoteLike[] {
   const rows = getSqlite()
     .prepare(
       `SELECT type, order_ids, shipped_quantities FROM delivery_notes

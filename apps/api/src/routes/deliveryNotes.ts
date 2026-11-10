@@ -20,13 +20,18 @@ import {
 } from '@produktivpro/contracts'
 import { getSqlite } from '../db/connection.js'
 import { deliveryNotes } from '../db/schema.js'
-import { auditActorFrom } from '../lib/auditService.js'
+import { auditActorFrom, recordAudit, type AuditActor } from '../lib/auditService.js'
 import { requireAuth } from '../lib/authGuards.js'
 import { registerCrudRoutes } from '../lib/crudFactory.js'
 import { registerTrashHooks } from '../lib/trashService.js'
-import { ShortageNeedsConfirmation, issueDeliveryNote } from '../lib/deliveryService.js'
+import {
+  ShortageNeedsConfirmation,
+  issueDeliveryNote,
+  loadNotesForOrder,
+} from '../lib/deliveryService.js'
 import { ForbiddenError } from '../lib/errors.js'
 import { requirePermission } from '../lib/permissions.js'
+import { broadcast } from '../lib/sseBroadcaster.js'
 
 const issueBodySchema = z
   .object({
@@ -49,6 +54,72 @@ const issueBodySchema = z
     confirmShortage: z.boolean().optional(),
   })
   .strict()
+
+interface RendelesSor {
+  id: string
+  status: string
+  amountPc: number
+  orderNumber: string
+}
+
+/**
+ * A törölt jegy rendelései VISSZAÁLLNAK Kész-re, ha a jegy elvonásával
+ * megszűnt a teljes szállítás fedezete. A tulajdonos kimondott szabálya: „ha
+ * törlöm a szállítót akkor a rendelés státuszának vissza kell állni kész-re"
+ * — a papír, amire a Kiszállítva hivatkozott, már nem létezik.
+ *
+ * A horog a lomtár-tranzakción BELÜL, a sor KITÖRLÉSE UTÁN fut, ezért a
+ * `loadNotesForOrder` már a MEGMARADT jegyeket adja: ha egy másik jegy
+ * továbbra is fedezi a teljes mennyiséget (részszállítások, pár), a
+ * Kiszállítva MARAD.
+ *
+ * Amihez NEM nyúl:
+ *  - a Számlázva (és minden más) állapot: a jegy törlése nem von vissza
+ *    számlát, csak a szállítás tényét;
+ *  - a készlet: a levonás szándékosan nem töltődik vissza (kimondott
+ *    v3-viselkedés, a törlés-megerősítés ki is írja);
+ *  - a VISSZAÁLLÍTÁS: a lomtárból előkerülő jegy NEM ír Kiszállítva-t.
+ *    Azt az ember kattintja (59. döntés) — a kiállítás csak FELAJÁNLJA, és el
+ *    is lehet utasítani. A visszaállítás nem tudhatja, hogy annak idején
+ *    elfogadták-e, ezért nem találja ki.
+ */
+function visszaKeszre(row: Record<string, unknown>, actor: AuditActor): string[] {
+  const s = getSqlite()
+  const nyers = row.order_ids
+  const orderIds = (
+    typeof nyers === 'string' && nyers !== '' ? (JSON.parse(nyers) as unknown[]) : []
+  ).map(String)
+  const valtozott: string[] = []
+  const orderStmt = s.prepare(
+    `SELECT id, status, amount_pc AS amountPc, order_number AS orderNumber
+       FROM orders WHERE id = ?`,
+  )
+  for (const orderId of orderIds) {
+    const order = orderStmt.get(orderId) as RendelesSor | undefined
+    if (order === undefined || order.status !== 'Kiszállítva') continue
+    if (shippedForOrder(loadNotesForOrder(orderId), orderId, order.amountPc) >= order.amountPc) {
+      continue
+    }
+    s.prepare(`UPDATE orders SET status = 'Kész', updated_at = ? WHERE id = ?`).run(
+      new Date().toISOString(),
+      orderId,
+    )
+    recordAudit(
+      {
+        entityType: 'order',
+        entityId: orderId,
+        entityName: order.orderNumber,
+        action: 'update',
+        changes: [{ field: 'status', label: 'Állapot', before: 'Kiszállítva', after: 'Kész' }],
+        notes: 'A szállítójegy törlése elvonta a teljes szállítás fedezetét.',
+        actor,
+      },
+      s,
+    )
+    valtozott.push(orderId)
+  }
+  return valtozott
+}
 
 export async function deliveryNotesRoutes(app: FastifyInstance): Promise<void> {
   registerCrudRoutes(app, {
@@ -107,12 +178,24 @@ export async function deliveryNotesRoutes(app: FastifyInstance): Promise<void> {
   // értelmes —, csak a hivatkozás nyílik szét, majd a visszaállításkor
   // ismét összeáll.
   registerTrashHooks('deliveryNote', {
-    afterTrash: (row) => {
+    afterTrash: (row, actor) => {
       const parId = row.linked_note_id
-      if (typeof parId !== 'string' || parId === '') return
-      getSqlite()
-        .prepare(`UPDATE delivery_notes SET linked_note_id = NULL WHERE id = ?`)
-        .run(parId)
+      if (typeof parId === 'string' && parId !== '') {
+        getSqlite()
+          .prepare(`UPDATE delivery_notes SET linked_note_id = NULL WHERE id = ?`)
+          .run(parId)
+      }
+      // A better-sqlite3 tranzakció szinkron, így a microtask már a commit
+      // UTÁN fut (44. döntés) — a kliens a kész állapotot kérdezi vissza.
+      const valtozott = visszaKeszre(row, actor)
+      if (valtozott.length > 0) {
+        queueMicrotask(() => {
+          for (const orderId of valtozott) {
+            broadcast('orders', 'update', orderId)
+            broadcast('production-overview', 'update', orderId)
+          }
+        })
+      }
     },
     afterRestore: (row) => {
       const parId = row.linked_note_id
