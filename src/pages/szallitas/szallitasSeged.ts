@@ -4,6 +4,7 @@
  * mintája, a `rendelesSeged` / `keszletSeged` precedense).
  */
 import { packagingForShipment } from '@produktivpro/contracts'
+import { hatralek } from '../rendelesSeged'
 
 /* ------------------------------------------------------------------ *
  * Szűrés
@@ -269,4 +270,27 @@ export function csomagolasElotoltes(
  */
 export function keszElore<T extends { status: string }>(sorok: readonly T[]): T[] {
   return [...sorok].sort((a, b) => Number(b.status === 'Kész') - Number(a.status === 'Kész'))
+}
+
+/**
+ * Mit írjunk az Új jegy listájának „Hátralék" cellájába.
+ *
+ * A tulajdonos szava (2026-11-10): „A Hátralék nem tudom mit takar, de a
+ * rendelt mennyiségnek ott kellene lennie előtte hogy lássuk. A hátralék csak
+ * akkor lehet ha már részszállítást csináltunk."
+ *
+ * Igaza van: szállítás ELŐTT a hátralék számszerűleg a TELJES rendelt
+ * mennyiség — vagyis ugyanaz a szám, ami mellette a Rendelt oszlopban áll.
+ * Kétszer kiírva ez nem információ, hanem zaj: az olvasó azt hiszi, két külön
+ * dologról van szó, és épp ezért nem tudja, mit takar. Ilyenkor kötőjel áll
+ * ott, és a szám csak akkor jelenik meg, amikor MOND is valamit.
+ *
+ * A NULLA viszont kiíródik: az nem „még nem szállítottunk", hanem „ez a
+ * rendelés már teljesen ki van szállítva" — valódi információ.
+ *
+ * Az ELŐTÖLTÉST ez nem érinti: a kijelöléskor felkínált mennyiség továbbra is
+ * a `hatralek()`, tehát szállítás előtt a teljes rendelt darabszám.
+ */
+export function hatralekCella(amountPc: number, szallitott: number): string {
+  return szallitott > 0 ? String(hatralek(amountPc, szallitott)) : '—'
 }

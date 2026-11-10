@@ -7,6 +7,7 @@ import {
   csomagolasElotoltes,
   NINCS_SORSZAM,
   gyorsTartomany,
+  hatralekCella,
   nezetOlvas,
   orokolt,
   sorszamFelirat,
@@ -175,5 +176,26 @@ describe('keszElore — a zöldek elöl', () => {
       { status: 'Kész', id: 'b' },
     ]
     expect(keszElore(csakKesz).map((r) => r.id)).toEqual(['a', 'b'])
+  })
+})
+
+describe('hatralekCella — a hátralék csak részszállítás után jelent valamit', () => {
+  // A tulajdonos szava (2026-11-10): „A Hátralék nem tudom mit takar, de a
+  // rendelt mennyiségnek ott kellene lennie előtte hogy lássuk. A hátralék
+  // csak akkor lehet ha már részszállítást csináltunk."
+  it('szállítás ELŐTT kötőjel — nem a rendelt mennyiség megismétlése', () => {
+    expect(hatralekCella(1500, 0)).toBe('—')
+  })
+
+  it('részszállítás UTÁN a maradék', () => {
+    expect(hatralekCella(1500, 500)).toBe('1000')
+  })
+
+  it('teljesen leszállítva: nulla, nem kötőjel — ez valódi információ', () => {
+    expect(hatralekCella(1500, 1500)).toBe('0')
+  })
+
+  it('túlszállítás nem megy negatívba', () => {
+    expect(hatralekCella(1500, 1800)).toBe('0')
   })
 })

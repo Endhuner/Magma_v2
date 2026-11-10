@@ -23,8 +23,8 @@ import { BTN, BTN2, FLD, TD, TH } from '@/components/tabla'
 import { apiFetch } from '@/lib/apiFetch'
 import { keys, useList, type Versioned } from '@/lib/queries'
 import { queryClient } from '@/lib/queryClient'
-import { AKTIV_ALLAPOTOK, hatralek } from '../rendelesSeged'
-import { csomagolasElotoltes, keszElore, tuligenyles } from './szallitasSeged'
+import { AKTIV_ALLAPOTOK, datumMegjelenit, hatralek } from '../rendelesSeged'
+import { csomagolasElotoltes, hatralekCella, keszElore, tuligenyles } from './szallitasSeged'
 
 // ---------------------------------------------------------------------------
 // Szerver-alakok
@@ -37,6 +37,8 @@ interface RendelesSor extends Versioned {
   orderNumber: string
   ownOrderNumber: string
   amountPc: number
+  /** A rendelés határideje — a listában oszlop, hogy legyen mi alapján választani. */
+  requiredDate: string
   boxesCount: number | null
   palletsCount: number | null
   grossWeightKg: number | null
@@ -323,10 +325,17 @@ export function UjJegyDialog({ open, onClose, onSiker }: UjJegyDialogProps): Rea
                     <tr>
                       <th className={`${TH} w-[36px]`} aria-label="Kijelölés" />
                       <th className={TH}>Állapot</th>
+                      {/* A HATÁRIDŐ a Rendelések lista sorrendjét követi (ott is
+                          az Állapot után áll) — eszerint dől el, mit kell most
+                          szállítani. */}
+                      <th className={TH}>Határidő</th>
                       <th className={TH}>Rendelés</th>
                       <th className={TH}>Saját rend. szám</th>
                       <th className={TH}>Termék</th>
                       <th className={TH}>Vevő</th>
+                      {/* A RENDELT a hátralék ELŐTT: enélkül a hátralék-szám
+                          magában állt, és nem volt mihez mérni. */}
+                      <th className={`${TH} text-right`}>Rendelt (db)</th>
                       <th className={`${TH} text-right`}>Hátralék (db)</th>
                     </tr>
                   </thead>
@@ -358,12 +367,14 @@ export function UjJegyDialog({ open, onClose, onSiker }: UjJegyDialogProps): Rea
                             {r.status}
                           </span>
                         </td>
+                        <td className={`${TD} num`}>{datumMegjelenit(r.requiredDate)}</td>
                         <td className={`${TD} num font-medium`}>{r.orderNumber || '—'}</td>
                         <td className={`${TD} num text-fg-2`}>{r.ownOrderNumber || '—'}</td>
                         <td className={TD}>{r.productName}</td>
                         <td className={`${TD} text-fg-2`}>{r.customerNameSnapshot}</td>
-                        <td className={`${TD} num text-right`}>
-                          {osszesito.isPending ? '…' : rendelesHatralek(r)}
+                        <td className={`${TD} num text-right`}>{r.amountPc}</td>
+                        <td className={`${TD} num text-right text-fg-2`}>
+                          {osszesito.isPending ? '…' : hatralekCella(r.amountPc, szallitott[r.id] ?? 0)}
                         </td>
                       </tr>
                     ))}
