@@ -319,3 +319,72 @@ describe('a lista-plafon MÉRHETŐ: a total a teljes halmazról szól', () => {
     expect(res.statusCode).toBe(400)
   })
 })
+
+/**
+ * A lista tizenhét oszlopot mutat, és a tulajdonos szerint „a rendeléseket
+ * sorrendjét nem lehet változtatni" — a `sortable` eddig négy mezőt engedett.
+ * Ez a teszt a TELJES készletet végigpróbálja, mert a `crudFactory` kétszeres
+ * kaput tart: a mezőnek a `sortable`-ben IS benne kell lennie, ÉS a drizzle
+ * oszloptérképben is fel kell oldódnia — egy elírt camelCase név itt `400`-at
+ * adna, nem csendben rendezetlen listát.
+ */
+describe('GET /orders?sort= — a tárolt oszlopokra rendez', () => {
+  const MEZOK = [
+    'orderNumber',
+    'ownOrderNumber',
+    'orderDate',
+    'requiredDate',
+    'pickupDate',
+    'status',
+    'customerNameSnapshot',
+    'productName',
+    'designation',
+    'material',
+    'notes',
+    'amountPc',
+    'boxesCount',
+    'palletsCount',
+    'grossWeightKg',
+    'requiredMaterialKg',
+    'plannedProductionHours',
+  ] as const
+
+  let app: Awaited<ReturnType<typeof buildTestApp>>
+
+  beforeEach(async () => {
+    app = await buildTestApp()
+    seed()
+  })
+
+  it('mind a tizenhét mezőre rendez, növekvő és csökkenő irányban is', async () => {
+    for (const mezo of MEZOK) {
+      for (const sort of [mezo, `-${mezo}`]) {
+        const res = await app.inject({ method: 'GET', url: `/api/v1/orders?sort=${sort}` })
+        expect(res.statusCode, sort).toBe(200)
+        expect((res.json() as Lista).items).toHaveLength(3)
+      }
+    }
+  })
+
+  it('valóban rendez: a vevő rendeléskori nevére nő és fogy a sorrend', async () => {
+    const conn = getSqlite()
+    for (const [id, nev] of [['r-1', 'Cseh'], ['r-2', 'Antal'], ['r-3', 'Bodor']]) {
+      conn.prepare(`update orders set customer_name_snapshot = ? where id = ?`).run(nev, id)
+    }
+    const no = await app.inject({ method: 'GET', url: '/api/v1/orders?sort=customerNameSnapshot' })
+    expect((no.json() as Lista).items.map((s) => s.id)).toEqual(['r-2', 'r-3', 'r-1'])
+    const fogy = await app.inject({ method: 'GET', url: '/api/v1/orders?sort=-customerNameSnapshot' })
+    expect((fogy.json() as Lista).items.map((s) => s.id)).toEqual(['r-1', 'r-3', 'r-2'])
+  })
+
+  it('ami NEM tábla-oszlop, azt 400-cal utasítja el — nem csendben hagyja ki', () => {
+    // A `szallitott` a shipped-summary-ból jön, a `darabar` az árlistából: a
+    // felület ezekre nem is ad kattintható fejlécet (`rendezesiMezo` → null).
+    return Promise.all(
+      ['szallitott', 'darabar', 'munkadij'].map(async (mezo) => {
+        const res = await app.inject({ method: 'GET', url: `/api/v1/orders?sort=${mezo}` })
+        expect(res.statusCode, mezo).toBe(400)
+      }),
+    )
+  })
+})

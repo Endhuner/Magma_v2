@@ -269,8 +269,38 @@ export function defaultPathFor(role: UserRole | null): string {
  * A `roles` a kódolt alsó korlát (ahol a szerveren is van szerep-őr), a szint
  * pedig az admin által állítható mátrix — ez utóbbi ELVEHET és ADHAT is, mert
  * a mátrix-vezérelt erőforrásoknál a szerveren ő az egyetlen kapu. Az üresre
- * szűkült csoport eltűnik, nem marad üres nyíl.
+ * szűkült csoport eltűnik, az EGYELEMŰ pedig közvetlen menüponttá lapul
+ * (`egyelemuLapitas`) — nem marad se üres, se egyelemű nyíl.
  */
+/**
+ * Az EGY elemre szűkült csoport KÖZVETLEN menüpont lesz — a lenyíló nyíl mögött
+ * egyetlen aloldal nem ér semmit. A tulajdonos szava (2026-11-10): „A
+ * rendelésnél ha nincsen aloldal akkor felesleges a lenyíló."
+ *
+ * A Rendelések csoport KÓDOLTAN egyelemű (a Vevők és a Termékek a Beállítások
+ * alá költözött, ld. a NAV-beli megjegyzést), de ugyanez áll elő SZŰRÉSBŐL is:
+ * akinek a Készletből csak az Anyaglista jár, eddig szintén egyelemű nyilat
+ * kapott. Ezért itt lapítunk, nem a NAV-ban: egy helyen, mindkét esetre.
+ *
+ * A felirat az ELEMÉ, nem a csoporté — így a menü ugyanazt mondja, amit a
+ * `titleForPath` ír a fejlécbe. Az `icon` a csoporté marad (az elemnek nincs).
+ * Az erőforrás és a kért szint ÁTJÖN: nélkülük a lapított pont a mátrixtól
+ * függetlenül látszana a következő számoláskor.
+ */
+function egyelemuLapitas(g: NavGroup): NavGroup {
+  if (g.items === undefined || g.items.length !== 1) return g
+  const [elem] = g.items
+  return {
+    key: g.key,
+    label: elem.label,
+    icon: g.icon,
+    roles: g.roles,
+    path: elem.path,
+    resource: elem.resource,
+    need: elem.need,
+  }
+}
+
 export function visibleNav(role: UserRole | null, levels: RoleLevels): NavGroup[] {
   const lathato = (item: {
     roles: readonly UserRole[]
@@ -283,6 +313,7 @@ export function visibleNav(role: UserRole | null, levels: RoleLevels): NavGroup[
   return NAV.filter((g) => role === null || g.roles.includes(role))
     .map((g) => (g.items ? { ...g, items: g.items.filter(lathato) } : g))
     .filter((g) => (g.items ? g.items.length > 0 : lathato(g)))
+    .map(egyelemuLapitas)
 }
 
 /** A fejléc oldalcíme. */

@@ -80,7 +80,30 @@ export async function ordersRoutes(app: FastifyInstance): Promise<void> {
     searchFields: ['orderNumber', 'ownOrderNumber', 'designation', 'productName'],
     dateField: 'requiredDate',
     statusField: 'status',
-    sortable: ['orderNumber', 'orderDate', 'requiredDate', 'status', 'createdAt', 'updatedAt'],
+    // Amit a tábla TÁROL, arra lehet rendezni — a lista tizenhét oszlopához
+    // eddig négy rendezhető mező tartozott. A `RENDEZHETO` (`rendelesSeged.ts`)
+    // ennek a készletnek a felületi fele; a kettőnek egyeznie kell.
+    sortable: [
+      'orderNumber',
+      'ownOrderNumber',
+      'orderDate',
+      'requiredDate',
+      'pickupDate',
+      'status',
+      'customerNameSnapshot',
+      'productName',
+      'designation',
+      'material',
+      'notes',
+      'amountPc',
+      'boxesCount',
+      'palletsCount',
+      'grossWeightKg',
+      'requiredMaterialKg',
+      'plannedProductionHours',
+      'createdAt',
+      'updatedAt',
+    ],
     defaultSort: '-orderDate',
     beforeCreate: (values) => {
       befagyasztCimkeAdat(values)

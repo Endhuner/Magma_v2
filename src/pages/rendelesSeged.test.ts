@@ -14,7 +14,9 @@ import {
   ALAP_OSZLOP_NEZET,
   OSZLOPOK,
   RENDELES_ALLAPOTOK,
+  RENDEZHETO,
   allapotokRendezve,
+  allomanyOsszesites,
   datumMegjelenit,
   evTartomany,
   evekHataridobol,
@@ -28,6 +30,8 @@ import {
   oszlopokOlvas,
   oszlopokRendezve,
   rendelesTermek,
+  rendeltErtek,
+  rendezesiMezo,
   szarmaztatott,
   termekAzonosito,
   termekCimke,
@@ -628,5 +632,135 @@ describe('ár-oszlopok (68. döntés)', () => {
   it('hiányzó mennyiség nem NaN-t, hanem nullát ad', () => {
     const ertek = osszesito([{ id: 'r1', status: 'Kész' }], ['darabar'], ARAK).ertek
     expect(ertek).toEqual({ osszeg: 0, munkadij: 0, parositott: 1, parositatlan: 0 })
+  })
+})
+
+describe('rendezesiMezo — melyik fejlécre lehet rendezni', () => {
+  // A tulajdonos szava (2026-11-10): „A rendeléseket sorrendjét nem lehet
+  // változtatni." A lista tizenhét oszlopot mutat, de csak NÉGY fejléc volt
+  // kattintható — a többi néma szöveg, holmi tárolt oszlopot mutatva.
+  it('a tárolt oszlopokra lehet rendezni', () => {
+    expect(rendezesiMezo('amountPc')).toBe('amountPc')
+    expect(rendezesiMezo('requiredDate')).toBe('requiredDate')
+    expect(rendezesiMezo('pickupDate')).toBe('pickupDate')
+    expect(rendezesiMezo('grossWeightKg')).toBe('grossWeightKg')
+  })
+
+  it('a Vevő és a Termék a BEFAGYASZTOTT mezőre rendez, nem a törzsadatra', () => {
+    // A cella a rendeléskori nevet mutatja; a vevőtörzs mai sora más
+    // sorrendet adna, mint amit a képernyő mutat.
+    expect(rendezesiMezo('customer')).toBe('customerNameSnapshot')
+    expect(rendezesiMezo('product')).toBe('productName')
+  })
+
+  it('ami NEM szerver-mező, arra nincs rendezés', () => {
+    // Szállított: a shipped-summary-ból; darabár/munkadíj: az árlistából.
+    expect(rendezesiMezo('szallitott')).toBeNull()
+    expect(rendezesiMezo('darabar')).toBeNull()
+    expect(rendezesiMezo('munkadij')).toBeNull()
+  })
+
+  it('MINDEN rendezhető oszlop a szerver `sortable` készletéből jön', () => {
+    for (const { id } of OSZLOPOK) {
+      const mezo = rendezesiMezo(id)
+      if (mezo !== null) expect(RENDEZHETO as readonly string[]).toContain(mezo)
+    }
+  })
+})
+
+describe('összesítő — a MENNYISÉG mellett a SÚLY és a többi szám is', () => {
+  // A tulajdonos hiánya (2026-11-10): „A v3-ban a rendelések alján volt egy
+  // összesítés ahol a megrendelt termékek mennyiségét, súlyát és egyebeket
+  // mérte, számolta." A v4 összesítője a dobozt, a raklapot és az anyagigényt
+  // adta össze — a BRUTTÓ SÚLY és a TERVEZETT ÓRA kimaradt belőle.
+  const SOROK = [
+    { status: 'Gyártásban', amountPc: 2400, boxesCount: 24, grossWeightKg: 384, plannedProductionHours: 12.5 },
+    { status: 'Kész', amountPc: 500, boxesCount: 10, grossWeightKg: 160, plannedProductionHours: null },
+    { status: 'Felvéve', amountPc: 1200, boxesCount: 12, grossWeightKg: 192.4, plannedProductionHours: 6 },
+  ]
+
+  it('a bruttó súlyt és a tervezett órát is összegzi', () => {
+    const e = osszesito(SOROK, ['status', 'amountPc', 'grossWeightKg', 'plannedProductionHours'])
+    expect(e.extraOszlopok.map((o) => o.id)).toEqual(['grossWeightKg', 'plannedProductionHours'])
+    expect(e.osszesen.extrak).toEqual([736.4, 18.5])
+  })
+
+})
+
+describe('allomanyOsszesites — a v3 „Összesítés" sávja a lista alján', () => {
+  // A v3 `OrdersTable.tsx` hat száma, elolvasva a forrásból (a tulajdonos
+  // engedélyével, 2026-11-10): összes darab, dobozok, raklapok, bruttó súly,
+  // szükséges anyag, gyártási idő.
+  const SOROK = [
+    {
+      status: 'Gyártásban', amountPc: 2400, boxesCount: 24, palletsCount: 2,
+      grossWeightKg: 384, requiredMaterialKg: 312, plannedProductionHours: 18.5,
+    },
+    {
+      status: 'Kész', amountPc: 500, boxesCount: 10, palletsCount: 1,
+      grossWeightKg: 160, requiredMaterialKg: 130, plannedProductionHours: null,
+    },
+    {
+      status: 'Felvéve', amountPc: 1200, boxesCount: null, palletsCount: 1,
+      grossWeightKg: 192.4, requiredMaterialKg: null, plannedProductionHours: 6,
+    },
+  ]
+
+  it('mind a hat szám, a TELJES átadott halmazra', () => {
+    expect(allomanyOsszesites(SOROK)).toEqual({
+      db: 3,
+      darab: 4100,
+      dobozok: 34,
+      raklapok: 4,
+      bruttoSulyKg: 736.4,
+      szuksegesAnyagKg: 442,
+      tervezettOra: 24.5,
+    })
+  })
+
+  it('NEM függ attól, mely oszlopok látszanak — ez a lényegi eltérés az állapot-paneltől', () => {
+    // Az `osszesito()` csak a LÁTHATÓ kalkulációs oszlopokat adja össze; a sáv
+    // a v3 szerint mindig mind a hatot. Ugyanazok a sorok, nulla oszloppal:
+    expect(osszesito(SOROK, []).osszesen.extrak).toEqual([])
+    expect(allomanyOsszesites(SOROK).bruttoSulyKg).toBe(736.4)
+  })
+
+  it('a hiányzó érték nulla, nem NaN — a v3 üres sztringnél is 0-t adott', () => {
+    expect(allomanyOsszesites([{ status: 'Felvéve' }])).toEqual({
+      db: 1, darab: 0, dobozok: 0, raklapok: 0,
+      bruttoSulyKg: 0, szuksegesAnyagKg: 0, tervezettOra: 0,
+    })
+  })
+
+  it('üres listára nulla, nem hiba', () => {
+    expect(allomanyOsszesites([]).db).toBe(0)
+  })
+
+  it('a RENDELT ÉRTÉK a sávban nem függ a darabár-oszloptól', () => {
+    // A tulajdonos kérése (2026-11-10): „egyedül az árat hiányolom az
+    // összesítésből." A panel ága oszlophoz kötött marad (lenti teszt), a sávé
+    // nem — ahogy a sáv többi hat száma sem az.
+    const sorok = [
+      { id: 'r1', status: 'Felvéve', amountPc: 1000 },
+      { id: 'r2', status: 'Felvéve', amountPc: 500 },
+    ]
+    const arak = { r1: { currentPerPiece: 0.2, laborPerPiece: 0.15 } }
+    expect(osszesito(sorok, ['amountPc'], arak).ertek).toBeUndefined()
+    expect(rendeltErtek(sorok, arak)).toEqual({
+      osszeg: 200,
+      munkadij: 150,
+      // A „8/10 áras" felirat két száma: ami párosult, és ami nem.
+      parositott: 1,
+      parositatlan: 1,
+    })
+  })
+
+  it('a lebegőpontos szemetet levágja', () => {
+    const sav = allomanyOsszesites([
+      { status: 'Kész', grossWeightKg: 12.1 },
+      { status: 'Kész', grossWeightKg: 0.2 },
+      { status: 'Kész', grossWeightKg: 3.3 },
+    ])
+    expect(String(sav.bruttoSulyKg)).toBe('15.6')
   })
 })

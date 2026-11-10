@@ -56,7 +56,6 @@ import {
   ALAP_OSZLOPOK,
   OSZLOPOK,
   RENDELES_ALLAPOTOK,
-  RENDEZHETO,
   VEG_ALLAPOTOK,
   allapotokRendezve,
   csonkolasUzenet,
@@ -68,10 +67,14 @@ import {
   nezetIr,
   nezetOlvas,
   osszesito,
+  allomanyOsszesites,
+  rendeltErtek,
+  type AllomanyOsszesites,
   oszlopokIr,
   oszlopokOlvas,
   oszlopokRendezve,
   rendelesTermek,
+  rendezesiMezo,
   szarmaztatott,
   SZARMAZTATOTT,
   termekAzonosito,
@@ -242,6 +245,29 @@ function Csoport({ cim, children }: { cim: string; children: ReactNode }): React
 /** Magyar szám-alak. A `null` üres mező marad — a `0` NEM ugyanaz (`szamMezo.ts`). */
 function szam(ertek: number | null | undefined): string {
   return ertek === null || ertek === undefined ? '—' : ertek.toLocaleString('hu-HU')
+}
+
+/** Egy tizedes + mértékegység — a v3 `toFixed(1) + ' kg'` magyar alakja. */
+function kg(ertek: number): string {
+  return `${ertek.toLocaleString('hu-HU', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} kg`
+}
+
+/**
+ * Az állomány-összesítő sáv hat mezője — a v3 `OrdersTable` felirataival és
+ * formátumával: a két kg EGY tizedessel, a gyártási idő EGÉSZ órára kerekítve.
+ */
+const SAV_MEZOK: { cimke: string; ertek: (a: AllomanyOsszesites) => string }[] = [
+  { cimke: 'Összes darab', ertek: (a) => szam(a.darab) },
+  { cimke: 'Dobozok száma', ertek: (a) => szam(a.dobozok) },
+  { cimke: 'Raklapok száma', ertek: (a) => szam(a.raklapok) },
+  { cimke: 'Bruttó súly', ertek: (a) => kg(a.bruttoSulyKg) },
+  { cimke: 'Szükséges anyag', ertek: (a) => kg(a.szuksegesAnyagKg) },
+  { cimke: 'Gyártási idő', ertek: (a) => `${szam(Math.round(a.tervezettOra))} óra` },
+]
+
+/** Fillérre pontos eurós összeg a sávba — a tulajdonos így olvassa („81 987,35 €"). */
+function eurPontos(ertek: number): string {
+  return `${ertek.toLocaleString('hu-HU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`
 }
 
 /** Egész eurós összeg a lista aljára (a darabár hat tizedese ide sok lenne). */
@@ -480,6 +506,15 @@ export function RendelesekPage(): ReactElement {
     : oszlopNezet.oszlopok.filter((id) => id !== 'darabar' && id !== 'munkadij')
   // Az összesítő a LÁTHATÓ, szűrt halmazra számol — ld. `osszesito` fejléce.
   const osszegzes = osszesito(items, oszlopok, arak)
+  // A lista alatti sáv hat száma — az oszlop-választástól FÜGGETLENÜL (a v3
+  // `OrdersTable` „Összesítés" sávja).
+  const allomany = allomanyOsszesites(items)
+  // A rendelt érték a sávba (a tulajdonos kérése, 2026-11-10). A két mező CSAK
+  // akkor születik meg, ha van ár-térkép — az pedig csak `price-lists` olvasási
+  // joggal jön le (`enabled: latArat`). Jogot ez NEM ad: aki eddig nem látott
+  // árat, ezután sem lát. Ami változik: akinek VAN joga, annak nem kell előbb
+  // bekapcsolnia a darabár-oszlopot, hogy lássa az összeget.
+  const savErtek = arak === undefined ? undefined : rendeltErtek(items, arak)
   // …és ha a szerver 500-as plafonja levágott sorokat, azt KIMONDJUK: az
   // anyagmennyiség alapján alapanyagot rendelnek, néma csonkolás nem fér bele.
   const csonkolva = data === undefined ? null : csonkolasUzenet(items.length, data.total)
@@ -892,16 +927,18 @@ export function RendelesekPage(): ReactElement {
             <tr>
               {oszlopok.map((id) => {
                 const cimke = OSZLOPOK.find((o) => o.id === id)?.cimke ?? id
-                // Rendezni csak azon lehet, amit a SZERVER `sortable`-je tud.
+                // Rendezni csak azon lehet, amit a SZERVER `sortable`-je tud —
+                // és a mező nem mindig az oszlop azonosítója (Vevő, Termék).
+                const mezo = rendezesiMezo(id)
                 return (
                   <th key={id} className={TH}>
-                    {(RENDEZHETO as readonly string[]).includes(id) ? (
+                    {mezo !== null ? (
                       <button
                         type="button"
-                        onClick={() => rendezesValt(id)}
+                        onClick={() => rendezesValt(mezo)}
                         className="inline-flex items-center gap-[5px]"
                       >
-                        {cimke} {rendezesIkon(id)}
+                        {cimke} {rendezesIkon(mezo)}
                       </button>
                     ) : (
                       cimke
@@ -986,8 +1023,11 @@ export function RendelesekPage(): ReactElement {
       )}
 
       {/* 5. pont: összesítő a lista ALJÁN. Natív `<details>` — összecsukható
-          állapot JavaScript nélkül. */}
-      <details className="rounded-[var(--radius-lg)] border border-border bg-surface">
+          állapot JavaScript nélkül.
+          NYITVA nyit (2026-11-10): csukva a tulajdonos nem találta meg, a
+          visszajelzése erre „Korábban az alján volt összesítő. az most
+          hiányzik" volt. Összecsukni továbbra is lehet, csak nem az a kezdet. */}
+      <details open className="rounded-[var(--radius-lg)] border border-border bg-surface">
         <summary className="flex cursor-pointer items-center gap-[8px] px-[14px] py-[10px] text-[13px]">
           <ChartBar size={15} className="text-fg-2" />
           <span className="font-medium">Rendelésállomány összesítő</span>
@@ -1070,6 +1110,66 @@ export function RendelesekPage(): ReactElement {
           </p>
         )}
       </details>
+
+      {/* ÁLLOMÁNY-ÖSSZESÍTŐ SÁV — a v3 `OrdersTable` „Összesítés" sávja
+          (a tulajdonos hiánya, 2026-11-10). Három dolog benne szándékos:
+
+          - `sticky bottom-0`: a görgetés aljához tapad, ezért 500 soros
+            listánál is LÁTSZIK. A v3-ban `fixed` volt; a v4-ben a görgetés az
+            `AppShell` `<main>`-jében van, ott a `sticky` ugyanazt adja, de nem
+            lóg rá az oldalsávra.
+          - Mind a hat szám MINDIG kiíródik, az oszlop-választástól függetlenül
+            — ezt a szállítás és az anyagrendelés tervezéséhez nézik.
+          - A csonkolás itt is ki van mondva: a megvágott halmaz összege némán
+            kevesebb lenne, pedig ez alapján rendelnek alapanyagot. */}
+      {items.length > 0 && (
+        <div className="sticky bottom-0 z-10 rounded-[var(--radius-lg)] border border-border border-t-2 bg-panel px-[14px] py-[11px] shadow-[0_-2px_8px_rgba(0,0,0,0.06)]">
+          <p className="mb-[9px] text-[13px] font-semibold">
+            Összesítés{' '}
+            <span
+              className={`font-normal ${csonkolva === null ? 'text-fg-2' : 'font-medium text-bad'}`}
+            >
+              {csonkolva === null
+                ? `— ${szam(allomany.db)} szűrt rendelés`
+                : `— CSAK az első ${szam(items.length)} rendelésre!`}
+            </span>
+          </p>
+          <div
+            className={`grid grid-cols-2 gap-[14px] md:grid-cols-3 ${
+              savErtek === undefined ? 'lg:grid-cols-6' : 'lg:grid-cols-4'
+            }`}
+          >
+            {[
+              ...SAV_MEZOK.map((m) => ({ cimke: m.cimke, szamjegy: m.ertek(allomany) })),
+              // A „8/10 áras" nem díszítés: a rendelt érték CSAK a párosuló
+              // sorokra igaz. Enélkül a szám a teljes szűrt halmazénak
+              // látszana, pedig ami nincs a vevő árlistáján, annak nincs
+              // szerződéses ára — nem nulla.
+              ...(savErtek === undefined
+                ? []
+                : [
+                    {
+                      cimke: 'Rendelt érték',
+                      szamjegy: eurPontos(savErtek.osszeg),
+                      also: `${szam(savErtek.parositott)}/${szam(savErtek.parositott + savErtek.parositatlan)} áras`,
+                      hianyos: savErtek.parositatlan > 0,
+                    },
+                    { cimke: 'Rendelt munkadíj', szamjegy: eurPontos(savErtek.munkadij) },
+                  ]),
+            ].map((mezo) => (
+              <div key={mezo.cimke}>
+                <p className="text-[11px] text-fg-2">{mezo.cimke}</p>
+                <p className="num text-[19px] font-bold text-brand-ink">{mezo.szamjegy}</p>
+                {'also' in mezo && mezo.also !== undefined && (
+                  <p className={`num text-[10px] ${mezo.hianyos === true ? 'text-warn' : 'text-fg-2'}`}>
+                    {mezo.also}
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       <OldalsavPanel
         open={panel !== null}

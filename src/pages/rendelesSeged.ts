@@ -175,8 +175,55 @@ export function termekMellek(termek: { productName?: string; drawingNumber?: str
 
 const NEZET_KULCS = 'pp-rendelesek-nezet'
 
-/** A szerver `sortable` listájából az, amire a felületen fejléc mutat. */
-export const RENDEZHETO = ['orderNumber', 'orderDate', 'requiredDate', 'status'] as const
+/**
+ * A szerver `sortable` listájából az, amire a felületen fejléc mutat.
+ *
+ * SZABÁLY: amit a tábla TÁROL, arra lehet rendezni. A tulajdonos szava
+ * (2026-11-10): „A rendeléseket sorrendjét nem lehet változtatni." A lista
+ * tizenhét oszlopot mutat, ebből NÉGY fejléc volt kattintható — a többi néma
+ * szöveg volt, pedig tárolt oszlopot mutat. A kimaradó három (`szallitott`,
+ * `darabar`, `munkadij`) nem tábla-oszlop: más végpontból jön, ezért azokra az
+ * SQL nem tud rendezni (ld. az `OSZLOPOK` megjegyzéseit).
+ *
+ * A listának EGYEZNIE kell a szerver `sortable` készletével (`orders.ts`) —
+ * ott egy ismeretlen mező `400`-at ad, nem csendes rendezetlenséget.
+ */
+export const RENDEZHETO = [
+  'status',
+  'requiredDate',
+  'orderDate',
+  'pickupDate',
+  'customerNameSnapshot',
+  'productName',
+  'designation',
+  'material',
+  'amountPc',
+  'boxesCount',
+  'palletsCount',
+  'grossWeightKg',
+  'requiredMaterialKg',
+  'plannedProductionHours',
+  'ownOrderNumber',
+  'orderNumber',
+  'notes',
+] as const
+
+/**
+ * Oszlop-azonosító → a SZERVER rendező mezője, ahol a kettő NEM ugyanaz. A
+ * cella mindkettőnél a rendelésen BEFAGYASZTOTT értéket mutatja, és rendezni is
+ * azon kell: a vevő- és termék-törzs MAI sora más sorrendet adna, mint amit a
+ * képernyő mutat.
+ */
+const OSZLOP_MEZO: Record<string, string> = {
+  customer: 'customerNameSnapshot',
+  product: 'productName',
+}
+
+/** A fejléc rendező mezője, vagy `null`, ha az oszlop nem szerver-mező. */
+export function rendezesiMezo(oszlopId: string): string | null {
+  const mezo = OSZLOP_MEZO[oszlopId] ?? oszlopId
+  return (RENDEZHETO as readonly string[]).includes(mezo) ? mezo : null
+}
 
 export interface RendelesNezet {
   /** Szabad szöveg (`?q=`). */
@@ -422,12 +469,29 @@ export function oszlopokIr(nezet: OszlopNezet): void {
  * ------------------------------------------------------------------ */
 
 /**
- * A kalkulációs oszlopok: ha LÁTSZANAK, az összesítő is összegzi őket.
+ * Amit a lista alja ÖSSZEAD — az `OSZLOPOK` sorrendjében.
  *
- * Ez a 4. pont valódi indoka („nem kalkulálható, mennyi doboz/alapanyag kell") —
- * az oszlop bekapcsolása és az összegzése egyetlen mozdulat.
+ * A tulajdonos hiánya (2026-11-10): „A v3-ban a rendelések alján volt egy
+ * összesítés ahol a megrendelt termékek mennyiségét, súlyát és egyebeket mérte,
+ * számolta." A BRUTTÓ SÚLY és a TERVEZETT ÓRA kimaradt ebből a készletből,
+ * pedig mindkettő tárolt szám a rendelésen — a súly ráadásul épp az, amit a
+ * szállítás tervezésekor néznek.
+ *
+ * A KAPCSOLÁS SZABÁLYA változatlan: ami LÁTSZIK, azt összegezzük — az oszlop
+ * bekapcsolása és az összegzése egyetlen mozdulat. A rejtett oszlop összege
+ * félrevezető lenne: egy számot mutatna olyasmiről, ami nincs a képernyőn.
+ *
+ * Ami SZÁNDÉKOSAN nincs itt: a `darabar` és a `munkadij` (nem a soron van,
+ * hanem árlistából jön — külön ága van, `ertekOsszeg`), a `szallitott` (a
+ * szállítójegyekből számolt, nem rendelés-mező), és minden szöveges oszlop.
  */
-export const OSSZEGEZHETO = ['boxesCount', 'palletsCount', 'requiredMaterialKg'] as const
+export const OSSZEGEZHETO = [
+  'boxesCount',
+  'palletsCount',
+  'grossWeightKg',
+  'requiredMaterialKg',
+  'plannedProductionHours',
+] as const
 
 export type OsszegezhetoId = (typeof OSSZEGEZHETO)[number]
 
@@ -477,7 +541,9 @@ export interface OsszesitoSorAdat {
   amountPc?: number | null
   boxesCount?: number | null
   palletsCount?: number | null
+  grossWeightKg?: number | null
   requiredMaterialKg?: number | null
+  plannedProductionHours?: number | null
 }
 
 /**
@@ -534,6 +600,54 @@ export function osszesito(
   }
 }
 
+/** A lista alatti sáv hat száma. A v3 `OrdersTable` „Összesítés" sávja. */
+export interface AllomanyOsszesites {
+  /** Hány rendelésre vonatkozik (a szűrt halmaz mérete). */
+  db: number
+  darab: number
+  dobozok: number
+  raklapok: number
+  bruttoSulyKg: number
+  szuksegesAnyagKg: number
+  tervezettOra: number
+}
+
+/**
+ * A lista alatti ÁLLOMÁNY-ÖSSZESÍTÉS — a v3 `OrdersTable.tsx` „Összesítés"
+ * sávjának logikája, a tulajdonos kérésére (2026-11-10: „A v3-ban a rendelések
+ * alján volt egy összesítés ahol a megrendelt termékek mennyiségét, súlyát és
+ * egyebeket mérte, számolta. […] Ugyanazzal a logikával.").
+ *
+ * KÉT dologban különbözik az `osszesito()`-tól, és mindkettő szándékos:
+ *
+ *  - NEM függ attól, mely oszlopok látszanak. A v3 mind a hat számot mindig
+ *    kiírta; ezt a felhasználó a szállítás és az anyagrendelés tervezéséhez
+ *    nézi, nem azért, mert épp bekapcsolta az oszlopot.
+ *  - NEM bontja állapotra. Az állapot szerinti bontás a másik panel dolga.
+ *
+ * A v3 a KIJELÖLT sorokra szűkített, ha volt kijelölés (`selectedIds`). A v4
+ * rendelés-listájában nincs sor-kijelölés, ezért itt mindig a szűrt halmaz jön
+ * — ugyanaz az ág, amin a v3 is futott kijelölés nélkül.
+ *
+ * A v3 a `grossWeightKg`-t SZÖVEGBŐL olvasta (`parseKg`: az első szám, vesszős
+ * tizedessel is). A v4-ben ezek a mezők már számok, a nyers szöveg külön
+ * `…Raw` oszlopban él — a `null` itt nullaként számít, pontosan úgy, ahogy a
+ * v3 üres sztringnél 0-t adott.
+ */
+export function allomanyOsszesites(sorok: readonly OsszesitoSorAdat[]): AllomanyOsszesites {
+  const ossz = (kulcs: keyof OsszesitoSorAdat): number =>
+    kerekit(sorok.reduce((s, sor) => s + ((sor[kulcs] as number | null | undefined) ?? 0), 0))
+  return {
+    db: sorok.length,
+    darab: ossz('amountPc'),
+    dobozok: ossz('boxesCount'),
+    raklapok: ossz('palletsCount'),
+    bruttoSulyKg: ossz('grossWeightKg'),
+    szuksegesAnyagKg: ossz('requiredMaterialKg'),
+    tervezettOra: ossz('plannedProductionHours'),
+  }
+}
+
 /** Az ár-oszlopok — ha bármelyik látszik, a rendelt érték is összegződik. */
 const AR_OSZLOPOK: readonly OszlopId[] = ['darabar', 'munkadij']
 
@@ -551,6 +665,24 @@ function ertekOsszeg(
   arak: Record<string, { currentPerPiece: number; laborPerPiece: number }> | undefined,
 ): OsszesitoErtek | undefined {
   if (arak === undefined || !AR_OSZLOPOK.some((id) => oszlopok.includes(id))) return undefined
+  return rendeltErtek(sorok, arak)
+}
+
+/**
+ * Ugyanaz a számolás, OSZLOP-FELTÉTEL NÉLKÜL — a lista alatti sávnak.
+ *
+ * A tulajdonos kérése (2026-11-10): „egyedül az árat hiányolom az
+ * összesítésből. 81 987,35 € rendelt érték (8/10 áras), 33 347,13 € rendelt
+ * munkadíj." A sáv többi száma sem függ az oszlop-választástól, ez sem függhet.
+ *
+ * A JOGOSULTSÁG ettől NEM lazul: az `arak` térkép csak akkor létezik, ha a
+ * `price-lists` olvasás engedélyezett (a lekérdezés `enabled: latArat`), és a
+ * szerver külön is véd. `arak === undefined` → a hívó ki sem írja a két mezőt.
+ */
+export function rendeltErtek(
+  sorok: readonly OsszesitoSorAdat[],
+  arak: Record<string, { currentPerPiece: number; laborPerPiece: number }>,
+): OsszesitoErtek {
   let osszeg = 0
   let munkadij = 0
   let parositott = 0

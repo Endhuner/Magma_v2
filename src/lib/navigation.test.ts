@@ -198,3 +198,34 @@ describe('visibleNav — üres csoport nem marad a menüben', () => {
     expect(utak('viewer', semmi)).not.toContain('/rendelesek')
   })
 })
+
+describe('visibleNav — egyelemű csoportból közvetlen menüpont lesz', () => {
+  // A tulajdonos szava (2026-11-10): „A rendelésnél ha nincsen aloldal akkor
+  // felesleges a lenyíló." A Rendelések csoport KÓDOLTAN egyelemű (a Vevők és
+  // a Termékek a Beállítások alá költözött), tehát a nyíl mögött egyetlen,
+  // ugyanúgy hívott aloldal nyílt ki.
+  it('a Rendelések nyíl nélküli menüpont, a saját útvonalával', () => {
+    const csoport = visibleNav('admin', fullLevels()).find((g) => g.key === 'rendelesek')
+    expect(csoport?.items).toBeUndefined()
+    expect(csoport?.path).toBe('/rendelesek')
+    expect(csoport?.label).toBe('Rendelések')
+    // Az erőforrás ÁTJÖN: nélküle a menüpont a mátrixtól függetlenül látszana.
+    expect(csoport?.resource).toBe('orders')
+  })
+
+  it('a SZŰRÉSTŐL egyelemű csoport is lapul — nem csak a kódolt eset', () => {
+    // Akinek a Készletből csak az Anyaglista jár, eddig szintén egyelemű
+    // nyilat kapott. Ezért a `visibleNav`-ban lapítunk, nem a NAV-ban.
+    const szint = szintek('viewer', { inventory: 'none', materials: 'read' })
+    const csoport = visibleNav('viewer', szint).find((g) => g.key === 'keszlet')
+    expect(csoport?.items).toBeUndefined()
+    expect(csoport?.path).toBe('/keszlet/anyaglista')
+    // A felirat az ELEMÉ: a menü ugyanazt mondja, amit a fejléc címe.
+    expect(csoport?.label).toBe('Anyaglista')
+  })
+
+  it('a többelemű csoport marad lenyíló', () => {
+    const csoport = visibleNav('admin', fullLevels()).find((g) => g.key === 'gyartas')
+    expect(csoport?.items).toHaveLength(5)
+  })
+})
