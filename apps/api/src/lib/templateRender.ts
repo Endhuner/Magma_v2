@@ -426,10 +426,18 @@ function loadNoteJob(kind: 'delivery' | 'cmr', noteId: string): TemplatePrintJob
     totalBoxes: items.reduce((sum, item) => sum + num(item.boxes), 0),
     totalPallets: items.reduce((sum, item) => sum + num(item.pallets), 0),
     totalWeight: items.reduce((sum, item) => sum + Number(item.weight), 0).toFixed(2),
-    // v3-viselkedés: cikluson kívül az ELSŐ tétel értékei
-    orderNumber: str(orders[0]?.orderNumber),
-    ownOrderNumber: str(orders[0]?.ownOrderNumber),
-    productName: str(orders[0]?.productName),
+    // v3-viselkedés: a cikluson kívül az ELSŐ TÉTEL értékei — és a tétel az
+    // `items[0]`, NEM az `orders[0]`. Két dolgot javít egyszerre:
+    //  - a MENNYISÉG, a doboz, a raklap és a SÚLY eddig CSAK a cikluson
+    //    BELÜL létezett, így a ciklus nélküli, FIX TÁBLÁS sablonban a
+    //    `{{quantity}}` és a `{{weight}}` kötőjelet adott (mérve, a javítás
+    //    előtt: `<p>-|-|-|-</p>`) — a kitöltő minden ismeretlen mezőt
+    //    kötőjellel ír ki, és a sablon-szerkesztő nem jelzi, hogy egy
+    //    tétel-mezőt a cikluson kívülre tettek;
+    //  - a cikluson kívül is a KIÁLLÍTÁSKORI pillanatkép látszik (FGY-01):
+    //    az `orders[0]` a rendelés MAI sora, ami egy kiadott, sorszámozott
+    //    papírt visszamenőleg átírt.
+    ...items[0],
   }
 
   if (kind === 'cmr') {

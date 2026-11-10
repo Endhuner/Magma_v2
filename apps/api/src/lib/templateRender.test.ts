@@ -105,6 +105,39 @@ describe('loadTemplateJob — delivery', () => {
   })
 })
 
+/**
+ * A FIX TÁBLÁS (ciklus nélküli) sablon. A kitöltő minden ISMERETLEN mezőt
+ * kötőjellel ír ki, a `{{quantity}}` és a `{{weight}}` pedig csak a
+ * `{{#items}}` cikluson BELÜL létezett — a cikluson kívül a papír mennyiség
+ * és súly nélkül jött ki.
+ */
+describe('dokumentum-mezők a {{#items}} cikluson KÍVÜL', () => {
+  beforeEach(async () => { await buildTestApp() })
+
+  it('a mennyiség, a doboz, a raklap és a súly ciklus nélküli sablonban is kiíródik', () => {
+    const id = seedForest()
+    const job = loadTemplateJob('delivery', id.note)
+    job.template.body = '<p>{{quantity}}|{{boxes}}|{{pallets}}|{{weight}}</p>'
+    expect(buildDocumentHtml(job, 'hu')).toContain('<p>500|10|1|160.00</p>')
+  })
+
+  it('a cikluson kívüli érték is a KIÁLLÍTÁSKORI pillanatkép, nem a rendelés mai sora', () => {
+    const id = seedForest()
+    const s = getSqlite()
+    s.prepare(`UPDATE delivery_notes SET shipped_quantities = ? WHERE id = ?`).run(
+      JSON.stringify({
+        [id.order]: { qtyPc: 500, boxes: 10, pallets: 1, grossWeightKg: 160, productName: '42-A' },
+      }),
+      id.note,
+    )
+    // A rendelés UTÓLAGOS szerkesztése nem írhatja át a kiadott papírt (FGY-01).
+    s.prepare(`UPDATE orders SET product_name = 'ÁTÍRT NÉV' WHERE id = ?`).run(id.order)
+    const job = loadTemplateJob('delivery', id.note)
+    job.template.body = '<p>{{productName}}</p>'
+    expect(buildDocumentHtml(job, 'hu')).toContain('<p>42-A</p>')
+  })
+})
+
 describe('loadTemplateJob — cmr', () => {
   beforeEach(async () => { await buildTestApp() })
 
