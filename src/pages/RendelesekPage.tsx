@@ -73,6 +73,7 @@ import {
   oszlopokIr,
   oszlopokOlvas,
   oszlopokRendezve,
+  oszlopVegosszeg,
   rendelesTermek,
   rendezesiMezo,
   szarmaztatott,
@@ -509,6 +510,10 @@ export function RendelesekPage(): ReactElement {
   // A lista alatti sáv hat száma — az oszlop-választástól FÜGGETLENÜL (a v3
   // `OrdersTable` „Összesítés" sávja).
   const allomany = allomanyOsszesites(items)
+  // A láb-sor felirata az ELSŐ olyan oszlopba kerül, aminek nincs végösszege —
+  // különben épp egy számot takarna el. Ha minden látható oszlop szám (ritka,
+  // de beállítható), akkor nincs felirat: a sort a kiemelése így is elválasztja.
+  const vegosszegCimke = oszlopok.find((id) => oszlopVegosszeg(id, osszegzes) === null)
   // A rendelt érték a sávba (a tulajdonos kérése, 2026-11-10). A két mező CSAK
   // akkor születik meg, ha van ár-térkép — az pedig csak `price-lists` olvasási
   // joggal jön le (`enabled: latArat`). Jogot ez NEM ad: aki eddig nem látott
@@ -990,6 +995,32 @@ export function RendelesekPage(): ReactElement {
               ))
             )}
           </tbody>
+          {/* VÉGÖSSZEG A LISTA VÉGÉN, az oszlop alatt (a tulajdonos választása
+              a mockupból, 2026-11-10). A lista alatti SÁVVAL együtt él, nem
+              helyette: a sáv mindig ugyanazt a hat-nyolc számot mutatja, ez a
+              sor viszont a ÉPPEN LÁTHATÓ oszlopok alá írja az összeget.
+
+              A csonkolás-figyelmeztetés itt nincs megismételve: a sáv
+              `sticky`, tehát a képernyőn van akkor is, amikor ide leérünk. */}
+          {items.length > 0 && (
+            <tfoot>
+              <tr className="bg-panel font-medium">
+                {oszlopok.map((id) => {
+                  const vegosszeg = oszlopVegosszeg(id, osszegzes)
+                  return (
+                    <td
+                      key={id}
+                      className={`${TD} border-t-2 border-border ${
+                        vegosszeg === null ? '' : 'num text-right text-brand-ink'
+                      }`}
+                    >
+                      {id === vegosszegCimke ? 'Összesen' : vegosszeg === null ? '' : szam(vegosszeg)}
+                    </td>
+                  )
+                })}
+              </tr>
+            </tfoot>
+          )}
         </table>
       </div>
 

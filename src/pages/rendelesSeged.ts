@@ -600,6 +600,22 @@ export function osszesito(
   }
 }
 
+/**
+ * Egy oszlop VÉGÖSSZEGE a táblázat lábába, vagy `null`, ha nincs neki.
+ *
+ * Ugyanaz a szám, amit az állapot szerinti panel is mutat — egy számolás, két
+ * helyen megjelenítve. Azért oszlop szerint kérhető vissza, mert a láb a
+ * LÁTHATÓ oszlopok alá írja az összeget: a dátum és a vevő cellája üres marad,
+ * NEM nulla. Rejtett oszlopnak itt nincs összege — a láb a képernyőn lévő
+ * oszlopokról szól; ami mindig kell, az a lista alatti sávban van
+ * (`allomanyOsszesites`), az oszlop-választástól függetlenül.
+ */
+export function oszlopVegosszeg(oszlopId: string, osszesites: Osszesito): number | null {
+  if (oszlopId === 'amountPc') return osszesites.osszesen.mennyiseg
+  const i = osszesites.extraOszlopok.findIndex((o) => o.id === oszlopId)
+  return i === -1 ? null : (osszesites.osszesen.extrak[i] ?? null)
+}
+
 /** A lista alatti sáv hat száma. A v3 `OrdersTable` „Összesítés" sávja. */
 export interface AllomanyOsszesites {
   /** Hány rendelésre vonatkozik (a szűrt halmaz mérete). */

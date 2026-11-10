@@ -29,6 +29,7 @@ import {
   oszlopokIr,
   oszlopokOlvas,
   oszlopokRendezve,
+  oszlopVegosszeg,
   rendelesTermek,
   rendeltErtek,
   rendezesiMezo,
@@ -762,5 +763,32 @@ describe('allomanyOsszesites — a v3 „Összesítés" sávja a lista alján', 
       { status: 'Kész', grossWeightKg: 3.3 },
     ])
     expect(String(sav.bruttoSulyKg)).toBe('15.6')
+  })
+})
+
+describe('oszlopVegosszeg — a végösszeg-sor a táblázat lábában', () => {
+  const SOROK = [
+    { status: 'Gyártásban', amountPc: 2400, grossWeightKg: 384 },
+    { status: 'Kész', amountPc: 500, grossWeightKg: 160 },
+    { status: 'Felvéve', amountPc: 1200, grossWeightKg: 192.4 },
+  ]
+
+  it('a látható szám-oszlop alá az összeg kerül', () => {
+    const e = osszesito(SOROK, ['status', 'requiredDate', 'amountPc', 'grossWeightKg'])
+    expect(oszlopVegosszeg('amountPc', e)).toBe(4100)
+    expect(oszlopVegosszeg('grossWeightKg', e)).toBe(736.4)
+  })
+
+  it('amit nem lehet összeadni, ott a cella ÜRES marad — nem nulla', () => {
+    const e = osszesito(SOROK, ['status', 'requiredDate', 'amountPc'])
+    expect(oszlopVegosszeg('status', e)).toBeNull()
+    expect(oszlopVegosszeg('requiredDate', e)).toBeNull()
+  })
+
+  it('a REJTETT oszlopnak nincs összege — a láb a képernyőn lévő oszlopokról szól', () => {
+    const e = osszesito(SOROK, ['status', 'amountPc'])
+    expect(oszlopVegosszeg('grossWeightKg', e)).toBeNull()
+    // Ami MINDIG kell, az a sávban van — az nem függ az oszlopoktól.
+    expect(allomanyOsszesites(SOROK).bruttoSulyKg).toBe(736.4)
   })
 })
