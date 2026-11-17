@@ -294,3 +294,20 @@ export function keszElore<T extends { status: string }>(sorok: readonly T[]): T[
 export function hatralekCella(amountPc: number, szallitott: number): string {
   return szallitott > 0 ? String(hatralek(amountPc, szallitott)) : '—'
 }
+
+/**
+ * Az ÚJ jegy „szállított db" előtöltése: a hátralék, NULLÁNÁL a teljes rendelt
+ * mennyiség.
+ *
+ * A már teljesen kiszállított rendelésre kiállított MÁSODIK szállítólevél eddig
+ * `0` db-ot fagyasztott be a pillanatképébe (`shipped_quantities`), és a papírra
+ * `0` nyomtatódott a mennyiség helyére — a `??` a szerveren nem esik vissza egy
+ * nullára (`apps/api/src/lib/templateRender.ts`). A „polc nem mozdult"
+ * figyelmeztetés közben hallgatott, mert az `shipNow > 0` feltételre épül
+ * (`apps/api/src/lib/deliveryService.ts`).
+ *
+ * Nulla RENDELT mennyiségnél marad a 0 — ott nincs mit felülírni.
+ */
+export function jegyElotoltesDb(amountPc: number, szallitott: number): number {
+  return hatralek(amountPc, szallitott) || amountPc
+}

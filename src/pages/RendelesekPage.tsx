@@ -576,6 +576,8 @@ export function RendelesekPage(): ReactElement {
       ),
       // Kézi dobozszám mellett a raklapok ARRA a számra kerekednek.
       kezik.includes('boxesCount') ? szamMezobol(kovetkezo.boxesCount) : null,
+      // Kézi raklapszám mellett a bruttó súly önsúly-része is ARRA számol.
+      kezik.includes('palletsCount') ? szamMezobol(kovetkezo.palletsCount) : null,
     )
     const eredmeny = { ...kovetkezo }
     for (const id of SZARMAZTATOTT) {
@@ -607,6 +609,7 @@ export function RendelesekPage(): ReactElement {
         sor.piecesPerBox,
       ),
       sor.boxesCount,
+      sor.palletsCount,
     )
     return SZARMAZTATOTT.filter((id) => sor[id] !== null && sor[id] !== ertekek[id])
   }
@@ -666,7 +669,13 @@ export function RendelesekPage(): ReactElement {
   }
 
   function szerkesztesIndit(sor: Rendeles): void {
-    setUrlap(urlapRendelesbol(sor))
+    const betoltott = urlapRendelesbol(sor)
+    // Az ÜRESEN hagyott kalkulált mezők megnyitáskor kitöltődnek; a kitöltöttet
+    // (kézi vagy képlet szerinti) ehhez a híváshez kézinek tekintjük, tehát egy
+    // meglévő érték SOHA nem íródik át. Enélkül a bruttó súly csak akkor jelenne
+    // meg a régi rendeléseken, ha a felhasználó újra beírja a darabszámot — a
+    // 6427-es rendelések így egy mentéssel kapnak súlyt.
+    setUrlap(kalkulal(betoltott, SZARMAZTATOTT.filter((id) => betoltott[id] !== '')))
     setTermekUrult(false)
     setKezi(kezikRendelesbol(sor))
     setPanel({ mod: 'szerkesztes', sor })
@@ -1405,15 +1414,15 @@ export function RendelesekPage(): ReactElement {
                 <input
                   type="number"
                   value={urlap.grossWeightKg}
-                  onChange={(e) => setUrlap({ ...urlap, grossWeightKg: e.target.value })}
+                  onChange={(e) => kalkulaltIr('grossWeightKg', e.target.value)}
                   className={`${FLD} num`}
                 />
               </Mezo>
             </div>
             <p className="text-[12px] text-fg-2">
-              A Dobozok, a Raklapok és a Szükséges anyag a darabszámból, a rögzített
-              db/dobozból és a termékből számolódik — átírhatod, és onnantól a kézi érték
-              marad. A bruttó súly és a tervezett óra kézi mező.
+              A Dobozok, a Raklapok, a Szükséges anyag és a Bruttó súly a darabszámból, a
+              rögzített db/dobozból és a termékből számolódik — átírhatod, és onnantól a kézi
+              érték marad. A tervezett óra kézi mező.
             </p>
           </Csoport>
 

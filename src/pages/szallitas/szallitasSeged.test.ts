@@ -8,6 +8,7 @@ import {
   NINCS_SORSZAM,
   gyorsTartomany,
   hatralekCella,
+  jegyElotoltesDb,
   nezetOlvas,
   orokolt,
   sorszamFelirat,
@@ -197,5 +198,23 @@ describe('hatralekCella — a hátralék csak részszállítás után jelent val
 
   it('túlszállítás nem megy negatívba', () => {
     expect(hatralekCella(1500, 1800)).toBe('0')
+  })
+})
+
+describe('jegyElotoltesDb — a MÁSODIK szállítólevél mennyisége (SZL0056-lánc)', () => {
+  it('még van hátralék → a hátralék', () => {
+    expect(jegyElotoltesDb(1000, 0)).toBe(1000)
+    expect(jegyElotoltesDb(1000, 400)).toBe(600)
+  })
+
+  it('NULLA hátralék → a teljes rendelt mennyiség, nem 0', () => {
+    // Ez fagyasztott be `qtyPc: 0`-t a pillanatképbe, és ettől nyomtatódott a
+    // mennyiség helyére `0` a második papíron.
+    expect(jegyElotoltesDb(1000, 1000)).toBe(1000)
+    expect(jegyElotoltesDb(1000, 1200)).toBe(1000)
+  })
+
+  it('nulla RENDELT mennyiségnél marad a 0 — nincs mit felülírni', () => {
+    expect(jegyElotoltesDb(0, 0)).toBe(0)
   })
 })

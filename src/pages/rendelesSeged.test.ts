@@ -480,28 +480,28 @@ describe('szarmaztatott — a kalkulált rendelés-mezők (9. terv, 2. pont)', (
    * elmozdul, ez a teszt mondja meg, melyik éles soron hazudna.
    */
   const ELES_SOROK = [
-    // ord,        darab,  ppb,   bpp, wpp,   doboz, raklap, anyag
-    ['0027508', 10000, 625, 120, 15.03, 16, 1, 150.3],
-    ['25/00646', 7250, 10000, null, 3.5, 1, null, 25.4],
-    ['25/00646', 30000, 20000, null, 1.1, 2, null, 33.0],
-    ['4500104683', 1, 450, 30, 12.07, 1, 1, 0.0],
-    ['4500104683', 500, 450, 30, 12.07, 2, 1, 6.0],
-    ['4500105052', 50000, 350, 72, 17.0, 143, 2, 850.0],
-    ['4500105053', 250000, 500, 90, 10.5, 500, 6, 2625.0],
-    ['4500105243', 150000, 350, 30, 28.52, 429, 15, 4278.0],
-    ['4500105578', 56250, 150, 45, 65.3, 375, 9, 3673.1],
-    ['4500105771', 50000, 1000, 120, 8.0, 50, 1, 400.0],
-    ['4500105948', 70000, 350, 72, 17.0, 200, 3, 1190.0],
-    ['4500106127', 100000, 350, 72, 17.0, 286, 4, 1700.0],
-    ['4500106371', 12000, 450, 30, 12.07, 27, 1, 144.8],
-    ['4500106543', 101250, 150, 45, 65.3, 675, 15, 6611.6],
-    ['4500107068', 55000, 1000, 120, 8.0, 55, 1, 440.0],
-    ['260094', 0, null, null, 10.0, null, null, 0.0],
+    // ord,        darab,  ppb,   bpp, wpp,   doboz, raklap, anyag, bruttó
+    ['0027508', 10000, 625, 120, 15.03, 16, 1, 150.3, 170.3],
+    ['25/00646', 7250, 10000, null, 3.5, 1, null, 25.4, 25.4],
+    ['25/00646', 30000, 20000, null, 1.1, 2, null, 33.0, 33.0],
+    ['4500104683', 1, 450, 30, 12.07, 1, 1, 0.0, 20.0],
+    ['4500104683', 500, 450, 30, 12.07, 2, 1, 6.0, 26.0],
+    ['4500105052', 50000, 350, 72, 17.0, 143, 2, 850.0, 890.0],
+    ['4500105053', 250000, 500, 90, 10.5, 500, 6, 2625.0, 2745.0],
+    ['4500105243', 150000, 350, 30, 28.52, 429, 15, 4278.0, 4578.0],
+    ['4500105578', 56250, 150, 45, 65.3, 375, 9, 3673.1, 3853.1],
+    ['4500105771', 50000, 1000, 120, 8.0, 50, 1, 400.0, 420.0],
+    ['4500105948', 70000, 350, 72, 17.0, 200, 3, 1190.0, 1250.0],
+    ['4500106127', 100000, 350, 72, 17.0, 286, 4, 1700.0, 1780.0],
+    ['4500106371', 12000, 450, 30, 12.07, 27, 1, 144.8, 164.8],
+    ['4500106543', 101250, 150, 45, 65.3, 675, 15, 6611.6, 6911.6],
+    ['4500107068', 55000, 1000, 120, 8.0, 55, 1, 440.0, 460.0],
+    ['260094', 0, null, null, 10.0, null, null, 0.0, 0.0],
   ] as const
 
   it.each(ELES_SOROK)(
     '%s — a képlet visszaadja a TÁROLT értéket',
-    (_ord, darab, ppb, bpp, wpp, doboz, raklap, anyag) => {
+    (_ord, darab, ppb, bpp, wpp, doboz, raklap, anyag, brutto) => {
       const eredmeny = szarmaztatott(darab, {
         piecesPerBox: ppb,
         boxesPerPallet: bpp,
@@ -510,6 +510,7 @@ describe('szarmaztatott — a kalkulált rendelés-mezők (9. terv, 2. pont)', (
       if (doboz !== null) expect(eredmeny.boxesCount).toBe(doboz)
       if (raklap !== null) expect(eredmeny.palletsCount).toBe(raklap)
       expect(eredmeny.requiredMaterialKg).toBe(anyag)
+      expect(eredmeny.grossWeightKg).toBe(brutto)
     },
   )
 
@@ -518,7 +519,11 @@ describe('szarmaztatott — a kalkulált rendelés-mezők (9. terv, 2. pont)', (
       boxesCount: null,
       palletsCount: null,
       requiredMaterialKg: null,
+      grossWeightKg: null,
     })
+    // Darabsúly nélkül a BRUTTÓ sem számolható — az SZL0056 `0.00 kg`-ja pont
+    // ez volt: üres mező, amiből a jegy nullát fagyasztott be.
+    expect(szarmaztatott(1000, { piecesPerBox: 100, boxesPerPallet: 3 }).grossWeightKg).toBeNull()
     // 0 db/doboz nem osztó: ugyanaz, mintha nem is volna megadva
     expect(szarmaztatott(1000, { piecesPerBox: 0 }).boxesCount).toBeNull()
   })
@@ -531,6 +536,14 @@ describe('szarmaztatott — a kalkulált rendelés-mezők (9. terv, 2. pont)', (
     expect(szarmaztatott(70000, termek, 999).palletsCount).toBe(14)
     // a dobozszám-képlet maga változatlan marad
     expect(szarmaztatott(70000, termek, 999).boxesCount).toBe(200)
+  })
+
+  it('KÉZI raklapszám mellett a bruttó súly ARRA számol önsúlyt', () => {
+    const termek = { piecesPerBox: 350, boxesPerPallet: 72, weightPerPiece: 17 }
+    // 70 000 db → 1190 kg anyag, 3 raklap → 1190 + 60 = 1250 kg (éles sor)
+    expect(szarmaztatott(70000, termek).grossWeightKg).toBe(1250)
+    // 5 raklapra átírva 5 × 20 kg önsúly jön, nem a képlet szerinti 3
+    expect(szarmaztatott(70000, termek, null, 5).grossWeightKg).toBe(1290)
   })
 
   it('a raklapszám a DOBOZSZÁMBÓL jön, nem a darabszámból', () => {

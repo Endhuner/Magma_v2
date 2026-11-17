@@ -24,7 +24,13 @@ import { apiFetch } from '@/lib/apiFetch'
 import { keys, useList, type Versioned } from '@/lib/queries'
 import { queryClient } from '@/lib/queryClient'
 import { AKTIV_ALLAPOTOK, datumMegjelenit, hatralek } from '../rendelesSeged'
-import { csomagolasElotoltes, hatralekCella, keszElore, tuligenyles } from './szallitasSeged'
+import {
+  csomagolasElotoltes,
+  hatralekCella,
+  jegyElotoltesDb,
+  keszElore,
+  tuligenyles,
+} from './szallitasSeged'
 
 // ---------------------------------------------------------------------------
 // Szerver-alakok
@@ -166,7 +172,8 @@ export function UjJegyDialog({ open, onClose, onSiker }: UjJegyDialogProps): Rea
       // mennyiséghez igazítva. Korábban a rendelés TELJES értékei kerültek ide,
       // és aki csak rábólintott az előtöltésre, 200 db-ot küldött ki „10
       // dobozban, 2 raklapon, 230 kg-mal" (lánc-2).
-      const qtyPc = rendelesHatralek(r)
+      // Nulla hátraléknál a TELJES rendelt mennyiség — lásd `jegyElotoltesDb`.
+      const qtyPc = jegyElotoltesDb(r.amountPc, szallitott[r.id] ?? 0)
       return { ...elozo, [r.id]: { qtyPc: String(qtyPc), ...csomagolasElotoltes(r, qtyPc) } }
     })
   }

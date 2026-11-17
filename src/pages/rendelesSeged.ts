@@ -777,7 +777,7 @@ export function csonkolasUzenet(betoltott: number, osszes: number): string | nul
  * ------------------------------------------------------------------ */
 
 /**
- * A rendelés-űrlap NÉGY kalkulált mezője, amit eddig KÉZZEL kellett beírni.
+ * A rendelés-űrlap ÖT kalkulált mezője, amit eddig KÉZZEL kellett beírni.
  *
  * A v3.5.1 ezeket a termék mentésekor visszamenőleg újraszámolta minden
  * érintett rendelésen; a v4-ből a számolás teljesen kimaradt, tehát az üresen
@@ -792,6 +792,13 @@ export function csonkolasUzenet(betoltott: number, osszes: number): string | nul
  *   dobozszám    = felkerekít(darab ÷ db/doboz)                 19/19 sor egyezik
  *   raklapszám   = felkerekít(dobozszám ÷ doboz/raklap)         17/17 sor egyezik
  *   anyagigény   = kerekít(darab × darabsúly(g) ÷ 1000, 1 tizedes)  26/26 sor egyezik
+ *   bruttó súly  = anyagigény + 20 kg × raklapszám              26/26 sor egyezik
+ *
+ * A BRUTTÓ SÚLY a 4.47.0-ig kézi mező volt, és üresen is maradt: az SZL0056-on
+ * mind a két 6427-es rendelésnél `0.00 kg` nyomtatódott, pedig a terméken ott
+ * volt a darabsúly. A 20 kg a raklap önsúlya — a termékhez nincs tárolt
+ * csomagolás-önsúly, a 26 soron viszont a RAKLAPSZÁM magyarázza a különbséget
+ * az anyagigényhez képest, kivétel nélkül (raklap nélküli sor: bruttó = nettó).
  *
  * A TERVEZETT ÓRA szándékosan HIÁNYZIK innen. A spec kimondja a v3-képletet
  * (`computePlannedProductionHours` = `(darab × ciklusidő ÷ fészekszám) ÷ 3600`),
@@ -801,7 +808,15 @@ export function csonkolasUzenet(betoltott: number, osszes: number): string | nul
  * tárolt értéket, tehát nincs mit levezetni: a mező KÉZI marad, nem gyártunk rá
  * hamis alapértelmezést.
  */
-export const SZARMAZTATOTT = ['boxesCount', 'palletsCount', 'requiredMaterialKg'] as const
+export const SZARMAZTATOTT = [
+  'boxesCount',
+  'palletsCount',
+  'requiredMaterialKg',
+  'grossWeightKg',
+] as const
+
+/** A raklap önsúlya kilóban — az éles adatból mérve, nem katalógusérték. */
+const RAKLAP_SULY_KG = 20
 
 export type SzarmaztatottId = (typeof SZARMAZTATOTT)[number]
 
@@ -853,6 +868,8 @@ export function szarmaztatott(
    * nem a képlet szerintire — különben a papíron 999 doboz állna 3 raklapon.
    */
   keziDoboz?: number | null,
+  /** A KÉZZEL beírt raklapszám — a bruttó súly önsúly-része ehhez igazodik. */
+  keziRaklap?: number | null,
 ): Record<SzarmaztatottId, number | null> {
   const dbDoboz = pozitiv(termek?.piecesPerBox)
   const dobozRaklap = pozitiv(termek?.boxesPerPallet)
@@ -864,15 +881,23 @@ export function szarmaztatott(
   const boxesCount =
     ervenyesDarab === null || dbDoboz === null ? null : Math.ceil(ervenyesDarab / dbDoboz)
   const tenylegesDoboz = pozitiv(keziDoboz) ?? boxesCount
+  const palletsCount =
+    tenylegesDoboz === null || dobozRaklap === null
+      ? null
+      : Math.ceil(tenylegesDoboz / dobozRaklap)
+  const requiredMaterialKg =
+    ervenyesDarab === null || darabsulyG === null
+      ? null
+      : Math.round((ervenyesDarab * darabsulyG) / 100) / 10
+  const tenylegesRaklap = pozitiv(keziRaklap) ?? palletsCount
   return {
     boxesCount,
-    palletsCount:
-      tenylegesDoboz === null || dobozRaklap === null
+    palletsCount,
+    requiredMaterialKg,
+    // Nincs darabsúly → a bruttó sem számolható; a 0 itt HAMIS állítás volna.
+    grossWeightKg:
+      requiredMaterialKg === null
         ? null
-        : Math.ceil(tenylegesDoboz / dobozRaklap),
-    requiredMaterialKg:
-      ervenyesDarab === null || darabsulyG === null
-        ? null
-        : Math.round((ervenyesDarab * darabsulyG) / 100) / 10,
+        : Math.round((requiredMaterialKg + RAKLAP_SULY_KG * (tenylegesRaklap ?? 0)) * 10) / 10,
   }
 }
