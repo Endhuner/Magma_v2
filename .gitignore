@@ -8,6 +8,10 @@ data/
 .DS_Store
 .tsbuild/
 
+# ADATMENTÉSEK: valódi vevő-törzsadatot tartalmaznak (név, adószám, cím,
+# e-mail) — soha ne kerüljenek a repóba. A `data/` már eleve kizárva.
+produktivpro-backup-*.json
+
 # Környezeti fájlok: titkot tartalmaznak (JWT_SECRET), soha ne kerüljenek gitbe.
 # A minták (.env.example, docker/.env.example) igen — azokban nincs valódi érték.
 .env
