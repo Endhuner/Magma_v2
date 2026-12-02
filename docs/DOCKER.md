@@ -171,9 +171,12 @@ más, pl. `br0.3` — azt kell a `.env`-be és a compose-ba írni).
 
 ### 1. A kód átvitele
 
-Git-távoli nincs; a forrás az SMB-megosztáson megy át, és **magán az Unraidon**
-épül (natív amd64). A Finderben: Ugrás → Kapcsolódás szerverhez →
-`smb://<unraid-név-vagy-IP>/appdata`.
+A forrás **magán az Unraidon** épül (natív amd64) — a fejlesztői gép ARM.
+A nulláról-telepítés az SMB-megosztáson megy át; a Finderben: Ugrás →
+Kapcsolódás szerverhez → `smb://<unraid-név-vagy-IP>/appdata`.
+
+Egy KÉSŐBBI frissítésnél az átvitel ugyanez, a szerveren viszont egyetlen
+parancs fut ([8. szakasz](#8-frissítés-új-verzióra-és-visszaállás)).
 
 ```bash
 # [MAC] a repó gyökerében
@@ -453,6 +456,31 @@ Belépés: a `.env`-ben megadott `SEED_ADMIN_NAME` + `SEED_ADMIN_PIN`. A bootstr
 ---
 
 ### 8. Frissítés új verzióra, és visszaállás
+
+**A szokásos út két lépés, SSH nélkül.**
+
+1. **[MAC]** a forrás átvitele — a Finderben felcsatolva `smb://ironicon.local/appdata`,
+   a repó gyökeréből. Az utolsó sor a megosztáson lévő verziót írja ki; ha nem az
+   új szám jön, a második lépés értelmetlen:
+
+   ```bash
+   test -d /Volumes/appdata && git archive --format=tar HEAD | tar -x -C "/Volumes/appdata/produktivpro-v4" && grep '"version"' "/Volumes/appdata/produktivpro-v4/apps/api/package.json"
+   ```
+
+2. **[UNRAID]** a webes terminálban (jobbra fent a `>_` ikon), **miután az 1. végzett**:
+
+   ```sh
+   bash /mnt/user/appdata/produktivpro-v4/docker/frissites.sh
+   ```
+
+A script megcímkézi a leváltandó képfájlt (az építés ELŐTT), felépíti az újat,
+**miközben a régi konténer még szolgál**, majd mentés után cserél — a leállás
+pár másodperc, és ha az építés elbukik, a régi verzió fut tovább érintetlenül.
+A végén megmondja, tényleg az új verzió válaszol-e. Ha a másolás még tart
+(`.smbdelete*` a mappában), vagy a forrás ugyanaz, ami fut, előbb megáll.
+
+A lenti kézi parancssor ugyanezt teszi lépésenként — **tartalék**, ha a script
+valamiért nem futtatható.
 
 ```bash
 # [MAC] az új commit átvitele — ugyanaz, mint az 1. lépés
