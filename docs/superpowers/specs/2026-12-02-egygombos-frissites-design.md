@@ -124,8 +124,14 @@ csomagtelepítéshez (áramkimaradás utáni indulás):
 ```dockerfile
 FROM docker:29-cli
 RUN apk add --no-cache git openssh-client bash
-ENTRYPOINT ["/repo/docker/frissito.sh"]
+ENTRYPOINT ["sh", "/repo/docker/frissito.sh"]
 ```
+
+- Az entrypoint **`sh`-val** indít (v4.49.2), nem közvetlenül: az első
+  telepítésnél a forrás SMB-n megy át, ahol a futtatási jog nem garantált, és a
+  közvetlen indítás pont az első indulásnál állna meg „permission denied"-del.
+  Ez a szerveren NINCS MÉRVE — a beüzemelési parancsok összeírásakor vettük
+  észre, és a javítás olcsóbb volt, mint megvárni, hogy kiderül-e.
 
 - A `docker compose` és a `buildx` **a képfájlban már benne van** (ellenőrizve:
   docker-library/docker `29/cli/Dockerfile` — compose v5.8.1). Az alpine

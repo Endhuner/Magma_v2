@@ -198,6 +198,9 @@ services:
       # a KÉZI frissítés (`docker compose build app`) is elhasal.
       V4_REPO_URL: ${V4_REPO_URL:-git@github.com:Endhuner/Magma_v2.git}
       V4_BRANCH: ${V4_BRANCH:-v4-vaz}
+      # A repó útvonala a GAZDAGÉPEN — a figyelő ezt írja a naplóba, amikor
+      # embernek szóló parancsot ad (a konténeren belüli `/repo` ott nem létezik).
+      V4_REPO_HOST_DIR: ${V4_REPO_DIR:-/mnt/user/appdata/produktivpro-v4}
       # A frissites.sh ebbe a mappába írja a csere előtti adatmentést. Azonos
       # útvonalon van csatolva (lent), ezért a script egyetlen útvonala
       # működik a gazdagépen és itt is.
