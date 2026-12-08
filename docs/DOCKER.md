@@ -470,44 +470,65 @@ nem kap; a miért: `apps/api/src/routes/frissites.ts` fejléce. A terv:
 **A gombot hozó verziót (v4.49.x) még a kézi úton (8.1) kell kivinni** — a
 figyelő addig nem létezik a szerveren. Utána:
 
-1. **[MAC]** csak olvasó deploy key a repóhoz:
+Minden parancs külön blokkban áll, hogy egyenként bemásolható legyen.
+
+1. **[MAC]** csak olvasó deploy key a repóhoz — készítés, majd bejegyzés a
+   GitHubon:
 
    ```bash
    ssh-keygen -t ed25519 -f ~/.ssh/produktivpro-v4-deploy -N "" -C "produktivpro-v4-frissito"
-   cat ~/.ssh/produktivpro-v4-deploy.pub
    ```
 
-   A kiírt sort a GitHubon: repó → **Settings → Deploy keys → Add deploy key**,
-   és az **„Allow write access" MARADJON KIKAPCSOLVA**. A deploy key nem jár le,
-   és egyetlen repóra szól — egy személyes tokennel ellentétben.
+   ```bash
+   gh repo deploy-key add ~/.ssh/produktivpro-v4-deploy.pub --repo Endhuner/Magma_v2 --title "produktivpro-v4-frissito"
+   ```
+
+   A `gh` `--allow-write` NÉLKÜL csak olvasó kulcsot jegyez be — **írási jogot ne
+   adj neki**. (`gh` nélkül: a `.pub` fájl tartalma a GitHubon a repó →
+   Settings → Deploy keys → Add deploy key alá, az „Allow write access"
+   kikapcsolva.) A deploy key nem jár le, és egyetlen repóra szól — egy
+   személyes tokennel ellentétben.
 
 2. **[MAC]** a privát kulcs a szerverre, a megosztáson át — **a repó mappáján
    KÍVÜLRE**: a figyelő `git clean -fd`-je a repó mappájából mindent elvisz, ami
    nincs a gitben, egy ott hagyott kulcsot is.
 
+   Ha a megosztás nincs felcsatolva (`ls /Volumes` nem mutat `appdata`-t):
+
    ```bash
-   mkdir -p /Volumes/appdata/produktivpro-v4-frissito && cp ~/.ssh/produktivpro-v4-deploy /Volumes/appdata/produktivpro-v4-frissito/deploy_key
+   open "smb://ironicon.local/appdata"
+   ```
+
+   ```bash
+   mkdir -p "/Volumes/appdata/produktivpro-v4-frissito" && cp ~/.ssh/produktivpro-v4-deploy "/Volumes/appdata/produktivpro-v4-frissito/deploy_key"
    ```
 
 3. **[UNRAID]** a jogosultság (az SMB-n átment fájl mindenki számára olvasható
    lenne, és az `ssh` az ilyen kulcsot elutasítja):
 
    ```sh
-   chown root:root /mnt/user/appdata/produktivpro-v4-frissito/deploy_key
-   chmod 600 /mnt/user/appdata/produktivpro-v4-frissito/deploy_key
+   chown root:root /mnt/user/appdata/produktivpro-v4-frissito/deploy_key && chmod 600 /mnt/user/appdata/produktivpro-v4-frissito/deploy_key
    ```
+
+   A `docker/frissito.sh` futtatási jogával **nem kell törődni**: a konténer
+   `sh`-val indítja (v4.49.2 óta), mert az SMB-n átment fájl futtatási joga nem
+   garantált. **Ha a szerveren v4.49.0 vagy v4.49.1 van**, ott még közvetlenül
+   indul — akkor előbb:
+   `chmod +x /mnt/user/appdata/produktivpro-v4/docker/frissito.sh`.
 
 4. **[UNRAID]** indítás, és a napló végignézése — itt látszik, ahogy a mappát
    git-klónná alakítja:
 
    ```sh
-   cd /mnt/user/appdata/produktivpro-v4/docker
-   docker compose up -d --build frissito
+   cd /mnt/user/appdata/produktivpro-v4/docker && docker compose up -d --build frissito
+   ```
+
+   ```sh
    docker logs -f produktivpro-v4-frissito
    ```
 
    **Várt kimenet:** `A mappa még nem git-klón — átalakítás…`, majd
-   `Klón kész: <commit>`. A `reset --hard` az adathoz és a `docker/.env`-hez
+   `Klón kész: <commit>`. (Ctrl+C-vel kilépsz a naplóból; a figyelő fut tovább.) A `reset --hard` az adathoz és a `docker/.env`-hez
    **nem nyúl** (mindkettő `.gitignore`-olt), a gitből törölt holt fájlokat
    viszont elviszi.
 
@@ -533,6 +554,14 @@ Két lépés, SSH nélkül.
 
    ```bash
    test -d /Volumes/appdata && git archive --format=tar HEAD | tar -x -C "/Volumes/appdata/produktivpro-v4" && grep '"version"' "/Volumes/appdata/produktivpro-v4/apps/api/package.json"
+   ```
+
+   Ez a helyi `HEAD`-et viszi. Többen dolgozunk a repón, a helyi mappa
+   lemaradhat vagy más ágon állhat — ha **pontosan azt** akarod kivinni, ami a
+   GitHubon van, a `HEAD` helyett `origin/v4-vaz` megy, friss `fetch` után:
+
+   ```bash
+   test -d /Volumes/appdata && git fetch origin && git archive --format=tar origin/v4-vaz | tar -x -C "/Volumes/appdata/produktivpro-v4" && grep '"version"' "/Volumes/appdata/produktivpro-v4/apps/api/package.json"
    ```
 
 2. **[UNRAID]** a webes terminálban (jobbra fent a `>_` ikon), **miután az 1. végzett**:

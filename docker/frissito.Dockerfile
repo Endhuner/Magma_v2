@@ -20,4 +20,10 @@ FROM docker:29-cli
 
 RUN apk add --no-cache git openssh-client bash
 
-ENTRYPOINT ["/repo/docker/frissito.sh"]
+# `sh`-val indítjuk, NEM közvetlenül. A közvetlen indításhoz a fájlnak
+# futtathatónak kell lennie, az első telepítésnél viszont a forrás SMB-n megy át,
+# és ott a futtatási jog nem garantált (NEM MÉRTÜK a szerveren, de az Unraid
+# megosztásain a fájlok jellemzően futtatási jog nélkül jönnek létre). A hiba
+# ráadásul pont az ELSŐ indulásnál jönne elő — „permission denied" —, amikor a
+# mappa még nem git-klón, tehát a git sem tette még helyre a jogokat.
+ENTRYPOINT ["sh", "/repo/docker/frissito.sh"]

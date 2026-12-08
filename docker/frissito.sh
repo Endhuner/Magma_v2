@@ -37,6 +37,9 @@ TELEPITETT="$FRISS/telepitett"
 NAPLO="$FRISS/naplo.txt"
 BRANCH="${V4_BRANCH:-v4-vaz}"
 VARAKOZAS="${V4_FIGYELO_MASODPERC:-30}"
+# A repó útvonala a GAZDAGÉPEN — csak a naplóba írt, embernek szóló parancsokhoz.
+# A konténeren belül a repó `/repo`, de az az Unraid termináljában nem létezik.
+GAZDA_DIR="${V4_REPO_HOST_DIR:-/mnt/user/appdata/produktivpro-v4}"
 
 # A deploy key a repón KÍVÜL él: a `git clean -fd` a repo mappájából mindent
 # elvisz, ami nincs a gitben — egy ott tartott kulcsot is.
@@ -177,11 +180,13 @@ frissit() {
     chown 1000:1000 "$TELEPITETT" 2>/dev/null || true
     allapot_ir keszen
     naplo "✅ Kész."
-    # Ha a frissítés a compose-fájlt is érintette, azt ember indítja újra: a
-    # figyelő magát nem gyártja újra (a saját cseréje a lenti `exit`).
+    # Ha a frissítés a compose-fájlt vagy a figyelő képfájlját is érintette, azt
+    # ember indítja újra: a figyelő magát nem gyártja újra (a saját SCRIPTJÉNEK
+    # cseréje a lenti `exit`). `--build` kell: a Dockerfile változása sima
+    # `up -d`-re nem épül újra.
     if ! git -C "$BASE" diff --quiet "$_elozo" "$_sha" -- docker/docker-compose.yml docker/frissito.Dockerfile; then
       naplo "⚠️  A compose-leírás változott. Futtasd a szerveren:"
-      naplo "    cd $BASE/docker && docker compose up -d frissito"
+      naplo "    cd $GAZDA_DIR/docker && docker compose up -d --build frissito"
     fi
     return 0
   fi
