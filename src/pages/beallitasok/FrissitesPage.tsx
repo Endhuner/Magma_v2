@@ -21,47 +21,16 @@ import { ArrowsClockwise, CheckCircle, Warning } from '@phosphor-icons/react'
 import { toast } from 'sonner'
 import { apiFetch } from '@/lib/apiFetch'
 import { formatHuDateTime } from '@/lib/formatDate'
+import { FRISSITES_KEY, fetchFrissites, vanUjVerzio } from '@/lib/frissites'
 import { queryClient } from '@/lib/queryClient'
-
-type Allapot = 'keszen' | 'frissit' | 'hiba' | 'nincs-figyelo'
-
-interface Commit {
-  sha: string
-  uzenet: string
-}
-
-interface FrissitesValasz {
-  allapot: Allapot
-  ellenorizve: string | null
-  ag: string | null
-  /** A verzió a válaszoló API sajátja; a commit `null`, amíg nem volt gombos frissítés. */
-  fut: { verzio: string; commit: string | null }
-  elerheto: { verzio: string; commit: string } | null
-  ujCommitok: Commit[]
-  naplo: string
-}
-
-const FRISSITES_KEY = ['frissites']
 
 /** A teljes SHA a gépnek kell (ezt küldi a gomb), a szemnek elég 7 jegy. */
 const rovid = (sha: string): string => sha.slice(0, 7)
 
-/**
- * Van-e mit élesíteni? Ha a futó commit ismert, az dönt (egy README-javítás is
- * új commit). Ha nem ismert — az első gombos frissítésig —, a verziók eltérése:
- * a CLAUDE.md szabálya szerint minden érdemi változás verziót kap. A tévedés
- * iránya így biztonságos: legfeljebb fölösleges újraépítést ajánl fel.
- */
-export function vanUjVerzio(a: Pick<FrissitesValasz, 'fut' | 'elerheto'>): boolean {
-  if (a.elerheto === null) return false
-  if (a.elerheto.verzio !== a.fut.verzio) return true
-  return a.fut.commit !== null && a.fut.commit !== a.elerheto.commit
-}
-
 export function FrissitesPage(): ReactElement {
   const { data, isLoading, error } = useQuery({
     queryKey: FRISSITES_KEY,
-    queryFn: () => apiFetch<FrissitesValasz>('/frissites'),
+    queryFn: fetchFrissites,
     // Frissítés közben sűrűbben: a napló élőben nő. Egyébként 20 másodperc
     // elég — a figyelő maga is csak félpercenként néz a GitHubra. Függvény-alak:
     // a lekérdezés a SAJÁT utolsó válaszából dönt (a `data` itt még nem létezik).
@@ -70,9 +39,13 @@ export function FrissitesPage(): ReactElement {
 
   const frissit = useMutation({
     mutationFn: (commit: string) =>
+      // A törzs OBJEKTUM, nem kész JSON-szöveg: az `apiFetch` maga alakítja át,
+      // és csak ekkor teszi rá a `content-type: application/json` fejlécet. Egy
+      // előre stringgé alakított törzs fejléc nélkül megy el, és a szerver
+      // 400-zal dobja vissza — a gomb ilyenkor némán nem csinálna semmit.
       apiFetch<{ kerve: string }>('/frissites', {
         method: 'POST',
-        body: JSON.stringify({ commit }),
+        body: { commit },
       }),
     onSuccess: () => {
       toast.success('A frissítés elindult. Az app pár perc után újraindul.')

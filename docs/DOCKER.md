@@ -467,7 +467,7 @@ nem kap; a miért: `apps/api/src/routes/frissites.ts` fejléce. A terv:
 
 #### 8.0 A figyelő beüzemelése — EGYSZER
 
-**A v4.49.0-t (ami a gombot hozza) még a kézi úton (8.1) kell kivinni** — a
+**A gombot hozó verziót (v4.49.x) még a kézi úton (8.1) kell kivinni** — a
 figyelő addig nem létezik a szerveren. Utána:
 
 1. **[MAC]** csak olvasó deploy key a repóhoz:
@@ -511,9 +511,14 @@ figyelő addig nem létezik a szerveren. Utána:
    **nem nyúl** (mindkettő `.gitignore`-olt), a gitből törölt holt fájlokat
    viszont elviszi.
 
-5. A felületen: **Beállítások → Frissítés** — fél percen belül a „Most fut:
-   4.49.0" és az ág látszik. A `.env`-be új sor **nem kötelező**: a figyelő
+5. A felületen: **Beállítások → Frissítés** — fél percen belül a „Most fut"
+   sorban a futó verzió és az ág látszik. A `.env`-be új sor **nem kötelező**: a figyelő
    változóinak alapértéke van (a listájuk a `docker/.env.example` végén).
+
+**Honnan látszik, hogy van új verzió:** a menüben pötty jelzi — csukott
+menünél a „Beállítások" sorában, kinyitva a „Frissítés" menüponton. Csak admin
+látja (a végpont is csak adminnak válaszol), és legfeljebb öt perc késéssel
+jelenik meg. **Magától semmi nem települ** — a pötty hír, nem művelet.
 
 **Ha a figyelő nem fut**, a lap piros sávval mondja ki, és a gomb nem tud
 dolgozni — a kézi út (8.1) ettől függetlenül mindig működik.

@@ -274,6 +274,22 @@ ugyanaz az admin-terület.
 - **Végén:** „Kész — 4.49.0 fut." + emlékeztető a `Cmd+Shift+R`-re, hogy a
   böngésző a régi SPA-t elfelejtse.
 
+**Jelzés a menüben (v4.49.1).** A lapot magától senki nem nyitja meg, ezért ha
+van élesíthető verzió, a menüben pötty jelzi: csukott csoportnál a „Beállítások"
+fejlécén (különben a jelzés egy becsukott menü mögött maradna), nyitottnál a
+„Frissítés" menüponton. Márkaszín, nem piros — ez hír, nem hiba. Csak adminnak
+kérdez (`enabled`), ötpercenként; a lap és a menü ugyanazt a gyorsítótár-
+bejegyzést olvassa. A közös darabok (`vanUjVerzio`, a hook, a típusok) a
+`src/lib/frissites.ts`-ben vannak, mert a lap lusta-töltött: ha az oldalsáv a
+lapból importálna, a lap egésze a fő csomagba kerülne.
+
+**Amit a böngészős próba fogott meg (v4.49.1).** A lap első változata
+`body: JSON.stringify({ commit })`-ot adott az `apiFetch`-nek, ami a kész
+szöveget `content-type` nélkül küldi — a szerver 400-zal dobta vissza, a gomb
+élesben némán nem csinált volna semmit. A típusellenőrzés és a végpont tesztje
+ezt nem láthatta: a hiba a kettő között volt. A `frissitesPage.test.tsx` azóta a
+valódi kimenő kérést méri (fejléc + törzs), és a hibás sorral igazoltan elbukik.
+
 ---
 
 ## 7. Egyszeri beüzemelés

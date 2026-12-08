@@ -4,7 +4,7 @@
  * felajánlja (legfeljebb fölösleges újraépítés), mint hogy elhallgassa.
  */
 import { describe, expect, it } from 'vitest'
-import { vanUjVerzio } from './FrissitesPage'
+import { vanUjVerzio } from './frissites'
 
 const A = 'a'.repeat(40)
 const B = 'b'.repeat(40)
