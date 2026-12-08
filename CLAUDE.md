@@ -103,16 +103,53 @@ háttér, de **helyenként elavult**: `packages/shared` helyett
 `packages/contracts`, és a benne szereplő `192.168.1.5` a v3 IP-je. Ahol a
 spec és a kód ütközik, **a kód és a tesztek az igazság**.
 
-## 7. Telepítés
+## 7. Telepítés és frissítés
 
-A hiteles leírás a [docs/DOCKER.md](docs/DOCKER.md). Amit tudni kell:
+A hiteles leírás a [docs/DOCKER.md](docs/DOCKER.md).
+
+### Így kerül élesbe egy változás
+
+1. **A változás felkerül a GitHubra, a `v4-vaz` ágra** (`Endhuner/Magma_v2`).
+   Ezt az ágat követi a szerver.
+2. **A felület jelzi:** a menüben pötty (csak adminnak), a Beállítások →
+   Frissítés lapon pedig a futó és az elérhető verzió, a bekerülő commitok
+   listájával.
+3. **Egy admin megnyomja a „Frissítés élesítése" gombot.** A szerver épít
+   (közben a régi verzió szolgál), adatot ment, cserél, és ellenőrzi, hogy
+   tényleg az új verzió válaszol.
+
+A gombos út a szerveren futó `frissito` konténeren áll; egyszeri beüzemelése a
+DOCKER.md **8.0** pontja. Ha a Frissítés lap piros sávval azt írja, hogy a
+figyelő nem fut, a kézi út (DOCKER.md **8.1**) ettől függetlenül működik.
+
+### Ami ebből következik
+
+- **Ami a `v4-vaz`-ra felkerül, az egy kattintásra van az élestől.** Félkész
+  vagy nem tesztelt munka oda nem mehet — annak külön ág és PR a helye.
+- **PR-t a `v4-vaz`-ba nyiss, NE a `main`-be.** A `main`-en csak a régi
+  tervdokumentumok vannak; a `gh` és több eszköz mégis azt ajánlja alapból, és
+  az egy 219 commitos, értelmetlen PR lenne.
+- **Magától soha semmi nem települ — és ne is építs ilyet.** A műhelyben futó
+  rendszer ne cserélje magát műszak közben, a migrációk pedig nem görgethetők
+  vissza. Az élesítés emberi döntés: a gombot admin nyomja meg.
+- **A verzió itt gyakorlati kérdés** (1. pont): a felület a futó és az elérhető
+  verzió eltéréséből is dönt arról, hogy felajánlja-e a frissítést.
+- **Többen dolgozunk a repón, emberek és AI-k is.** Munka előtt `git fetch`. A
+  `v4-vaz` történetét soha ne írd újra (`push --force`, `rebase`, `commit
+  --amend` a már feltolt commiton) — más munkája veszne el.
+- **Az appnak nincs docker-socketje és GitHub-tokenje, és ne is legyen.** A
+  gomb csak egy kérelem-fájlt tesz le; a miért:
+  `apps/api/src/routes/frissites.ts` fejléce.
+
+### Amit a szerverről tudni kell
 
 - A fejlesztői gép ARM Mac, az Unraid x86-64 — **a build a szerveren fut**.
 - **Más képfájlokhoz (v3, `tir3`) soha ne nyúlj.** Egy `docker image prune -a`
   azokat is elvinné.
-- **Build-csapda:** ha a másolás még tart, amikor a build indul, a `tar` egy
-  félig kiírt fájlt olvas. Felismerése: `.smbdelete*` fájlok a repo gyökerében.
-  Mindig várd meg a másolás végét, és a szerveren ellenőrizd a verziót.
+- **Build-csapda (csak a kézi, SMB-s úton):** ha a másolás még tart, amikor a
+  build indul, a `tar` egy félig kiírt fájlt olvas. Felismerése: friss
+  `.smbdelete*` fájlok a repo gyökerében. Mindig várd meg a másolás végét, és a
+  szerveren ellenőrizd a verziót.
 - A Chromium-sandbox **be van kapcsolva** (célzott seccomp-profil, nem-root
   felhasználó). Ne cseréld `--no-sandbox`-ra.
 
