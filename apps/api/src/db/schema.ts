@@ -85,6 +85,9 @@ export const AUDIT_ENTITY_TYPES = [
   'message',
   'productDatasheet',
   'filledForm',
+  // A felületről kért verzió-élesítés (POST /frissites). Nincs hozzá
+  // migráció: az `entity_type` sima TEXT, a lista csak TS-oldali.
+  'frissites',
 ] as const
 
 /** Auditált műveletek. */

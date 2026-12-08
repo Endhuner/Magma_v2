@@ -80,6 +80,7 @@ const ENTITY_TYPE_VALUES = [
   'message',
   'productDatasheet',
   'filledForm',
+  'frissites',
 ] as const
 
 const ACTION_VALUES = [
@@ -123,6 +124,7 @@ const ENTITY_LABELS: Record<AuditEntityType, string> = {
   message: 'Üzenet',
   productDatasheet: 'Termék-adatlap',
   filledForm: 'Kitöltött űrlap',
+  frissites: 'Verzió-frissítés',
 }
 
 const ACTION_LABELS: Record<AuditActionValue, string> = {

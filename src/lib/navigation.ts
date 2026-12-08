@@ -234,6 +234,9 @@ export const NAV: NavGroup[] = [
       { path: '/beallitasok/jogosultsagok', label: 'Jogosultságok', roles: A, resource: 'settings', need: 'write' },
       { path: '/beallitasok/riportok', label: 'Riportok', roles: A },
       { path: '/beallitasok/mentett', label: 'Mentett fájlok', roles: A },
+      // Nincs `resource`: a végpontok kézzel írt `requireRole('admin')`-ok, és
+      // az admin joga nem konfigurálható — nincs mit mátrixszal szabályozni.
+      { path: '/beallitasok/frissites', label: 'Frissítés', roles: A },
       { path: '/beallitasok/lomtar', label: 'Lomtár', roles: A },
     ],
   },

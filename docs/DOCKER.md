@@ -171,9 +171,12 @@ más, pl. `br0.3` — azt kell a `.env`-be és a compose-ba írni).
 
 ### 1. A kód átvitele
 
-Git-távoli nincs; a forrás az SMB-megosztáson megy át, és **magán az Unraidon**
-épül (natív amd64). A Finderben: Ugrás → Kapcsolódás szerverhez →
-`smb://<unraid-név-vagy-IP>/appdata`.
+A forrás **magán az Unraidon** épül (natív amd64) — a fejlesztői gép ARM.
+A nulláról-telepítés az SMB-megosztáson megy át; a Finderben: Ugrás →
+Kapcsolódás szerverhez → `smb://<unraid-név-vagy-IP>/appdata`.
+
+Egy KÉSŐBBI frissítésnél az átvitel ugyanez, a szerveren viszont egyetlen
+parancs fut ([8. szakasz](#8-frissítés-új-verzióra-és-visszaállás)).
 
 ```bash
 # [MAC] a repó gyökerében
@@ -454,6 +457,99 @@ Belépés: a `.env`-ben megadott `SEED_ADMIN_NAME` + `SEED_ADMIN_PIN`. A bootstr
 
 ### 8. Frissítés új verzióra, és visszaállás
 
+**A megszokott út egy gomb: Beállítások → Frissítés → „Frissítés élesítése".**
+A lap megmutatja, mi fut, mi van a GitHubon, és mely commitok kerülnek be. A gomb
+mögött a `frissito` konténer áll (8.0): lehúzza a kért commitot, ellenőrzi, hogy
+az ág őse-e, és lefuttatja ugyanazt a `docker/frissites.sh`-t, amit alább kézzel
+is lehet — címkéz, épít, ment, cserél, ellenőriz. Az app maga semmilyen új jogot
+nem kap; a miért: `apps/api/src/routes/frissites.ts` fejléce. A terv:
+`docs/superpowers/specs/2026-12-02-egygombos-frissites-design.md`.
+
+#### 8.0 A figyelő beüzemelése — EGYSZER
+
+**A gombot hozó verziót (v4.49.x) még a kézi úton (8.1) kell kivinni** — a
+figyelő addig nem létezik a szerveren. Utána:
+
+1. **[MAC]** csak olvasó deploy key a repóhoz:
+
+   ```bash
+   ssh-keygen -t ed25519 -f ~/.ssh/produktivpro-v4-deploy -N "" -C "produktivpro-v4-frissito"
+   cat ~/.ssh/produktivpro-v4-deploy.pub
+   ```
+
+   A kiírt sort a GitHubon: repó → **Settings → Deploy keys → Add deploy key**,
+   és az **„Allow write access" MARADJON KIKAPCSOLVA**. A deploy key nem jár le,
+   és egyetlen repóra szól — egy személyes tokennel ellentétben.
+
+2. **[MAC]** a privát kulcs a szerverre, a megosztáson át — **a repó mappáján
+   KÍVÜLRE**: a figyelő `git clean -fd`-je a repó mappájából mindent elvisz, ami
+   nincs a gitben, egy ott hagyott kulcsot is.
+
+   ```bash
+   mkdir -p /Volumes/appdata/produktivpro-v4-frissito && cp ~/.ssh/produktivpro-v4-deploy /Volumes/appdata/produktivpro-v4-frissito/deploy_key
+   ```
+
+3. **[UNRAID]** a jogosultság (az SMB-n átment fájl mindenki számára olvasható
+   lenne, és az `ssh` az ilyen kulcsot elutasítja):
+
+   ```sh
+   chown root:root /mnt/user/appdata/produktivpro-v4-frissito/deploy_key
+   chmod 600 /mnt/user/appdata/produktivpro-v4-frissito/deploy_key
+   ```
+
+4. **[UNRAID]** indítás, és a napló végignézése — itt látszik, ahogy a mappát
+   git-klónná alakítja:
+
+   ```sh
+   cd /mnt/user/appdata/produktivpro-v4/docker
+   docker compose up -d --build frissito
+   docker logs -f produktivpro-v4-frissito
+   ```
+
+   **Várt kimenet:** `A mappa még nem git-klón — átalakítás…`, majd
+   `Klón kész: <commit>`. A `reset --hard` az adathoz és a `docker/.env`-hez
+   **nem nyúl** (mindkettő `.gitignore`-olt), a gitből törölt holt fájlokat
+   viszont elviszi.
+
+5. A felületen: **Beállítások → Frissítés** — fél percen belül a „Most fut"
+   sorban a futó verzió és az ág látszik. A `.env`-be új sor **nem kötelező**: a figyelő
+   változóinak alapértéke van (a listájuk a `docker/.env.example` végén).
+
+**Honnan látszik, hogy van új verzió:** a menüben pötty jelzi — csukott
+menünél a „Beállítások" sorában, kinyitva a „Frissítés" menüponton. Csak admin
+látja (a végpont is csak adminnak válaszol), és legfeljebb öt perc késéssel
+jelenik meg. **Magától semmi nem települ** — a pötty hír, nem művelet.
+
+**Ha a figyelő nem fut**, a lap piros sávval mondja ki, és a gomb nem tud
+dolgozni — a kézi út (8.1) ettől függetlenül mindig működik.
+
+#### 8.1 Kézi út — ha a gomb nem elérhető
+
+Két lépés, SSH nélkül.
+
+1. **[MAC]** a forrás átvitele — a Finderben felcsatolva `smb://ironicon.local/appdata`,
+   a repó gyökeréből. Az utolsó sor a megosztáson lévő verziót írja ki; ha nem az
+   új szám jön, a második lépés értelmetlen:
+
+   ```bash
+   test -d /Volumes/appdata && git archive --format=tar HEAD | tar -x -C "/Volumes/appdata/produktivpro-v4" && grep '"version"' "/Volumes/appdata/produktivpro-v4/apps/api/package.json"
+   ```
+
+2. **[UNRAID]** a webes terminálban (jobbra fent a `>_` ikon), **miután az 1. végzett**:
+
+   ```sh
+   bash /mnt/user/appdata/produktivpro-v4/docker/frissites.sh
+   ```
+
+A script megcímkézi a leváltandó képfájlt (az építés ELŐTT), felépíti az újat,
+**miközben a régi konténer még szolgál**, majd mentés után cserél — a leállás
+pár másodperc, és ha az építés elbukik, a régi verzió fut tovább érintetlenül.
+A végén megmondja, tényleg az új verzió válaszol-e. Ha a másolás még tart
+(`.smbdelete*` a mappában), vagy a forrás ugyanaz, ami fut, előbb megáll.
+
+A lenti kézi parancssor ugyanezt teszi lépésenként — **tartalék**, ha a script
+valamiért nem futtatható.
+
 ```bash
 # [MAC] az új commit átvitele — ugyanaz, mint az 1. lépés
 git log -1 --oneline
@@ -469,7 +565,8 @@ docker compose exec app node -e "fetch('http://127.0.0.1/api/v1/health').then(r=
 
 # 2. MENTÉS ELŐBB — a migrációkat nem lehet visszafelé görgetni
 docker compose stop app
-tar czf /mnt/user/appdata/v4-adat-$(date +%Y%m%d-%H%M).tar.gz \
+mkdir -p /mnt/user/appdata/produktivpro-v4-mentesek
+tar czf /mnt/user/appdata/produktivpro-v4-mentesek/v4-adat-$(date +%Y%m%d-%H%M).tar.gz \
   -C /mnt/user/appdata/produktivpro-v4/data .
 
 # 3. a LEVÁLTANDÓ képfájl megcímkézése — MÉG AZ ÉPÍTÉS ELŐTT.
@@ -514,7 +611,7 @@ cd /mnt/user/appdata/produktivpro-v4/docker
 docker compose stop app
 cd /mnt/user/appdata/produktivpro-v4/data
 rm -rf ./* ./.[!.]*
-tar xzf /mnt/user/appdata/v4-adat-ÉÉÉÉHHNN-ÓÓPP.tar.gz -C .
+tar xzf /mnt/user/appdata/produktivpro-v4-mentesek/v4-adat-ÉÉÉÉHHNN-ÓÓPP.tar.gz -C .
 chown -R 1000:1000 /mnt/user/appdata/produktivpro-v4/data
 cd /mnt/user/appdata/produktivpro-v4/docker && docker compose start app
 ```
@@ -840,6 +937,9 @@ naplójában ott a sor.
 
 ## 6. Frissítés új verzióra
 
+**A megszokott út a felület gombja** — Beállítások → Frissítés; a beüzemelése a
+fenti 8.0 pontban. Az alábbi parancssor a **tartalék**, lépésenként.
+
 ```sh
 # a Macen: az új commit átvitele (1. pont)
 git archive --format=tar HEAD | tar -x -C "/Volumes/appdata/produktivpro-v4"
@@ -951,17 +1051,24 @@ docker compose stop app
 # írja felül vakon a szerver telepítésfüggő értékeit (V4_IP, CORS_ORIGIN).
 cp /mnt/user/appdata/produktivpro-v4/docker/.env \
    /mnt/user/appdata/produktivpro-v4/docker-env
-tar czf /mnt/user/appdata/v4-adat-$(date +%Y%m%d-%H%M).tar.gz \
+mkdir -p /mnt/user/appdata/produktivpro-v4-mentesek
+tar czf /mnt/user/appdata/produktivpro-v4-mentesek/v4-adat-$(date +%Y%m%d-%H%M).tar.gz \
   -C /mnt/user/appdata/produktivpro-v4 docker-env \
   -C /mnt/user/appdata/produktivpro-v4/data .
 rm -f /mnt/user/appdata/produktivpro-v4/docker-env
 docker compose start app
-ls -lh /mnt/user/appdata/v4-adat-*.tar.gz      # várt: nem nulla méretű fájl
+ls -lh /mnt/user/appdata/produktivpro-v4-mentesek/v4-adat-*.tar.gz      # várt: nem nulla méretű fájl
 ```
 
 A `.tar.gz` **a produktivpro-v4 mappán KÍVÜL** készül, különben a következő
 mentés a sajátjába csomagolná bele magát. És menjen le a szerverről is — egy
 elromlott lemez a szerveren lévő mentést is elviszi.
+
+**Minden v4-mentés egy mappában van:** `/mnt/user/appdata/produktivpro-v4-mentesek/`. A frissítés
+(a gombos és a kézi `frissites.sh` is) a csere előtt ugyanide ment. A **v4.49.0
+előtti** mentések a `/mnt/user/appdata/v4-adat-*.tar.gz` fájlok — azok a régi
+helyükön maradtak; egy ilyen visszatöltésénél a lenti parancsban azt az
+útvonalat kell megadni.
 
 ### Visszatöltés
 
@@ -972,7 +1079,7 @@ cd /mnt/user/appdata/produktivpro-v4/data
 rm -rf ./* ./.[!.]*                            # a meglévő adat ELVESZIK
 # A `--exclude=docker-env` KELL: az archívum a munkamenet-titkot is tartalmazza
 # (ld. a szakasz elején), és annak az ADATMAPPÁBAN semmi keresnivalója.
-tar xzf /mnt/user/appdata/v4-adat-ÉÉÉÉHHNN-ÓÓPP.tar.gz -C . --exclude=docker-env
+tar xzf /mnt/user/appdata/produktivpro-v4-mentesek/v4-adat-ÉÉÉÉHHNN-ÓÓPP.tar.gz -C . --exclude=docker-env
 chown -R 1000:1000 /mnt/user/appdata/produktivpro-v4/data
 cd /mnt/user/appdata/produktivpro-v4/docker && docker compose start app
 docker compose logs -f app
@@ -990,7 +1097,7 @@ lenne. Ha a `docker/.env` is elveszett, a titkot az archívumból **kibontás
 nélkül** lehet kiolvasni, és kézzel visszaírni:
 
 ```sh
-tar xzOf /mnt/user/appdata/v4-adat-ÉÉÉÉHHNN-ÓÓPP.tar.gz docker-env | grep '^JWT_SECRET='
+tar xzOf /mnt/user/appdata/produktivpro-v4-mentesek/v4-adat-ÉÉÉÉHHNN-ÓÓPP.tar.gz docker-env | grep '^JWT_SECRET='
 ```
 
 **Várt kimenet:** egyetlen `JWT_SECRET=...` sor. Ezt kell a `docker/.env`-be

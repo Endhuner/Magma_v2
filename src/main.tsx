@@ -41,6 +41,9 @@ const LomtarPage = lazy(() =>
 const MentettPage = lazy(() =>
   import('./pages/beallitasok/MentettPage').then((m) => ({ default: m.MentettPage })),
 )
+const FrissitesPage = lazy(() =>
+  import('./pages/beallitasok/FrissitesPage').then((m) => ({ default: m.FrissitesPage })),
+)
 const MunkanaptarPage = lazy(() =>
   import('./pages/beallitasok/MunkanaptarPage').then((m) => ({ default: m.MunkanaptarPage })),
 )
@@ -134,6 +137,7 @@ const OLDAL_PATH: Partial<Record<string, ComponentType>> = {
   '/beallitasok/jogosultsagok': JogosultsagokPage,
   '/beallitasok/lomtar': LomtarPage,
   '/beallitasok/mentett': MentettPage,
+  '/beallitasok/frissites': FrissitesPage,
   '/beallitasok/munkanaptar': MunkanaptarPage,
   '/beallitasok/riportok': ValtozasnaploPage,
   '/beallitasok/sablonok': SablonokPage,

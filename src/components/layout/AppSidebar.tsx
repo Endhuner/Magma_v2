@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
 import { useAuth } from '@/lib/auth'
 import { useDensity } from '@/lib/density'
+import { FRISSITES_PATH, useVanUjVerzio } from '@/lib/frissites'
 import { type NavGroup, visibleNav } from '@/lib/navigation'
 import { SEMMI_SZINT, useLevels } from '@/lib/permissions'
 import { APP_VERSION } from '@/version'
@@ -31,6 +32,19 @@ const ITEM_BASE =
 const SUB_BASE =
   'flex w-full items-center rounded-[8px] pl-[38px] pr-[10px] h-[calc(var(--nav-h)-2px)] text-left text-[length:var(--fs-sm)] transition-colors'
 
+/**
+ * A jelző-pötty: „itt van valami, amit érdemes megnézni". Márkaszín, nem piros —
+ * egy elérhető frissítés hír, nem hiba. A képernyőolvasó a szöveget kapja.
+ */
+function Jelzes({ szoveg }: { szoveg: string }) {
+  return (
+    <span role="status" title={szoveg} className="ml-auto flex flex-none items-center">
+      <span aria-hidden="true" className="h-[7px] w-[7px] rounded-full bg-brand" />
+      <span className="sr-only">{szoveg}</span>
+    </span>
+  )
+}
+
 function TopLevelLink({ path, label, icon: IconCmp }: { path: string; label: string; icon: NavGroup['icon'] }) {
   return (
     <NavLink
@@ -46,8 +60,20 @@ function TopLevelLink({ path, label, icon: IconCmp }: { path: string; label: str
   )
 }
 
-function Group({ group, activeInside }: { group: NavGroup & { items: NonNullable<NavGroup['items']> }; activeInside: boolean }) {
+function Group({
+  group,
+  activeInside,
+  jelzettPath,
+}: {
+  group: NavGroup & { items: NonNullable<NavGroup['items']> }
+  activeInside: boolean
+  /** A menüpont, amelyik jelzést kap — vagy `null`, ha nincs mit jelezni. */
+  jelzettPath: string | null
+}) {
   const [open, setOpen] = useState(activeInside)
+  // A pötty ott van, ahol LÁTSZIK: csukott csoportnál a fejlécen (különben a
+  // jelzés egy becsukott menü mögött maradna), nyitottnál magán a menüponton.
+  const jelzesBenne = jelzettPath !== null && group.items.some((i) => i.path === jelzettPath)
 
   // Programozott navigáció (pl. link-kattintás egy másik csoportból) is
   // nyissa ki a célcsoportot — a kézi becsukás közben marad, mert ez csak
@@ -66,9 +92,10 @@ function Group({ group, activeInside }: { group: NavGroup & { items: NonNullable
       >
         <group.icon size={18} />
         <span className="truncate">{group.label}</span>
+        {jelzesBenne && !open && <Jelzes szoveg="Új verzió érhető el" />}
         <CaretDown
           size={14}
-          className={`ml-auto opacity-50 transition-transform ${open ? '' : '-rotate-90'}`}
+          className={`${jelzesBenne && !open ? 'ml-[8px]' : 'ml-auto'} opacity-50 transition-transform ${open ? '' : '-rotate-90'}`}
         />
       </button>
 
@@ -84,6 +111,7 @@ function Group({ group, activeInside }: { group: NavGroup & { items: NonNullable
               }
             >
               <span className="truncate">{item.label}</span>
+              {item.path === jelzettPath && <Jelzes szoveg="Új verzió érhető el" />}
             </NavLink>
           ))}
         </div>
@@ -108,6 +136,8 @@ export function AppSidebar() {
   const { density } = useDensity()
   const levels = useLevels()
   const groups = visibleNav(auth.user?.role ?? null, levels ?? SEMMI_SZINT)
+  // Csak adminnak kérdez és csak admin menüjében van ilyen pont (ld. a hookot).
+  const jelzettPath = useVanUjVerzio() ? FRISSITES_PATH : null
 
   return (
     <aside className="flex h-full w-[var(--sidebar-w)] flex-none flex-col border-r border-border bg-panel">
@@ -130,6 +160,7 @@ export function AppSidebar() {
               key={g.key}
               group={g as NavGroup & { items: NonNullable<NavGroup['items']> }}
               activeInside={g.items.some((i) => i.path === pathname)}
+              jelzettPath={jelzettPath}
             />
           ) : (
             <TopLevelLink key={g.key} path={g.path!} label={g.label} icon={g.icon} />

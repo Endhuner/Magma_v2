@@ -34,7 +34,7 @@ akarsz térni. Az éppen feloldott konfigot `npm run doctor` írja ki.
 ## Parancsok
 
 ```bash
-npm test                 # vitest — 105 fájl, 1317 teszt
+npm test                 # vitest — 108 fájl, 1333 teszt
 npm run typecheck        # tsc -b a három projektre (api, scripts, web)
 npm run lint             # eslint
 npm run contracts:check  # a generált contracts naprakész-e
@@ -61,7 +61,7 @@ apps/api/src/
   lib/                   üzleti szolgáltatások (szállítás, készlet, gyártás, PDF…)
   db/migrations/         sorszámozott SQL — soha nem szerkesztjük utólag
 packages/contracts/src/  Zod-sémák, típusok és a KÖZÖS pure kalkulációk
-docker/                  compose, seccomp-profil, előzetes ellenőrzés
+docker/                  compose, seccomp-profil, a frissítés scriptjei (frissites.sh, frissito.sh)
 docs/DOCKER.md           az éles telepítés hiteles leírása
 ProduktivPro-Rebuild-Spec.md   a v3-ból írt újraépítési brief (lásd CLAUDE.md)
 ```
@@ -69,6 +69,26 @@ ProduktivPro-Rebuild-Spec.md   a v3-ból írt újraépítési brief (lásd CLAUD
 A `packages/contracts` a lényeg: a validáció és minden számítás, amit a
 szerver és a kliens is használ, ott él egyszer — így a felület és az API nem
 tud elcsúszni egymástól.
+
+## Fejlesztéstől az élesig
+
+1. **Változtatás** saját ágon. Commit előtt `npm test && npm run typecheck`, és
+   verzió az `apps/api/package.json`-ban (minor = új funkció, patch = javítás).
+2. **Fel a GitHubra, a `v4-vaz` ágra** — PR-rel vagy közvetlenül. Ezt az ágat
+   követi a szerver. A `main` NEM ez: ott csak régi tervdokumentumok vannak,
+   PR-t se oda nyiss.
+3. **Élesítés a felületről:** Beállítások → Frissítés. A lap megmutatja, mi fut,
+   mi érhető el, és mely commitok kerülnek be; a „Frissítés élesítése" gomb
+   épít, adatot ment, cserél és ellenőriz. Ha van mit élesíteni, a menüben pötty
+   jelzi (csak adminnak).
+
+**Magától semmi nem települ** — az élesítés mindig egy admin gombnyomása. Ezért
+ami a `v4-vaz`-ra felkerül, az egy kattintásra van az élestől: félkész munka oda
+ne menjen.
+
+A gombos út egyszeri beüzemelése: [docs/DOCKER.md](docs/DOCKER.md) **8.0**. Ha a
+gomb nem elérhető (a lap piros sávval jelzi, hogy a figyelő nem fut), a kézi út
+a **8.1** pont.
 
 ## Mielőtt belenyúlsz
 
