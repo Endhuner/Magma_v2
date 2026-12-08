@@ -19,7 +19,7 @@ ami meghívja.
 [MAC]  git push                                   → GitHub (privát, ág: v4-vaz)
                                                         │
 [UNRAID] frissítő konténer, fél percenként:  git fetch ─┘
-         kiírja:  data/frissites/allapot.json   (mi fut · mi elérhető · új commitok)
+         kiírja:  data/frissites/allapot.txt    (mi fut · mi elérhető · új commitok)
                                                         │
 [BÖNGÉSZŐ] Beállítások → Frissítés:  „4.48.0 → 4.49.0 (2 új commit)  [Frissítés]"
                                                         │
@@ -102,22 +102,37 @@ A `br0` és vele a v3 érintetlen.
     container_name: produktivpro-v4-frissito
     restart: unless-stopped
     environment:
-      V4_REPO_URL: ${V4_REPO_URL:?a .env-ben kötelező (git@github.com:Endhuner/Magma_v2.git)}
+      V4_REPO_URL: ${V4_REPO_URL:-git@github.com:Endhuner/Magma_v2.git}
       V4_BRANCH: ${V4_BRANCH:-v4-vaz}
+      FRISSITES_MENTES_DIR: ${V4_MENTES_DIR:-/mnt/user/appdata/produktivpro-v4-mentesek}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      - /mnt/user/appdata/produktivpro-v4:/repo
-      - ${V4_FRISSITO_TITKOK:?pl. /mnt/user/appdata/produktivpro-v4-frissito}:/titkok:ro
+      - ${V4_REPO_DIR:-/mnt/user/appdata/produktivpro-v4}:/repo
+      - ${V4_DATA_DIR}:/adat
+      - ${V4_FRISSITO_TITKOK:-/mnt/user/appdata/produktivpro-v4-frissito}:/titkok:ro
+      - ${V4_MENTES_DIR:-…-mentesek}:${V4_MENTES_DIR:-…-mentesek}   # azonos útvonal kívül-belül
 ```
 
-`docker/frissito.Dockerfile` — négy sor, hogy induláskor ne kelljen internet
+**A figyelő változói alapértékkel jönnek, NEM `:?`-lel.** A compose a TELJES
+fájlt kiértékeli, akkor is, ha csak az `app`-ot célozzuk: egy kötelező jelölés
+azt jelentené, hogy amíg a szerver `.env`-jébe nem került be az új sor, a kézi
+frissítés (`docker compose build app`) is elhasal.
+
+`docker/frissito.Dockerfile` — három sor, hogy induláskor ne kelljen internet
 csomagtelepítéshez (áramkimaradás utáni indulás):
 
 ```dockerfile
 FROM docker:29-cli
-RUN apk add --no-cache git openssh-client docker-cli-compose
+RUN apk add --no-cache git openssh-client bash
 ENTRYPOINT ["/repo/docker/frissito.sh"]
 ```
+
+- A `docker compose` és a `buildx` **a képfájlban már benne van** (ellenőrizve:
+  docker-library/docker `29/cli/Dockerfile` — compose v5.8.1). Az alpine
+  `docker-cli-compose` csomagja egy második docker-klienst húzna be.
+- A `bash` azért kell, mert a `frissites.sh` bashre íródott (`#!/usr/bin/env bash`,
+  `set -o pipefail`). A `dash` a Macen ezen el is bukott; a busybox ash ismeri,
+  de a script szerződése a bash, nem a kompatibilitás szerencséje.
 
 A scriptet **nem égetjük a képfájlba**: a csatolt mappából indul, tehát a
 `git pull` után már az új változat a soron következő. A képfájlt a beüzemelés
@@ -148,10 +163,15 @@ után soha nem kell újraépíteni.
 
 A script marad a gerinc, a meglévő öt szakasza érintetlen. Két dolog kerül bele:
 
-1. **Git-forrás.** Ha `/repo/.git` létezik, a mai `.smbdelete*`-ellenőrzés
-   helyére `git fetch` + `git reset --hard` kerül. Ettől a **kézi út is
-   egyszerűbb lesz**: az Unraid termináljában `bash …/frissites.sh` már magától
-   lehúzza a GitHubról a forrást, a Mac-es SMB-másolás kiesik.
+1. **A forrás három úton jöhet.** `FRISSITES_FORRAS=kesz` — a figyelő már a
+   kért commitra állította a munkafát, a script NEM húz újra (különben az ág
+   csúcsát élesítené, nem azt, amire kattintottak). Git-klón + van git a
+   gépen — maga húzza le az ág csúcsát. Egyébként a régi SMB-s ellenőrzés.
+   **A kézi út csak akkor egyszerűsödik, ha a gazdagépen van git** — az Unraid
+   alapból git nélkül jön, ilyenkor a script megmondja a két működő utat
+   (a gomb, vagy `docker exec produktivpro-v4-frissito git …`).
+   A repó gyökerét a script **a saját helyéből** számolja, nem beégetve: ugyanez
+   a fájl fut a gazdagépen és a konténerben (`/repo`) is.
 2. **Nem-interaktív mód.** A „ugyanaz a verzió, biztos átment?" kérdést
    `FRISSITES_NEMINTERAKTIV=1` esetén nem kérdezi, hanem a naplóba írja és
    folytatja. (A figyelő csak akkor indítja, ha tényleg új commit van, tehát ez
@@ -167,19 +187,38 @@ elérhető, az az út még mindig járható.
 Mindkettő a `data/frissites/` alatt, tehát az app adatmappájában — az app
 `DATA_DIR`-en kívülre nem ír, ez a szabály így is marad.
 
-`allapot.json` — **a figyelő írja, az app csak olvassa**:
+`allapot.txt` — **a figyelő írja, az app csak olvassa**. `kulcs=ertek` sorok,
+**nem JSON**: a commit-üzenetek idézőjelet és visszaperjelet is tartalmaznak, és
+a shellből gyártott JSON pont ezen hasal el. Így nincs escape-elés, a fájl az
+Unraid termináljában is olvasható, az értelmezés pedig a TypeScript-oldalon,
+típusosan történik. Az `=`-t az ELSŐ előfordulásnál kell vágni:
 
-```json
-{ "ellenorizve": "2026-12-02T09:31:04Z",
-  "allapot": "keszen",
-  "fut":      { "verzio": "4.48.0", "commit": "f9d76b7" },
-  "elerheto": { "verzio": "4.49.0", "commit": "a1b2c3d" },
-  "ujCommitok": [ { "sha": "a1b2c3d", "uzenet": "rendelés: …" } ] }
+```
+ellenorizve=2026-12-08T10:09:52Z
+allapot=keszen
+agy=v4-vaz
+fut_commit=7e8f539a12fd6b6d204ce461ab3bd5a333619ff3
+elerheto_verzio=4.50.0
+elerheto_commit=77c1e50…   (teljes SHA — ezt küldi vissza a gomb)
+commit=77c1e50 gyártás: új = régi + 1 & "más"
 ```
 
+**A „mi fut" két forrásból jön, és egyik sem a munkafa.** A VERZIÓT a válaszoló
+API a saját `APP_VERSION`-jéből adja — az egyetlen forrás, ami nem tévedhet
+arról, mi fut. A COMMITOT a `telepitett` jelölőfájl, amit **csak a figyelő sikeres
+frissítése** ír. A munkafa azért nem bizonyíték, mert az első induláskor a figyelő
+az ág csúcsára állítja, miközben a régi képfájl fut tovább. Jelölő nélkül a
+felület a verziók eltéréséből dönt (CLAUDE.md: minden érdemi változás verziót
+kap), és a commit-lista üres. A tévedés iránya így mindig biztonságos:
+legfeljebb egy fölösleges újraépítést ajánl fel, frissítést soha nem rejt el.
+
 Az `allapot` négy értéke: `keszen` · `frissit` · `hiba` · `nincs-figyelo` (ez
-utóbbit nem a fájl mondja, hanem az app, ha a fájl nincs vagy több mint 5 perce
-nem frissült). Az elérhető verziót a figyelő a lehúzott commitból olvassa
+utóbbit nem a fájl mondja, hanem az app: ha a fájl nincs, vagy elavult). Az
+avulás **állapotfüggő**: a `keszen`-t a figyelő félpercenként újraírja, tehát 5
+perc csend már leállást jelent; a `frissit` viszont egyszer íródik, utána jön a
+3–6 perces építés — ott 30 perc a határ. A **`hiba` ragadós** a következő
+kérelemig, különben a következő kör fél percen belül `keszen`-re írná, és egy
+elbukott frissítés nyom nélkül tűnne el a lapról. Az elérhető verziót a figyelő a lehúzott commitból olvassa
 (`git show origin/$V4_BRANCH:apps/api/package.json`) — így **nincs GitHub-token
 az appban**, és az app nem hív ki az internetre.
 
@@ -209,7 +248,7 @@ SHA-val a saját ágon kívülről is lehetne kódot élesíteni. A SHA-t a figy
 
 | | |
 |---|---|
-| `GET /api/v1/frissites` | visszaadja az `allapot.json`-t és a `naplo.txt` utolsó ~80 sorát. Ha a fájl nincs, `{"allapot":"nincs-figyelo"}` — nem hiba, csak nincs beüzemelve |
+| `GET /api/v1/frissites` | értelmezi az `allapot.txt`-t, hozzáteszi a saját `APP_VERSION`-t és a `naplo.txt` utolsó 80 sorát. Ha a fájl nincs, `allapot: "nincs-figyelo"` — nem hiba, csak nincs beüzemelve |
 | `POST /api/v1/frissites` | `{ commit }`. 400, ha a SHA nem `^[0-9a-f]{7,40}$`; 409, ha az állapot már `frissit`; különben leteszi a `kerelem` fájlt. `auditActorFrom(req)`-kel **naplózza, ki élesített** |
 
 A 409 nem kozmetika: két egyszerre indított építés a 20 GB-os Docker-lemezen
@@ -239,17 +278,15 @@ ugyanaz az admin-terület.
 
 ## 7. Egyszeri beüzemelés
 
-1. **[MAC]** `ssh-keygen -t ed25519 -f ~/.ssh/v4-deploy -N ""` — a `.pub`
-   tartalma a GitHubra: repó → Settings → Deploy keys → **write access NÉLKÜL**.
-2. **[UNRAID]** `mkdir -p /mnt/user/appdata/produktivpro-v4-frissito`, a privát
-   kulcs ide `deploy_key` néven, `chmod 600`.
-3. **[UNRAID]** a `docker/.env` három új sora: `V4_REPO_URL`, `V4_BRANCH=v4-vaz`,
-   `V4_FRISSITO_TITKOK=/mnt/user/appdata/produktivpro-v4-frissito`.
-4. **[UNRAID]** `docker compose up -d --build frissito`, majd
-   `docker logs -f produktivpro-v4-frissito` — itt látszik, ahogy a mappát
-   klónná alakítja. **Ez az első frissítés, amit végig kell nézni.**
-5. A `docs/DOCKER.md` 6. szakasza (Frissítés) megkapja a gombos utat elsőként, a
-   terminálos parancsot tartalékként.
+A bemásolható parancsok: `docs/DOCKER.md` **8.0**. Röviden: a v4.49.0-t még kézzel
+kell kivinni; csak olvasó deploy key (write access NÉLKÜL); a privát kulcs a repón
+KÍVÜLRE, `root:root` + `chmod 600` (az SMB-n átment fájlt az `ssh` túl nyíltnak
+találná); `docker compose up -d --build frissito`, és a napló végignézése. A
+`.env`-be új sor nem kötelező.
+
+Kulcs nélkül a figyelő **nem omlik össze**: naplózza, hogy vár, és ötpercenként
+újranéz. Hálózati hibánál ugyanígy — egy áramkimaradás utáni, net nélküli
+indulás nem pörgeti újra a konténert.
 
 A sorrend szándékos: a beüzemelés **semmit nem cserél és nem épít újra** —
 csak klónná alakítja a mappát és figyelni kezd. Az első igazi frissítés az,
@@ -264,8 +301,12 @@ amikor a gombot megnyomod.
 - **A seccomp-profil, a nem-root futás, a `sysctls`** — az `app` szolgáltatás
   leírása egy sorban sem módosul.
 - **Az adat**: a `data/` gitignore-olt, a `reset --hard` és a `clean -fd` nem
-  látja; a csere előtti `tar` a mai helyére megy
-  (`/mnt/user/appdata/v4-adat-<dátum>.tar.gz`).
+  látja. A csere előtti `tar` **új, saját mappába** megy
+  (`/mnt/user/appdata/produktivpro-v4-mentesek/`): a figyelő konténere a teljes
+  appdata-mappát nem látja (a v3 és a tir3 adatához semmi köze), ezért ez a mappa
+  azonos útvonalon van csatolva kívül-belül. A kézi mentés a `DOCKER.md`-ben
+  ugyanide került, hogy visszatöltéskor ne két helyen kelljen keresni; a v4.49.0
+  előtti mentések a régi helyükön maradtak.
 - **A `.env`**: szintén gitignore-olt, a titkok a szerveren maradnak.
 
 ## 9. Hiba és visszaállás
@@ -276,15 +317,21 @@ Változatlan a mai útvonal, csak most a naplóba íródik: a `docker/.env`-ben
 hozott, a régi képfájl az új sémára ülne, amihez az adatmentést is vissza kell
 tölteni. Ez emberi döntés.
 
-Lemez: minden építés nő a gyorsítótárral. A figyelő sikeres csere után az
-**utolsó háromnál régebbi `produktivpro-v4` címkéket** törli (csak ezt a nevet,
-más képfájlt nem). A `docker builder prune` szándékosan **nem** kerül bele: az
+Lemez: minden építés nő a gyorsítótárral. A `frissites.sh` — a közös gerinc,
+tehát a gombos és a kézi út is — **sikeres** csere után az **utolsó háromnál
+régebbi `produktivpro-v4` címkéket** törli: csak ezt a nevet (pontos egyezés, a
+`produktivpro-v4-frissito` sem jön elő), `latest` nélkül, és `rmi -f` NÉLKÜL — egy
+futó konténer képfájlját a Docker magától megtagadja. A `docker builder prune` szándékosan **nem** kerül bele: az
 a v3 és a tir3 építési gyorsítótárát is elvinné.
 
 ## 10. Az ellenőrzés
 
-`apps/api/src/routes/frissites.test.ts` — három állítás, a meglévő vitest-szel:
-nem-admin → 403; rossz formátumú SHA → 400; `frissit` állapotban → 409.
+`apps/api/src/routes/frissites.test.ts` — a meglévő vitest-szel: az állapotfájl
+értelmezése (`=` a commit-üzenetben, több commit-sor, üres jelölő → `null`), az
+állapotfüggő avulás, az ismeretlen állapot-szó → `hiba`; a `POST`-nál a rossz SHA
+→ 400 és nem születik kérelem-fájl, `frissit`-nél és figyelő nélkül → 409. A
+szerep-őrt itt nem teszteljük — a ház szabálya szerint az az auth-mag tesztje
+(ld. `backup.test.ts` fejléce).
 
 A figyelő SHA-ellenőrzése **bizalmi határ**, ezért nem szemrevételezésre
 bízzuk: a `frissito.sh` validáló része külön függvény, és a `frissito.sh
@@ -292,6 +339,16 @@ bízzuk: a `frissito.sh` validáló része külön függvény, és a `frissito.s
 kimondja, hogy egy **mellékágon lévő** commitot elutasít, az ág ősében lévőt
 elfogadja. Ez a második (és utolsó) futtatható check — keretrendszer nélkül,
 egyetlen `sh`-fájlban.
+
+A teljes figyelőt a **Macen, docker nélkül** is végigpróbáltuk: helyi csupasz
+repó volt a „GitHub", csonk `frissites.sh` az építés. Igazolva: kulcs nélkül vár;
+a klónná alakítás megtartja az adatot és a `.env`-et, a holt fájlt elviszi; a
+mellékági kérelmet elutasítja, és a `hiba` megmarad; a jó kérelem után a
+jelölő a kért commitra áll, és a figyelő kilép (újraindulás); a figyelő a gombbal
+**a saját javított változatát** is élesítette; elbukó építésnél a jelölő a futó
+verzión marad, a munkafa visszaáll. Ami így NEM bizonyított: maga a Docker —
+`compose build` a konténerből, a seccomp-fájl beolvasása, a `docker.sock`. Az a
+8.0 pont 4. lépésénél, a szerveren dől el.
 
 ## 11. Amit kihagytunk
 

@@ -51,6 +51,7 @@ import { eventsRoutes } from './routes/events.js'
 import { auditLogRoutes } from './routes/auditLog.js'
 import { trashRoutes } from './routes/trash.js'
 import { backupRoutes } from './routes/backup.js'
+import { frissitesRoutes } from './routes/frissites.js'
 import { pdfRoutes } from './routes/pdf.js'
 import { customersRoutes } from './routes/customers.js'
 import { productsRoutes } from './routes/products.js'
@@ -121,6 +122,7 @@ export async function buildApp(): Promise<FastifyInstance> {
       await api.register(auditLogRoutes)
       await api.register(trashRoutes)
       await api.register(backupRoutes)
+      await api.register(frissitesRoutes)
       await api.register(pdfRoutes)
       await api.register(customersRoutes)
       await api.register(productsRoutes)

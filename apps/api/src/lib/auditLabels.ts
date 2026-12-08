@@ -53,6 +53,7 @@ const ENTITY_LABELS: Record<AuditEntityType, string> = {
   message: 'Üzenet',
   productDatasheet: 'Termék-adatlap',
   filledForm: 'Kitöltött űrlap',
+  frissites: 'Verzió-frissítés',
 }
 
 /** Művelet → magyar címke. */

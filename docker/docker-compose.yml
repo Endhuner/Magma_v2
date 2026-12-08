@@ -175,6 +175,65 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  # --------------------------------------------------------------------------
+  # A FRISSÍTÉS FIGYELŐJE — a felület „Frissítés" gombjának szerver-oldala.
+  # A működés és az indoklás: docker/frissito.sh fejléce.
+  # --------------------------------------------------------------------------
+  frissito:
+    build:
+      context: ..
+      dockerfile: docker/frissito.Dockerfile
+    image: produktivpro-v4-frissito:latest
+    container_name: produktivpro-v4-frissito
+    restart: unless-stopped
+
+    # `ports:` NINCS, saját IP NINCS, a br0-ra NEM kerül rá: ez a konténer
+    # kifelé semmit nem nyit. A compose a projekt alap bridge-hálózatát gyártja
+    # neki (produktivpro-v4_default), amin a kimenő internet megvan a
+    # `git fetch`-hez — a br0 és vele a v3 érintetlen.
+    environment:
+      # SZÁNDÉKOSAN alapértékkel, NEM `:?`-lel: a compose a TELJES fájlt
+      # kiértékeli, akkor is, ha csak az `app`-ot célozzuk. Egy kötelező jelölés
+      # itt azt jelentené, hogy amíg a szerver .env-jébe nem került be ez a sor,
+      # a KÉZI frissítés (`docker compose build app`) is elhasal.
+      V4_REPO_URL: ${V4_REPO_URL:-git@github.com:Endhuner/Magma_v2.git}
+      V4_BRANCH: ${V4_BRANCH:-v4-vaz}
+      # A frissites.sh ebbe a mappába írja a csere előtti adatmentést. Azonos
+      # útvonalon van csatolva (lent), ezért a script egyetlen útvonala
+      # működik a gazdagépen és itt is.
+      FRISSITES_MENTES_DIR: ${V4_MENTES_DIR:-/mnt/user/appdata/produktivpro-v4-mentesek}
+      TZ: ${TZ:-Europe/Budapest}
+
+    volumes:
+      # A DOCKER-SOCKET. Ez a sor a terv tudatosan vállalt ára: aki ezt a
+      # socketet látja, az a GAZDAGÉPEN root. Ezért van ez a konténer
+      # bejövő felület NÉLKÜL, és ezért kap az apptól egyetlen, ELLENŐRZÖTT
+      # adatot (egy commit-azonosítót, aminek az ág ősében kell lennie).
+      # Az APP maga ezt a socketet SOHA nem kapja meg.
+      - /var/run/docker.sock:/var/run/docker.sock
+      # A repo mappája — innen indul az entrypoint, ide épít, és ezt állítja
+      # a kért commitra.
+      - ${V4_REPO_DIR:-/mnt/user/appdata/produktivpro-v4}:/repo
+      # Az app adatmappája: ide írja az állapotot és a naplót, és innen olvassa
+      # a kérelem-fájlt. KÜLÖN mount, hogy akkor is stimmeljen, ha az adat nem
+      # a repo mappája alatt van.
+      - ${V4_DATA_DIR:?a .env-ben kötelező megadni}:/adat
+      # A deploy key — csak olvasásra. A repón KÍVÜL él, mert a `git clean -fd`
+      # a repo mappájából mindent elvisz, ami nincs a gitben.
+      # Alapértékkel — az indoklás a V4_REPO_URL-nél. Ha a mappában még nincs
+      # kulcs, a figyelő nem omlik össze, hanem vár rá (frissito.sh).
+      - ${V4_FRISSITO_TITKOK:-/mnt/user/appdata/produktivpro-v4-frissito}:/titkok:ro
+      # Az adatmentések — AZONOS útvonalon kívül-belül (ld. a FRISSITES_MENTES_DIR
+      # magyarázatát feljebb). Szándékosan NEM a teljes appdata-mappa: ennek a
+      # konténernek a v3 és a tir3 adatához semmi köze.
+      - ${V4_MENTES_DIR:-/mnt/user/appdata/produktivpro-v4-mentesek}:${V4_MENTES_DIR:-/mnt/user/appdata/produktivpro-v4-mentesek}
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
 # A br0-t az Unraid gyártja (Settings → Docker → a felületen a fizikai NIC-hez
 # kötött egyéni hálózat). `external: true` = a compose NEM hozza létre, NEM
 # módosítja és `down`-nál NEM törli — ami fontos, mert ugyanezen a hálózaton ül a
